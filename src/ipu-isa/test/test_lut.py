@@ -10,12 +10,12 @@ from ipu_isa.lut import (
     SEGMENT_BYTES,
     TABLE_BITS,
     OutOfRange,
-    default_image,
-    image_rows,
     decode_entry,
     decode_metadata,
+    default_image,
     encode_entry,
     entry_points,
+    image_rows,
     load_segment,
     lut_image,
     segment_payload,
@@ -85,7 +85,12 @@ def test_image_rows_places_entries_and_metadata():
     table, meta = _load(rows)
     assert table_entries(table) == list(range(256))
     fields = decode_metadata(meta)
-    assert (fields.max_exp_num, fields.range_mode, fields.neg_mode, fields.pos_mode) == (130, 2, 1, 0)
+    assert (fields.max_exp_num, fields.range_mode, fields.neg_mode, fields.pos_mode) == (
+        130,
+        2,
+        1,
+        0,
+    )
 
 
 def test_image_rows_refuses_a_wrong_count_or_field():

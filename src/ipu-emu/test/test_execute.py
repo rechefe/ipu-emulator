@@ -7,7 +7,6 @@ inline assembly into encoded instruction words, load them into an
 
 from __future__ import annotations
 
-import math
 import os
 import struct
 import subprocess
@@ -2655,7 +2654,9 @@ class TestActivateQuantize:
 
     def test_a_lut_function_reads_the_lut_at_reset_as_zeros(self):
         """No LD.LUT: every entry is 0, so reciprocal interpolates zeros."""
-        state = _activate(_QUANTIZE.format("reciprocal"), [4.0], ds_half=ds(1), fmt=ElementFormat.FP32)
+        state = _activate(
+            _QUANTIZE.format("reciprocal"), [4.0], ds_half=ds(1), fmt=ElementFormat.FP32
+        )
         assert _stored_bits(state)[0] == 0
 
     def test_lut_functions_quantize_in_nx8(self):

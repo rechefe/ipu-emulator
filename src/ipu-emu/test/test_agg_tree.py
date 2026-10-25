@@ -38,8 +38,15 @@ SMALLEST_NORMAL = 0x00800000  # 2^-126
 NEG_HALF_SMALLEST_NORMAL = 0x80400000  # -2^-127, a subnormal
 
 
-def _run(mnemonic: str, lanes: dict[int, int], *, valid: int = LANES, fill: int = 0,
-         seed: int = 0, fmt: ElementFormat = ElementFormat.FP32):
+def _run(
+    mnemonic: str,
+    lanes: dict[int, int],
+    *,
+    valid: int = LANES,
+    fill: int = 0,
+    seed: int = 0,
+    fmt: ElementFormat = ElementFormat.FP32,
+):
     """Run one AGG word on MULT_RES lanes (bit patterns; others *fill*); return
     (R_ACC[DEST] bits, the arithmetic flags)."""
     state = make_state(f"{mnemonic} LR0 CR15.H ;;\nHALT ;;", fmt=fmt)
