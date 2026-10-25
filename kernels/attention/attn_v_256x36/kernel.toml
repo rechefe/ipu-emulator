@@ -60,7 +60,9 @@ y = {}
 
 [golden]
 op = "matmul_nt"                        # y = a @ b^T: V @ P^T, P query-major
-tolerance = { fp32 = "FP32_ORDER" }    # the old check: rtol=1e-6, atol=1e-6 vs agg_fold.
+# K = 256 through the float32 AGG.SUM tree (ADR 0008): max|err| 2.9e-6 on the
+# default case, past FP32_ORDER's atol; agg_fold still holds it bit for bit.
+tolerance = { fp32 = "FP32_LONG" }
 
 [cases.default]
 n_tok = 256
