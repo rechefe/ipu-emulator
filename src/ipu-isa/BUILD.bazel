@@ -322,6 +322,17 @@ py_pytest_test(
     ],
 )
 
+# The AaQ LUT evaluator (ADR 0008, the AaQ prototype amendment).
+py_pytest_test(
+    name = "test_lut_eval",
+    srcs = ["test/test_lut_eval.py"],
+    imports = ["src"],
+    deps = [
+        ":ipu_isa_lib",
+        requirement("pytest"),
+    ],
+)
+
 # The prototype's FP32 operations (ADR 0008, N-1), against hand values and
 # the host's float32 unit (numpy, a test-only dependency).
 py_pytest_test(

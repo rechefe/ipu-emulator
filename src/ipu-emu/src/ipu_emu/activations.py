@@ -4,9 +4,9 @@ Two sets of functions:
 
 * :func:`apply_aaq_activation` -- ``ACTIVATE.QUANTIZE``'s seven functions in
   the ``ARCH-stage-aaq-str.md`` encoding (``AaqActivationFn``), with the
-  architecture's special cases (§4.3.1). The LUT functions are computed
-  exactly for now (ADR 0007); ``generic`` computes the function a test
-  declares as loaded (:attr:`AaqOptions.generic`).
+  architecture's special cases (§4.3.1). ``reciprocal``, ``rsqrt``, ``exp2``
+  and ``generic`` are evaluated from the loaded LUT by ``ipu_isa.lut_eval``
+  (ADR 0008; the AaQ amendment, "the LUT evaluator").
 * :func:`apply_activation` -- the emulator-only ``ACTIVATE.EXACT``'s
   thirteen functions (``ActivationFn``). α for ``elu`` defaults to
   ``DEFAULT_ELU_ALPHA`` below, and the ``window`` bounds ``[a, b)`` default to
@@ -21,10 +21,10 @@ pipeline notes.
 from __future__ import annotations
 
 import math
-from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from ipu_emu.errors import EmulatorError
+from ipu_isa import fp32, lut_eval
 from ipu_isa.activations import (
     AAQ_EXP2,
     AAQ_GENERIC,
@@ -48,6 +48,7 @@ from ipu_isa.activations import (
     ACTIVATION_TANH,
     ACTIVATION_WINDOW,
 )
+from ipu_isa.errors import IsaValueError
 
 # Default α value — virtual configuration outside the ISA (issue #77).
 # Mutable so tests can monkeypatch; ``IpuState`` normally snapshots this at init.
@@ -91,20 +92,6 @@ class ActivationParams:
     def __post_init__(self) -> None:
         for name in ("elu_alpha", "window_a", "window_b"):
             object.__setattr__(self, name, float(getattr(self, name)))
-
-
-@dataclass(frozen=True, slots=True)
-class AaqOptions:
-    """Emulator-only options of the AaQ stage (``ACTIVATE.QUANTIZE``).
-
-    Attributes:
-        generic: The function ``generic`` computes: the one the test declares
-            it loaded into the LUT with ``LD.LUT`` (ADR 0007). ``None``: a
-            ``generic`` activation is an emulator error. The bit-exact LUT
-            evaluator replaces it once the LUT entry format is published.
-    """
-
-    generic: Callable[[float], float] | None = None
 
 
 def _sigmoid(x: float) -> float:
@@ -186,49 +173,91 @@ def apply_activation(
 AAQ_EPSILON = 2.0**-127
 #: Below this magnitude an FP32 value is subnormal (or zero).
 _SMALLEST_NORMAL = 2.0**-126
+#: ``rsqrt`` of a negative input (§4.3.1).
+_RSQRT_NAN = 0x7FC00000
 
 
 def _is_subnormal(x: float) -> bool:
     return abs(x) < _SMALLEST_NORMAL
 
 
-def _reciprocal(x: float) -> float:
+def _bits(x: float) -> int:
+    return fp32.round_to_bits(x)  # exact: x is an FP32 value
+
+
+def _plus_epsilon(x: float) -> int:
+    """§4.3.1: a zero or subnormal input becomes ``x ± 2^-127`` (by its sign), exactly."""
+    if not _is_subnormal(x):
+        return _bits(x)
+    return _bits(x - AAQ_EPSILON if math.copysign(1.0, x) < 0 else x + AAQ_EPSILON)
+
+
+def _reciprocal(x: float, lut: lut_eval.Lut) -> float:
     if math.isinf(x):
         return 0.0
-    if _is_subnormal(x):
-        x = x - AAQ_EPSILON if math.copysign(1.0, x) < 0 else x + AAQ_EPSILON
-    return 1.0 / x
+    return fp32.to_float(lut_eval.reciprocal(_plus_epsilon(x), lut))
 
 
-def _rsqrt(x: float) -> float:
+def _rsqrt(x: float, lut: lut_eval.Lut) -> float:
     if math.isinf(x) and x > 0:
         return 0.0
     if x < 0:
-        return math.nan  # quantizing it raises: NX8 has no NaN (ADR 0007)
-    if _is_subnormal(x):
-        x += AAQ_EPSILON
-    return 1.0 / math.sqrt(x)
+        return fp32.to_float(_RSQRT_NAN)  # quantizing it raises: NX8 has no NaN (ADR 0007)
+    return fp32.to_float(lut_eval.rsqrt(_plus_epsilon(x), lut))
 
 
-def _exp2(x: float) -> float:
+def _exp2(x: float, lut: lut_eval.Lut) -> float:
     if x > 0:
         raise EmulatorError(f"exp2 of a positive input ({x!r}) is not supported (ARCH §4.3.1)")
     if math.isinf(x):
         return 0.0
-    return 2.0**x
+    return fp32.to_float(lut_eval.exp2(_bits(x), lut))
 
 
-def apply_aaq_activation(fn_id: int, x: float, options: AaqOptions | None = None) -> float:
+def _generic(x: float, lut: lut_eval.Lut) -> float:
+    try:
+        return fp32.to_float(lut_eval.generic(_bits(x), lut))
+    except IsaValueError as error:
+        raise EmulatorError(f"ACTIVATE.QUANTIZE generic: {error}") from None
+
+
+#: The functions evaluated from the LUT.
+_LUT_FUNCTIONS = {
+    AAQ_RECIPROCAL: _reciprocal,
+    AAQ_RSQRT: _rsqrt,
+    AAQ_EXP2: _exp2,
+    AAQ_GENERIC: _generic,
+}
+
+
+def reads_lut(fn_id: int) -> bool:
+    """Whether ``ACTIVATE.QUANTIZE``'s activation *fn_id* is evaluated from the LUT."""
+    return fn_id in _LUT_FUNCTIONS
+
+
+def apply_aaq_activation(fn_id: int, x: float, lut: lut_eval.Lut | None = None) -> float:
     """``ACTIVATE.QUANTIZE``'s activation ``fn_id`` (``AaqActivationFn``) of *x*.
 
-    ``ARCH-stage-aaq-str.md`` §4.3.1, special cases included: ``reciprocal``
-    and ``rsqrt`` of a subnormal (or zero) add ``epsilon = 2^-127`` with the
-    input's sign; of ``inf`` they are 0; ``rsqrt`` of a negative input is NaN;
-    ``exp2(-inf)`` is 0. A NaN input stays NaN (quantizing it raises).
+    ``identity``, ``relu`` and ``relu6`` are exact. ``reciprocal``, ``rsqrt``,
+    ``exp2`` and ``generic`` are evaluated from *lut* (``ipu_isa.lut_eval``)
+    after the ``ARCH-stage-aaq-str.md`` §4.3.1 special cases: ``reciprocal``
+    and ``rsqrt`` of a subnormal (or zero) input evaluate ``x ± 2^-127`` by the
+    input's sign; of ``+inf`` they are 0 (``reciprocal`` of ``-inf`` too);
+    ``rsqrt`` of a negative input is NaN; ``exp2(-inf)`` is 0. A NaN input
+    stays NaN (quantizing it raises).
+
+    Args:
+        fn_id: The activation's encoding, 0-6.
+        x: An FP32 value.
+        lut: The loaded LUT; needed only by the LUT functions (:func:`reads_lut`).
+
+    Returns:
+        The activated value, an FP32 value.
 
     Raises:
-        EmulatorError: ``exp2`` of a positive input; ``generic`` with no
-            declared function; an encoding with no function (7).
+        EmulatorError: ``exp2`` of a positive input; ``generic`` with
+            ``range_mode`` 3; a LUT function with no *lut*; an encoding with no
+            function (7).
     """
     if math.isnan(x):
         return x
@@ -238,18 +267,9 @@ def apply_aaq_activation(fn_id: int, x: float, options: AaqOptions | None = None
         return x if x > 0.0 else 0.0
     if fn_id == AAQ_RELU6:
         return min(max(x, 0.0), 6.0)
-    if fn_id == AAQ_RECIPROCAL:
-        return _reciprocal(x)
-    if fn_id == AAQ_RSQRT:
-        return _rsqrt(x)
-    if fn_id == AAQ_EXP2:
-        return _exp2(x)
-    if fn_id == AAQ_GENERIC:
-        generic = None if options is None else options.generic
-        if generic is None:
-            raise EmulatorError(
-                "ACTIVATE.QUANTIZE generic: no function is declared as loaded "
-                "(IpuState.aaq = AaqOptions(generic=...))"
-            )
-        return float(generic(x))
-    raise EmulatorError(f"ACTIVATE.QUANTIZE activation_fn {fn_id} names no function")
+    evaluate = _LUT_FUNCTIONS.get(fn_id)
+    if evaluate is None:
+        raise EmulatorError(f"ACTIVATE.QUANTIZE activation_fn {fn_id} names no function")
+    if lut is None:
+        raise EmulatorError(f"ACTIVATE.QUANTIZE activation_fn {fn_id} reads the LUT; none given")
+    return evaluate(x, lut)

@@ -1,4 +1,4 @@
-"""The AaQ activation LUT: its bit layout and a builder for test images (ADR 0007).
+"""The AaQ activation LUT: its bit layout, its entry format and its table images.
 
 The LUT is a flat 4,352-bit table (256 entries of 17 bits, entry ``i`` at table
 bits ``17*i`` up) plus a 46-bit metadata block. Five ``LD.LUT`` loads fill it,
@@ -8,19 +8,22 @@ metadata in ``[301:256]`` (``ARCH-stage-aaq-str.md`` §4.2). A segment is the
 first 128 bytes of an XMEM row, little-endian: payload bit ``8*b + j`` is bit
 ``j`` of byte ``b``.
 
-Provisional (OQ-38): the specs do not define the 17-bit entry format nor how a
-value between entry points is computed. :func:`encode_entry` uses the top 17
-bits of the FP32 pattern (sign, exponent, 8 mantissa bits), and ``max_exp_num``
-holds the biased exponent of the range, ``range_exp + 127`` (§4.2.2), while the
-entry points use ``2^range_exp`` (§4.2.3). The emulator stores the bits exactly
-and evaluates activations with exact math until the format is published.
+The entry format is the prototype's (ADR 0008, OQ-38; ``ARCH-stage-aaq-str.md``,
+"Prototype amendment: the LUT evaluator"): an entry, and ``neg_c`` and
+``pos_c``, is the top 17 bits of an FP32 pattern (sign, exponent, 8 mantissa
+bits). ``max_exp_num`` holds the biased exponent of the range,
+``range_exp + 127`` (§4.2.2), and the entry points use ``2^range_exp``
+(§4.2.3). :mod:`ipu_isa.lut_eval` evaluates a loaded table;
+:func:`default_image` gives the tables the DeiT-S port loads.
 """
 
 from __future__ import annotations
 
+import math
 import struct
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from functools import cache
 from typing import Final
 
 from ipu_isa.cr_halves import Field
@@ -70,13 +73,18 @@ class LutMetadata:
 
 
 def encode_entry(value: float) -> int:
-    """Provisional 17-bit entry: the top 17 bits of the FP32 pattern, rounded (OQ-38)."""
+    """The 17-bit entry of *value*: the top 17 bits of its FP32 pattern.
+
+    *value* is rounded to FP32 (nearest even), then the pattern is rounded half
+    up at bit 15, saturating at ``0x1FFFF``. Only software encodes; the
+    hardware only decodes (:func:`decode_entry`).
+    """
     bits = int(struct.unpack(">I", struct.pack(">f", value))[0])
     return min((bits + (1 << 14)) >> 15, (1 << ENTRY_BITS) - 1)
 
 
 def decode_entry(code: int) -> float:
-    """The value of a provisional 17-bit entry."""
+    """The value of a 17-bit entry: the FP32 pattern ``{code, 15'b0}``."""
     return float(struct.unpack(">f", struct.pack(">I", (code & ((1 << ENTRY_BITS) - 1)) << 15))[0])
 
 
@@ -106,25 +114,47 @@ def lut_image(
     range_exp: int,
     out_of_range: OutOfRange | None = None,
 ) -> list[bytes]:
-    """The five 128-byte rows that load *fn* into the LUT with ``LD.LUT 0``-``4``.
+    """The five 128-byte rows that load *fn* for ``generic`` with ``LD.LUT 0``-``4``.
 
-    A test or kernel places the rows in XMEM (in either mode, ``LD.LUT`` reads a
-    row's first 128 bytes) and declares *fn* as the loaded function, which the
-    emulator evaluates exactly until the entry format is published (OQ-38).
+    Entry ``k`` is ``encode_entry(fn(x_k))`` at the §4.2.3 entry points of
+    *range_mode* over ``2^range_exp``. A test or kernel places the rows in XMEM
+    (in either mode, ``LD.LUT`` reads a row's first 128 bytes).
     """
     out_of_range = out_of_range or OutOfRange()
+    codes = [encode_entry(fn(x)) for x in entry_points(range_mode, range_exp)]
+    return image_rows(
+        codes,
+        max_exp_num=range_exp + _SCALE_BIAS,
+        neg_c=encode_entry(out_of_range.neg_c),
+        pos_c=encode_entry(out_of_range.pos_c),
+        range_mode=range_mode,
+        neg_mode=out_of_range.neg_mode,
+        pos_mode=out_of_range.pos_mode,
+    )
+
+
+def image_rows(codes: Sequence[int], **metadata: int) -> list[bytes]:
+    """The five 128-byte rows that load the 256 entry *codes* and *metadata*.
+
+    Args:
+        codes: The 256 entry codes, entry 0 first.
+        **metadata: Fields of :data:`METADATA_LAYOUT`; an omitted one is 0.
+
+    Returns:
+        The rows for ``LD.LUT 0``-``4``.
+
+    Raises:
+        IsaValueError: Not 256 codes, or an unknown metadata field.
+    """
+    if len(codes) != ENTRIES:
+        raise IsaValueError(f"a LUT holds {ENTRIES} entries, got {len(codes)}")
     table = 0
-    for i, x in enumerate(entry_points(range_mode, range_exp)):
-        table |= encode_entry(fn(x)) << (ENTRY_BITS * i)
+    for i, code in enumerate(codes):
+        table |= (code & ((1 << ENTRY_BITS) - 1)) << (ENTRY_BITS * i)
     meta = 0
-    for name, value in (
-        ("max_exp_num", range_exp + _SCALE_BIAS),
-        ("neg_c", encode_entry(out_of_range.neg_c)),
-        ("pos_c", encode_entry(out_of_range.pos_c)),
-        ("range_mode", range_mode),
-        ("neg_mode", out_of_range.neg_mode),
-        ("pos_mode", out_of_range.pos_mode),
-    ):
+    for name, value in metadata.items():
+        if name not in METADATA_LAYOUT:
+            raise IsaValueError(f"{name!r} is no LUT metadata field")
         meta = _set_field(meta, METADATA_LAYOUT[name], value)
     segments = [(table >> (SEGMENT_BITS * k)) & ((1 << SEGMENT_BITS) - 1) for k in range(4)]
     segments.append((table >> (4 * SEGMENT_BITS)) | (meta << METADATA_LSB))
@@ -160,3 +190,54 @@ def table_entries(table: int) -> list[int]:
     """The 256 entry codes of a table bitstream."""
     mask = (1 << ENTRY_BITS) - 1
     return [(table >> (ENTRY_BITS * i)) & mask for i in range(ENTRIES)]
+
+
+# ---------------------------------------------------------------------------
+# The default tables (ADR 0008; the AaQ amendment, "Default tables")
+# ---------------------------------------------------------------------------
+
+
+def _gelu(x: float) -> float:
+    return x * 0.5 * (1.0 + math.erf(x / math.sqrt(2.0)))
+
+
+def _rsqrt_entry(k: int) -> float:
+    half = ENTRIES // 2
+    if k < half:
+        return 1.0 / math.sqrt(1.0 + k / half)
+    return 1.0 / math.sqrt(2.0 + (k - half) / (half // 2))
+
+
+#: The entry ``k`` of each fixed-range table (its metadata is all 0).
+_FIXED_TABLES: Final[dict[str, Callable[[int], float]]] = {
+    "exp2": lambda k: 2.0 ** (-k / ENTRIES),
+    "reciprocal": lambda k: 1.0 / (1.0 + k / ENTRIES),
+    "rsqrt": _rsqrt_entry,
+}
+
+#: The default tables, by name: ``exp2``, ``reciprocal``, ``rsqrt``, ``gelu``.
+DEFAULT_TABLES: Final = (*_FIXED_TABLES, "gelu")
+
+#: GELU's range: version 3 over ``2^3 = 8``.
+GELU_RANGE_EXP: Final = 3
+
+
+@cache
+def default_image(name: str) -> tuple[bytes, ...]:
+    """The five rows of the default table *name*, for ``LD.LUT 0``-``4``.
+
+    ``exp2`` holds ``2^(-k/256)``, ``reciprocal`` ``1 / (1 + k/256)``,
+    ``rsqrt`` ``1/sqrt(1 + k/128)`` then ``1/sqrt(2 + (k-128)/64)``, all with
+    metadata 0. ``gelu`` (for ``generic``) is version 3 over ``R = 8`` of the
+    exact ``x * Phi(x)``, identity above the range and 0 below it.
+
+    Raises:
+        IsaValueError: *name* is no default table.
+    """
+    if name in _FIXED_TABLES:
+        entry = _FIXED_TABLES[name]
+        return tuple(image_rows([encode_entry(entry(k)) for k in range(ENTRIES)]))
+    if name == "gelu":
+        out = OutOfRange(neg_c=0.0, neg_mode=1, pos_mode=0)
+        return tuple(lut_image(_gelu, 2, GELU_RANGE_EXP, out))
+    raise IsaValueError(f"{name!r} is no default LUT table; the tables are {DEFAULT_TABLES}")
