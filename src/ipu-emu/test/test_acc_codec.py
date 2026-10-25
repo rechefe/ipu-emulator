@@ -4,7 +4,8 @@ Each handler runs in both run modes (NX8 and FP32; the accumulator is FP32 in
 both) on random operands, and R_ACC must equal what the scalar Python
 arithmetic the handlers replaced computes: ``struct``-unpacked accumulator
 lanes, Python ``+``/``-``/``max`` and one float32 rounding on the store. AGG
-folds the first ``valid_elements`` elements of its DS half. A source scan keeps
+reduces the first ``valid_elements`` elements of its DS half: AGG.SUM by the
+pairwise tree (ADR 0008), each node rounded to float32 by ``struct``. A source scan keeps
 format branches out of the slot modules (they ask ``geometry.fp32_mode``) and
 out of the test load/store helpers.
 """
@@ -109,11 +110,17 @@ def _agg_case(fmt: ElementFormat, mnemonic: str, valid: int, dest: int):
     return state, acc, res[:valid]
 
 
-def _fold_sum(fmt: ElementFormat, lanes: list):
-    total = 0.0
-    for v in lanes:
-        total += v
-    return total
+def _f32(value: float) -> float:
+    return struct.unpack("<f", struct.pack("<f", value))[0]
+
+
+def _tree_sum(lanes: list) -> float:
+    """The AGG.SUM tree in Python floats: pad to LANES with +0.0, add pairs
+    (2j, 2j+1) rounding each sum to float32; a -0.0 root is +0.0."""
+    level = list(lanes) + [0.0] * (LANES - len(lanes))
+    while len(level) > 1:
+        level = [_f32(level[j] + level[j + 1]) for j in range(0, len(level), 2)]
+    return level[0] + 0.0
 
 
 def _fold_max(lanes: list, seed):
@@ -127,13 +134,13 @@ def _fold_max(lanes: list, seed):
 @pytest.mark.parametrize("fmt", FORMATS, ids=lambda f: f.value)
 @pytest.mark.parametrize("mnemonic", ["AGG.SUM", "AGG.SUM.FIRST", "AGG.MAX", "AGG.MAX.FIRST"])
 @pytest.mark.parametrize("valid", [0, 1, 77, 128])
-def test_agg_folds_in_lane_order(fmt, mnemonic, valid):
+def test_agg_matches_the_scalar_reference(fmt, mnemonic, valid):
     dest = 100
     state, acc, active = _agg_case(fmt, mnemonic, valid, dest)
     if mnemonic == "AGG.SUM.FIRST":
-        value = _fold_sum(fmt, active)
+        value = _tree_sum(active)
     elif mnemonic == "AGG.SUM":
-        value = float(_fold_sum(fmt, active)) + acc[dest]
+        value = _tree_sum(active) + acc[dest]
     elif mnemonic == "AGG.MAX.FIRST":
         value = _fold_max(active, float("-inf"))
     else:
