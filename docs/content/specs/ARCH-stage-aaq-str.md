@@ -673,25 +673,20 @@ decode(entry[16:0]) = FP32 bit pattern {entry, 15'b0}
 Software builds entries with `ipu_isa.lut.encode_entry` (round half up on the
 bit pattern); the hardware only decodes.
 
-### Interpolation
+### Lookup
 
-Each function below gives an index `i` (0–255) and a fraction
-`t = t16 / 2^16`, where `t16` is a 16-bit integer, and a right neighbour
-`E[i+1]`. With `E[k] = decode(entry k)`:
+There is no interpolation. Section 4.3.1 defines `f(x) = LUT(x)` in range,
+section 4.2.3 places the entries at linear intervals, and the functions table
+names `reciprocal`, `rsqrt` and `exp2` "LUT + dedicated logic". The prototype
+reads this literally (a prototype default, Q59):
 
-```text
-d = sub(E[i+1], E[i])
-p = mul(t, d)
-y = add(E[i], p)
-```
-
-`add`, `sub` and `mul` are the FP32 operations of the ACC prototype amendment
-(`ARCH-stage-acc.md`): round to nearest even, subnormals kept. The fraction is
-always truncated: `t16 = floor(frac(u) * 2^16)` for the exact real `u` named
-below.
-
-The neighbour of `i = 255` is a constant: `0.5` (`0x3F000000`) for
-`reciprocal`, `rsqrt` and `exp2`; `E[255]` itself for `generic`.
+- `LUT(x)` is one entry, the entry at or below `|x|` on `x`'s side of the
+  table: index `floor(|x| / interval)` counted from that side's zero entry
+  (section 4.2.3). The result is that entry's value, `E[i] = decode(entry i)`.
+- The dedicated logic of `reciprocal`, `rsqrt` and `exp2` is the range
+  reduction below: it picks the index from the input's mantissa or fraction and
+  scales the entry by a power of two. It has no FP32 add, subtract or
+  multiply.
 
 ### Fixed-range functions: `reciprocal`, `rsqrt`, `exp2`
 
@@ -711,19 +706,22 @@ These ignore the metadata block. Section 4.3.1 special cases apply first:
 `x ± 2^-127` is exact. For the evaluated `x`, write `|x| = 2^e * (1 + f)`
 with `f` in `[0, 1)` (a subnormal is normalized first).
 
-| Function | Table entry `k` | `u` | Index `i` | Result |
-|---|---|---|---|---|
-| `reciprocal` | `1 / (1 + k/256)` | `256 * f` | `floor(u)` | `sign(x) * scale(y, -e)` |
-| `rsqrt` | `k < 128`: `1/sqrt(1 + k/128)`; `k ≥ 128`: `1/sqrt(2 + (k-128)/64)` | `128 * f` | `128*q + floor(u)` | `scale(y, -m)` |
-| `exp2` | `2^(-k/256)` | `256 * h` | `floor(u)` | `scale(y, -m)` |
+| Function | Table entry `k` | Index `i` | Result |
+|---|---|---|---|
+| `reciprocal` | `1 / (1 + k/256)` | `floor(256 * f)` | `sign(x) * scale(E[i], -e)` |
+| `rsqrt` | `k < 128`: `1/sqrt(1 + k/128)`; `k ≥ 128`: `1/sqrt(2 + (k-128)/64)` | `128*q + floor(128 * f)` | `scale(E[i], -m)` |
+| `exp2` | `2^(-k/256)` | `floor(256 * h)` | `scale(E[i], -m)` |
 
 - `rsqrt`: `e = 2m + q` with `q` in {0, 1} (`m = floor(e/2)`, also for
   negative `e`). Then `x = 2^(2m) * (1+f)` or `2^(2m) * 2(1+f)`, so the two
   table halves cover `[1, 2)` and `[2, 4)`.
 - `exp2`: `a = -x ≥ 0`, `m = floor(a)`, `h = a - m` in `[0, 1)`, both exact.
   `2^x = 2^-m * 2^-h`.
-- `scale(y, s) = RNE(y * 2^s)` to FP32: exact unless the result is subnormal
-  or out of range, where it rounds to nearest even, to zero or to infinity.
+- The index is the top mantissa bits of `x` (`reciprocal`, `rsqrt`) or the
+  top 8 fraction bits of `a` (`exp2`).
+- `scale(y, s) = RNE(y * 2^s)` to FP32, an exponent adjustment: exact unless
+  the result is subnormal or out of range, where it rounds to nearest even, to
+  zero or to infinity.
 
 ### `generic`: versions 1 to 3
 
@@ -731,16 +729,17 @@ with `f` in `[0, 1)` (a subnormal is normalized first).
 `max_exp_num` is the biased exponent of the range, as `ipu_isa.lut` writes it
 (section 4.2.3's `2^max_exp_num` with the bias of section 4.2.2 removed).
 
-| `range_mode` | In range | Entry `k` holds | `u` | `i` | Right neighbour |
-|---|---|---|---|---|---|
-| 0 (version 1) | `0 ≤ x < R` (`-0.0` included) | `f(k * R/256)` | `|x| * 256/R` | `floor(u)` | `E[i+1]` |
-| 1 (version 2) | `-R < x ≤ 0` (`+0.0` included) | `f(-k * R/256)` | `|x| * 256/R` | `floor(u)` | `E[i+1]` |
-| 2 (version 3) | `-R < x < R` | `k < 127`: `f(-R + (k+1) * R/128)`; `k = 127`: `f(-0)`; `k ≥ 128`: `f((k-128) * R/128)` | `|x| * 128/R` | sign bit clear: `128 + floor(u)`; set: `127 - floor(u)` | positive side `E[i+1]`; negative side `E[i-1]` |
-| 3 | undefined | | | | emulator error; the RTL treats it as 2 |
+| `range_mode` | In range | Entry `k` holds | Index `i` |
+|---|---|---|---|
+| 0 (version 1) | `0 ≤ x < R` (`-0.0` included) | `f(k * R/256)` | `floor(abs(x) * 256/R)` |
+| 1 (version 2) | `-R < x ≤ 0` (`+0.0` included) | `f(-k * R/256)` | `floor(abs(x) * 256/R)` |
+| 2 (version 3) | `-R < x < R` | `k < 127`: `f(-R + (k+1) * R/128)`; `k = 127`: `f(-0)`; `k ≥ 128`: `f((k-128) * R/128)` | `j = floor(abs(x) * 128/R)`; sign bit clear: `128 + j`; set: `127 - j` |
+| 3 | undefined | | emulator error; the RTL treats it as 2 |
 
-The neighbour past the end of a side (`i = 255`, or `i = 0` on the version 3
-negative side) is the entry itself. The entry order is
-`ipu_isa.lut.entry_points`.
+In range the result is `E[i]`. On a negative side the entry read is the one
+nearer zero (`-j * interval`), as the index counts from that side's zero
+entry. `R` is a power of two, so the index is the top bits of `abs(x)`'s
+fixed-point value. The entry order is `ipu_isa.lut.entry_points`.
 
 Out of range, `pos_mode` and `neg_mode` choose between `x` itself and
 `decode(pos_c)` or `decode(neg_c)`: the positive side for `x ≥ R` (versions 1
