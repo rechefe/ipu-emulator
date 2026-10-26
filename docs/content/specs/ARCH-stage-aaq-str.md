@@ -683,6 +683,10 @@ reads this literally (a prototype default, Q59):
 - `LUT(x)` is one entry, the entry at or below `|x|` on `x`'s side of the
   table: index `floor(|x| / interval)` counted from that side's zero entry
   (section 4.2.3). The result is that entry's value, `E[i] = decode(entry i)`.
+  The index uses `|x|` on both sides: a signed `floor(x / interval)` rounds
+  toward `-inf` and would give entry `-1` for `-interval < x < 0`, which the
+  entry-point tables of section 4.2.3 do not have. On a negative side the
+  entry read is therefore the one nearer zero.
 - The dedicated logic of `reciprocal`, `rsqrt` and `exp2` is the range
   reduction below: it picks the index from the input's mantissa or fraction and
   scales the entry by a power of two. It has no FP32 add, subtract or
@@ -690,7 +694,11 @@ reads this literally (a prototype default, Q59):
 
 ### Fixed-range functions: `reciprocal`, `rsqrt`, `exp2`
 
-These ignore the metadata block. Section 4.3.1 special cases apply first:
+These ignore the metadata block. Their table contents and the reduction to
+`[1, 2)`, `[1, 4)` and `[0, 1)` are a prototype addition, pending a decision
+(the spec says only "LUT + dedicated logic"); they are kept unchanged and
+isolated (`ipu_isa.lut_eval.reciprocal`/`rsqrt`/`exp2`, RTL
+`ipu_lut_reduce`). Section 4.3.1 special cases apply first:
 
 | Function | Input | Result |
 |---|---|---|
@@ -738,7 +746,7 @@ with `f` in `[0, 1)` (a subnormal is normalized first).
 
 In range the result is `E[i]`. On a negative side the entry read is the one
 nearer zero (`-j * interval`), as the index counts from that side's zero
-entry. `R` is a power of two, so the index is the top bits of `abs(x)`'s
+entry (see "Lookup"). `R` is a power of two, so the index is the top bits of `abs(x)`'s
 fixed-point value. The entry order is `ipu_isa.lut.entry_points`.
 
 Out of range, `pos_mode` and `neg_mode` choose between `x` itself and
