@@ -1,7 +1,8 @@
 """The AaQ LUT evaluator (ADR 0008; ``ARCH-stage-aaq-str.md``, the prototype amendment).
 
 Expected values are hand-written bit patterns (worked out in the comments),
-exact identities of an identity table, or accuracy bounds against ``math``.
+exact identities of an identity table, entry points of the table computed
+here, or accuracy bounds against ``math``.
 """
 
 from __future__ import annotations
@@ -47,41 +48,45 @@ EXP2 = _load(default_image("exp2"))
 GELU = _load(default_image("gelu"))
 
 
-# --- the fixed-range functions at the table edges ---------------------------
+# --- the fixed-range functions ------------------------------------------------
+#
+# Each reads one entry, E[floor(u)], and scales it by a power of two; there is
+# no interpolation. Entry values are the encoded table values (top 17 bits of
+# the FP32 pattern, rounded half up), worked out by hand in the comments.
 
 
 @pytest.mark.parametrize(
     ("fn", "lut", "x", "result"),
     [
-        # i = 0, t = 0: E[0] = 1, then the scale.
+        # i = 0: E[0] = 1, then the scale.
         (lut_eval.reciprocal, RECIPROCAL, 0x3F800000, 0x3F800000),
         (lut_eval.reciprocal, RECIPROCAL, 0x41000000, 0x3E000000),  # 1/8
         (lut_eval.reciprocal, RECIPROCAL, 0xC1000000, 0xBE000000),  # the sign
-        # i = 255 with the 0.5 neighbour: x = 2 - 2^-23, t16 = 65534, E[255] =
-        # 0x3F008000; y = E[255] - 65534 * 2^-25 = 0.5 + 2^-24, exact.
-        (lut_eval.reciprocal, RECIPROCAL, 0x3FFFFFFF, 0x3F000001),
+        # x = 2 - 2^-23: f = 1 - 2^-23, i = 255, E[255] = 256/511 to 17 bits.
+        (lut_eval.reciprocal, RECIPROCAL, 0x3FFFFFFF, 0x3F008000),
+        # x = 1 + 77.5/256, half way to the next entry: still E[77] =
+        # 1/1.30078125 to 17 bits, the entry below.
+        (lut_eval.reciprocal, RECIPROCAL, 0x3FA6C000, 0x3F450000),
         # A subnormal input is normalized: 1.5 * 2^-128 gives E[128] (2/3 to
         # 17 bits, 0x3F2A8000) times 2^128.
         (lut_eval.reciprocal, RECIPROCAL, 0x00300000, 0x7F2A8000),
         # 2^127 -> 2^-127, a subnormal result, exact.
         (lut_eval.reciprocal, RECIPROCAL, 0x7F000000, 0x00400000),
-        # rsqrt: i = 127 -> 128 (q = 0 half into the q = 1 half). x = 2 - 2^-23,
-        # t16 = 65535, E[127] = 0x3F358000, E[128] = 0x3F350000: y = E[127] -
-        # 65535 * 2^-25 is a tie between 0x3F350000 and 0x3F350001, to even.
-        (lut_eval.rsqrt, RSQRT, 0x3FFFFFFF, 0x3F350000),
-        # q = 1 at i = 255 with the 0.5 neighbour: x = 4 - 2^-22 (e = 1, q = 1,
-        # m = 0), u = 128 - 2^-16: t16 = 65535, E[255] = 1/sqrt(3.984375) to 17
-        # bits = 0x3F008000; y = 0.501953125 - 65535 * 2^-25 = 0.5 + 2^-25, a
-        # tie to 0.5.
-        (lut_eval.rsqrt, RSQRT, 0x407FFFFF, 0x3F000000),
+        # rsqrt: x = 2 - 2^-23 (e = 0, q = 0): i = 127, E[127] =
+        # 1/sqrt(1 + 127/128) to 17 bits.
+        (lut_eval.rsqrt, RSQRT, 0x3FFFFFFF, 0x3F358000),
+        # x = 4 - 2^-22 (e = 1, q = 1, m = 0): i = 128 + 127, E[255] =
+        # 1/sqrt(2 + 127/64) to 17 bits.
+        (lut_eval.rsqrt, RSQRT, 0x407FFFFF, 0x3F008000),
         (lut_eval.rsqrt, RSQRT, 0x3E800000, 0x40000000),  # 1/4: e = -2, m = -1, q = 0
         (lut_eval.rsqrt, RSQRT, 0x3F000000, 0x3FB50000),  # 1/2: e = -1, m = -1, q = 1
         (lut_eval.rsqrt, RSQRT, 0x00000001, 0x64B50000),  # 2^-149: m = -75, q = 1, E[128] * 2^75
-        # exp2 at i = 255: x = -(1 - 2^-24), t16 = 65535, E[255] = 0x3F008000;
-        # y = 0.5 + 2^-25, a tie to 0.5.
-        (lut_eval.exp2, EXP2, 0xBF7FFFFF, 0x3F000000),
+        # exp2: x = -(1 - 2^-24): h = 1 - 2^-24, i = 255, E[255] = 2^(-255/256)
+        # to 17 bits.
+        (lut_eval.exp2, EXP2, 0xBF7FFFFF, 0x3F008000),
         (lut_eval.exp2, EXP2, 0x80000000, 0x3F800000),  # -0: 1
-        (lut_eval.exp2, EXP2, 0xBB800000, 0x3F7F8000),  # -1/256: i = 1, t = 0, E[1]
+        (lut_eval.exp2, EXP2, 0xBB800000, 0x3F7F8000),  # -1/256: i = 1, E[1]
+        (lut_eval.exp2, EXP2, 0xBB000000, 0x3F800000),  # -1/512: i = 0, E[0] = 1
         (lut_eval.exp2, EXP2, 0xC2FC0000, 0x00800000),  # -126: 2^-126
         (lut_eval.exp2, EXP2, 0xC3150000, 0x00000001),  # -149
         (lut_eval.exp2, EXP2, 0xC3158000, 0x00000001),  # -149.5: 0.707 * 2^-149 rounds up
@@ -102,7 +107,8 @@ def test_fixed_range_hand_values(fn, lut, x, result):
 )
 def test_range_reduction_keeps_the_table_accuracy_over_every_exponent(fn, lut, exact):
     """The same mantissas at exponents -149 to 127 (subnormal inputs too): the
-    result is within 2^-8 of the exact value wherever it is normal."""
+    result is within 2^-7 (one table interval plus the 17-bit entry) of the
+    exact value wherever it is normal."""
     for exponent in range(-149, 128, 7):
         for mantissa in (1.0, 1.1, 1.5, 1.999):
             x = _value(_bits(math.ldexp(mantissa, exponent)))
@@ -112,7 +118,7 @@ def test_range_reduction_keeps_the_table_accuracy_over_every_exponent(fn, lut, e
             if not 2.0**-126 <= want < 2.0**127:
                 continue
             got = _value(fn(_bits(x), lut))
-            assert abs(got - want) <= 2.0**-8 * want, (x, got, want)
+            assert abs(got - want) <= 2.0**-7 * want, (x, got, want)
 
 
 def test_exp2_keeps_the_table_accuracy_over_its_range():
@@ -121,7 +127,7 @@ def test_exp2_keeps_the_table_accuracy_over_its_range():
         x = _value(_bits(x))
         want = 2.0**x
         got = _value(lut_eval.exp2(_bits(x), EXP2))
-        assert abs(got - want) <= 2.0**-8 * want, (x, got, want)
+        assert abs(got - want) <= 2.0**-7 * want, (x, got, want)
 
 
 def test_a_positive_exp2_input_overflows_by_the_formula():
@@ -139,37 +145,36 @@ V1, V2, V3 = _identity(0), _identity(1), _identity(2)
 
 
 @pytest.mark.parametrize("lut", [V1, V3], ids=["v1", "v3"])
-def test_an_identity_table_interpolates_exactly_on_the_positive_side(lut):
-    """Entries k/32 (v1) or k/16 (v3) are exact in 17 bits, so interpolation
-    returns x truncated to the 16 fraction bits of t."""
-    step = 8 / (256 if lut is V1 else 128)
-    for x in (0.0, 0.015625, 0.0201, 1.0, 3.14159, 7.5):
+def test_an_identity_table_returns_the_entry_at_or_below_on_the_positive_side(lut):
+    """Entries k/32 (v1) or k/16 (v3) are exact in 17 bits: the result is x
+    truncated to the interval."""
+    interval = 8 / (256 if lut is V1 else 128)
+    for x in (0.0, 0.015625, 0.0201, 1.0, 3.14159, 7.5, 7.99):
         x = _value(_bits(x))  # an FP32 input
-        want = math.floor(x / step * 2**16) / 2**16 * step
+        want = math.floor(x / interval) * interval
         assert _value(lut_eval.generic(_bits(x), lut)) == want, x
 
 
-def test_v1_last_entry_has_itself_as_neighbour():
-    """x in [255/32, 8) reads E[255] and E[255]: 255/32 whatever t."""
-    assert lut_eval.generic(_bits(7.99), V1) == _bits(255 / 32)
-
-
-def test_v2_covers_the_negative_side():
+def test_v2_covers_the_negative_side_toward_zero():
     assert _value(lut_eval.generic(_bits(-1.5), V2)) == -1.5
+    assert _value(lut_eval.generic(_bits(-1.51), V2)) == -1.5  # entry 48 = f(-48/32)
     assert _value(lut_eval.generic(_bits(0.0), V2)) == 0.0  # +0.0 is in range
 
 
-def test_v3_negative_side_reads_downward_with_the_lower_neighbour():
-    """-0.5 * R/128 = -1/32: i = 127 (f(-0)), neighbour E[126] = f(-1/16), t = 0.5."""
-    assert _value(lut_eval.generic(_bits(-1 / 32), V3)) == -1 / 32
-    assert _value(lut_eval.generic(_bits(-3.0), V3)) == -3.0
-    # Near -R: i = 0, whose neighbour is itself: f(-R + R/128) = -7.9375.
+def test_v3_negative_side_counts_down_from_entry_127():
+    """Sign bit set: entry 127 - floor(|x| * 16) (R = 8), whose point is
+    -floor(|x| * 16) / 16, entry 127 being f(-0)."""
+    assert lut_eval.generic(_bits(-1 / 32), V3) == 0x80000000  # entry 127: f(-0)
+    assert _value(lut_eval.generic(_bits(-3.0), V3)) == -3.0  # entry 79
+    assert _value(lut_eval.generic(_bits(-3.03), V3)) == -3.0
+    # Near -R: entry 0 = f(-R + R/128) = -7.9375.
     assert _value(lut_eval.generic(_bits(-7.99), V3)) == -7.9375
 
 
 def test_minus_zero_is_in_range_for_v1_and_reads_entry_127_for_v3():
-    assert lut_eval.generic(0x80000000, V1) == 0x00000000  # E[0] + 0 * d
+    assert lut_eval.generic(0x80000000, V1) == 0x00000000  # E[0] = f(0)
     assert lut_eval.generic(0x80000000, V3) == 0x80000000  # E[127] = f(-0) = -0
+    assert lut_eval.generic(0x00000000, V3) == 0x00000000  # E[128] = f(+0)
 
 
 @pytest.mark.parametrize(
@@ -204,13 +209,34 @@ def test_range_mode_3_is_undefined():
         lut_eval.generic(_bits(1.0), _load(image_rows([0] * 256, range_mode=3)))
 
 
-def test_the_gelu_table_is_close_to_gelu_in_range_and_its_limits_outside():
-    # From 8 - 1/16 up, entry 255 has itself as neighbour: no interpolation.
-    for k in range(-999, 992):
-        x = k / 125
-        want = x * 0.5 * (1 + math.erf(x / math.sqrt(2)))
-        got = _value(lut_eval.generic(_bits(x), GELU))
-        # 17-bit entries: 2^-9 relative, plus the interpolation error.
-        assert abs(got - want) <= 2.0**-8 * abs(want) + 2.0**-10, (x, got, want)
+def _gelu(x: float) -> float:
+    return x * 0.5 * (1 + math.erf(x / math.sqrt(2)))
+
+
+def _top17(x: float) -> int:
+    """The FP32 pattern of *x* kept to 17 bits, rounded half up."""
+    return ((_bits(x) + (1 << 14)) >> 15) << 15
+
+
+@pytest.mark.parametrize(
+    ("x", "result"),
+    [
+        (1.0, 0x3F578000),  # entry 144 = gelu(1) to 17 bits
+        (1.06, 0x3F578000),  # still entry 144, not between 144 and 145
+        (1.0625, 0x3F690000),  # entry 145 = gelu(1.0625)
+        (-0.5, 0xBE1E0000),  # entry 119 = gelu(-0.5)
+        (-0.01, 0x80000000),  # entry 127 = gelu(-0)
+    ],
+)
+def test_the_gelu_table_hand_values(x, result):
+    assert lut_eval.generic(_bits(x), GELU) == result
+
+
+def test_the_gelu_table_is_its_entry_points_in_range_and_its_limits_outside():
+    for k in range(-999, 1000):
+        x = _value(_bits(k / 125))
+        j = math.floor(abs(x) * 16)  # interval 2 * 8/256 = 1/16
+        point = (-j / 16 if j else -0.0) if x < 0 else j / 16
+        assert lut_eval.generic(_bits(x), GELU) == _top17(_gelu(point)), x
     assert _value(lut_eval.generic(_bits(-8.0), GELU)) == 0.0
     assert _value(lut_eval.generic(_bits(8.0), GELU)) == 8.0

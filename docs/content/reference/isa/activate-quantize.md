@@ -48,8 +48,8 @@ result, [timing model](../../explanation/timing-model.md#rule-3)) and leaves it
 unchanged.
 
 1. **Activate** each active element. `identity`, `relu` and `relu6` are
-   exact. `reciprocal`, `rsqrt`, `exp2` and `generic` interpolate the LUT
-   that `LD.LUT` loaded, as it was when the word started (see "The LUT
+   exact. `reciprocal`, `rsqrt`, `exp2` and `generic` read one entry of the
+   LUT that `LD.LUT` loaded, as it was when the word started (see "The LUT
    evaluator" below), after the architecture spec's special cases (§4.3.1):
    `reciprocal` and `rsqrt` of a subnormal or zero input add the smallest
    epsilon, 2^-127, with the input's sign; `reciprocal(±inf)` and
@@ -83,17 +83,17 @@ MULT and ACC writes have landed.
 
 ## The LUT evaluator
 
-The prototype defines the 17-bit entry format, the interpolation and the
-range reduction
+The prototype defines the 17-bit entry format, the lookup and the range
+reduction
 ([ADR 0008](https://github.com/rechefe/ipu-emulator/blob/fpga/u55c-proto/docs/adr/0008-fpga-prototype-defaults.md),
 OQ-38, OQ-47); the [AaQ spec's prototype amendment](../../specs/ARCH-stage-aaq-str.md#prototype-amendment-the-lut-evaluator)
 is the definition and `ipu_isa.lut_eval` the code.
 
 - An entry is the top 17 bits of an FP32 value: `decode(entry) = {entry, 15'b0}`.
-- Between entries `i` and its neighbour, `y = E[i] + t * (E[i+1] - E[i])`
-  in three FP32 operations, with `t` truncated to 16 fraction bits.
+- The result is one entry, the one at or below the input on its side of the
+  table (`floor(|x| / interval)`); there is no interpolation.
 - `reciprocal`, `rsqrt` and `exp2` reduce the input to the table's range
-  (`[1, 2)`, `[1, 4)`, `[0, 1)`) and scale the result back; they ignore the
+  (`[1, 2)`, `[1, 4)`, `[0, 1)`) and scale the entry back by a power of two; they ignore the
   metadata block. `generic` reads it: `range_mode` 0, 1 or 2 (versions 1 to
   3) over `2^(max_exp_num - 127)`, and outside the range `x` itself or the
   `pos_c` / `neg_c` constant.

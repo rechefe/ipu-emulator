@@ -1120,7 +1120,7 @@ INSTRUCTION_SPEC = {
                     "input add epsilon = 2^-127 with the input's sign; rsqrt of a negative input is NaN, which cannot be "
                     "quantized (emulator error); exp2 of a positive input is an emulator error. ±inf "
                     "saturates to the largest magnitude; a saturation sets QUANT_SATURATION. "
-                    "reciprocal, rsqrt, exp2 and `generic` interpolate the LUT that `LD.LUT` loaded, "
+                    "reciprocal, rsqrt, exp2 and `generic` read one entry of the LUT that `LD.LUT` loaded, "
                     "as it was at cycle start (ARCH-stage-aaq-str, prototype amendment; `ipu_isa.lut_eval`)."
                 ),
             ),

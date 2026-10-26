@@ -2629,6 +2629,7 @@ class TestActivateQuantize:
             ("reciprocal", 4.0, 0x3E800000),  # E[0] = 1, scaled by 2^-2
             ("reciprocal", 3.0, 0x3EAA8000),  # E[128] = 2/3 to 17 bits (0x3F2A8000), / 2
             ("reciprocal", -3.0, 0xBEAA8000),  # the input's sign
+            ("reciprocal", 1.302734375, 0x3F450000),  # half way past E[77]: E[77] itself
             ("reciprocal", float("inf"), 0),
             ("reciprocal", float("-inf"), 0),
             ("reciprocal", 0.0, 0x7F000000),  # 1 / (0 + 2^-127) = 2^127
@@ -2653,7 +2654,7 @@ class TestActivateQuantize:
         assert _stored_bits(state)[0] == bits
 
     def test_a_lut_function_reads_the_lut_at_reset_as_zeros(self):
-        """No LD.LUT: every entry is 0, so reciprocal interpolates zeros."""
+        """No LD.LUT: every entry is 0, so reciprocal reads a zero entry."""
         state = _activate(
             _QUANTIZE.format("reciprocal"), [4.0], ds_half=ds(1), fmt=ElementFormat.FP32
         )
@@ -2677,6 +2678,7 @@ class TestActivateQuantize:
         ("x", "bits"),
         [
             (1.0, 0x3F578000),  # entry 144 = gelu(1.0) to 17 bits
+            (1.06, 0x3F578000),  # entry 144 still: no interpolation toward entry 145
             (-0.5, 0xBE1E0000),  # entry 119 = gelu(-0.5)
             (100.0, 0x42C80000),  # above the range: x itself (pos_mode 0)
             (-9.0, 0),  # below the range: neg_c = 0 (neg_mode 1)
