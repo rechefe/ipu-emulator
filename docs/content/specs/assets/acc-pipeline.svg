@@ -1,0 +1,112 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 575" width="1000" height="575" font-family="Helvetica, Arial, sans-serif" font-size="12">
+  <!-- ACC pipeline: two stages, a register column after each -->
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#333"/>
+    </marker>
+  </defs>
+  <rect width="1000" height="575" fill="#ffffff"/>
+
+  <!-- Stage 1 -->
+  <rect x="130" y="40" width="230" height="260" rx="6" fill="#2e9e8c" stroke="#1a7060"/>
+  <text x="245" y="66" text-anchor="middle" fill="#fff" font-weight="bold" font-size="14">Stage 1</text>
+  <text x="142" y="98" fill="#fff">AGG tree, levels 1-4 (128 → 8)</text>
+  <text x="152" y="116" fill="#fff">mask: first valid_elements</text>
+  <text x="142" y="146" fill="#fff">STRIDE: select kept elements</text>
+  <text x="142" y="176" fill="#fff">RESHAPE: gather 8 elements</text>
+  <text x="142" y="206" fill="#fff">Decode op</text>
+  <text x="142" y="236" fill="#fff">Check operands → cause</text>
+
+  <!-- Register column T+1 -->
+  <rect x="390" y="40" width="30" height="470" fill="#e6b800" stroke="#b38a00"/>
+  <text x="405" y="548" text-anchor="middle" fill="#222" font-weight="bold">reg</text>
+  <text x="405" y="564" text-anchor="middle" fill="#666">T+1</text>
+
+  <!-- Stage 2 -->
+  <rect x="450" y="40" width="230" height="260" rx="6" fill="#2e9e8c" stroke="#1a7060"/>
+  <text x="565" y="66" text-anchor="middle" fill="#fff" font-weight="bold" font-size="14">Stage 2</text>
+  <text x="462" y="98" fill="#fff">AGG tree, levels 5-7 (8 → 1)</text>
+  <text x="462" y="128" fill="#fff">AGG running: + R_ACC[dest_slot]</text>
+  <text x="462" y="158" fill="#fff">ACC.ADD / SUB / MAX:</text>
+  <text x="472" y="176" fill="#fff">128 FP32 units</text>
+  <text x="462" y="206" fill="#fff">Write R_ACC: SET, STRIDE,</text>
+  <text x="472" y="224" fill="#fff">RESHAPE, AGG</text>
+  <text x="462" y="254" fill="#fff">Detect events → cause</text>
+
+  <!-- Register column T+2: R_ACC (special) and the delay register -->
+  <rect x="715" y="70" width="100" height="190" rx="4" fill="#e6b800" stroke="#b38a00" stroke-width="2"/>
+  <text x="765" y="160" text-anchor="middle" fill="#000" font-weight="bold" font-size="14">R_ACC</text>
+  <text x="765" y="178" text-anchor="middle" fill="#000">128 x 32-bit</text>
+  <rect x="750" y="320" width="30" height="125" fill="#e6b800" stroke="#b38a00"/>
+  <!-- sticky cause register -->
+  <rect x="715" y="455" width="100" height="55" rx="4" fill="#e6b800" stroke="#b38a00" stroke-width="2"/>
+  <text x="765" y="478" text-anchor="middle" fill="#000" font-weight="bold">cause</text>
+  <text x="765" y="496" text-anchor="middle" fill="#000" font-size="11">sticky (OR)</text>
+  <text x="765" y="548" text-anchor="middle" fill="#222" font-weight="bold">reg</text>
+  <text x="765" y="564" text-anchor="middle" fill="#666">T+2</text>
+
+  <!-- MUX 2:1 -->
+  <polygon points="860,280 890,295 890,365 860,380" fill="#2e9e8c" stroke="#1a7060"/>
+  <text x="875" y="334" text-anchor="middle" fill="#fff" font-size="10">MUX</text>
+
+  <g stroke="#333" stroke-width="1.5" fill="none">
+    <!-- inputs into stage 1 -->
+    <line x1="20" y1="100" x2="130" y2="100" marker-end="url(#arr)"/>
+    <line x1="20" y1="200" x2="130" y2="200" marker-end="url(#arr)"/>
+    <!-- stage 1 -> reg -> stage 2 -->
+    <line x1="360" y1="100" x2="390" y2="100" marker-end="url(#arr)"/>
+    <line x1="420" y1="100" x2="450" y2="100" marker-end="url(#arr)"/>
+    <line x1="360" y1="200" x2="390" y2="200" marker-end="url(#arr)"/>
+    <line x1="420" y1="200" x2="450" y2="200" marker-end="url(#arr)"/>
+    <!-- stage 2 writes R_ACC, reads it back -->
+    <line x1="680" y1="130" x2="715" y2="130" marker-end="url(#arr)"/>
+    <polyline points="765,70 765,25 565,25 565,40" marker-end="url(#arr)"/>
+    <!-- mult_res delay for BYPASS -->
+    <polyline points="100,100 100,340 390,340"/>
+    <line x1="420" y1="340" x2="750" y2="340" marker-end="url(#arr)"/>
+    <line x1="780" y1="340" x2="860" y2="340" marker-end="url(#arr)"/>
+    <!-- op == BYPASS delay -->
+    <polyline points="110,200 110,390 390,390"/>
+    <line x1="420" y1="390" x2="750" y2="390" marker-end="url(#arr)"/>
+    <polyline points="780,390 875,390 875,374" marker-end="url(#arr)"/>
+    <!-- R_ACC -> MUX -> data_out -->
+    <polyline points="815,160 838,160 838,300 860,300" marker-end="url(#arr)"/>
+    <line x1="890" y1="330" x2="920" y2="330" marker-end="url(#arr)"/>
+    <!-- aaq_bus -->
+    <line x1="20" y1="430" x2="390" y2="430"/>
+    <line x1="420" y1="430" x2="750" y2="430"/>
+    <line x1="780" y1="430" x2="920" y2="430" marker-end="url(#arr)"/>
+    <!-- stage 1 cause: two levels -->
+    <polyline points="340,300 340,465 390,465" marker-end="url(#arr)"/>
+    <line x1="420" y1="465" x2="715" y2="465" marker-end="url(#arr)"/>
+    <!-- stage 2 cause -->
+    <polyline points="660,300 660,495 715,495" marker-end="url(#arr)"/>
+    <!-- sticky: the register ORs its own value back in -->
+    <polyline points="815,502 835,502 835,524 700,524 700,505 715,505" marker-end="url(#arr)"/>
+    <!-- cause out -->
+    <line x1="815" y1="480" x2="920" y2="480" marker-end="url(#arr)"/>
+  </g>
+  <circle cx="100" cy="100" r="3" fill="#333"/>
+  <circle cx="110" cy="200" r="3" fill="#333"/>
+
+  <!-- input labels -->
+  <text x="22" y="93" fill="#222">mult_res</text>
+  <text x="22" y="193" fill="#222">op, operands</text>
+  <text x="22" y="423" fill="#222">aaq_bus</text>
+
+  <!-- line labels -->
+  <text x="575" y="20" text-anchor="middle" fill="#666" font-size="11">read</text>
+  <text x="697" y="124" text-anchor="middle" fill="#666" font-size="11">write</text>
+  <text x="200" y="334" fill="#666" font-size="11">mult_res</text>
+  <text x="200" y="384" fill="#666" font-size="11">op == BYPASS</text>
+  <text x="200" y="459" fill="#666" font-size="11">stage 1 cause</text>
+  <text x="680" y="489" fill="#666" font-size="11">stage 2 cause</text>
+  <text x="826" y="294" fill="#666" font-size="10">0</text>
+  <text x="846" y="335" fill="#666" font-size="10">1</text>
+  <text x="882" y="403" fill="#666" font-size="10">sel</text>
+
+  <!-- output labels -->
+  <text x="924" y="334" fill="#222">data_out</text>
+  <text x="924" y="434" fill="#222">aaq_bus</text>
+  <text x="924" y="484" fill="#222">cause</text>
+</svg>

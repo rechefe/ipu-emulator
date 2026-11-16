@@ -57,335 +57,660 @@ each cycle), analogous to how CR/LR are internal to CTRL. It is not
 directly writable from outside ACC; the only way to set it is via an
 ACC-slot instruction.
 
+This section follows the [Accumulator Stage ARCH](ARCH-stage-acc.md).
+
 ### 3.0 Black Box Diagram
 
 ```
-                         ┌──────────────────────────────────────┐
-              clk  ─────>│                                      │
-              rst  ─────>│                                      │
-               op  ─────>│                                      │
-         mult_res  ─────>│                                      │
-  acc_vliw_bus operands ─>│             ACC Stage                ├────> r_acc            [127:0][31:0]
-                         │      (owns R_ACC, 128x32bit)          │
-     aaq_vliw_bus  ─────>│                                      ├────> aaq_vliw_bus      [AAQ_BUS_W-1:0]
-      str_vliw_bus  ─────>│                                      ├────> str_vliw_bus      [STR_BUS_W-1:0]
-                         └──────────────────────────────────────┘
+                     ┌──────────────────────────┐
+          clk  ─────>│                          │
+        rst_n  ─────>│                          │
+           op  ─────>│                          │
+     operands  ─────>│        ACC Stage         ├────> data_out  [127:0][31:0]
+     mult_res  ─────>│  (owns R_ACC, 128x32bit) │
+      aaq_bus  ─────>│                          ├────> aaq_bus   [AAQ_BUS_W-1:0]
+                     │                          ├────> cause     [CAUSE_W-1:0]
+                     └──────────────────────────┘
 ```
-
-`aaq_vliw_bus` and `str_vliw_bus` arrive from the MULT stage and are
-forwarded unchanged to the AaQ stage;
-ACC does not read or modify their contents.
 
 ### 3.1 Inputs
 
 | Name | Type and Direction | Description |
 |------|--------------------|-------------|
 | `clk` | `input logic` | Clock signal. |
-| `rst` | `input logic` | Synchronous reset. Clears `R_ACC` to 0. |
-| `op` | `input logic [3:0]` | Selects the ACC operation: `ACC_INST_OPCODE_ACC_ADD` = 0, `ACC_INST_OPCODE_ACC_ADD_FIRST` = 1, `ACC_INST_OPCODE_ACC_MAX` = 2, `ACC_INST_OPCODE_ACC_MAX_FIRST` = 3, `ACC_INST_OPCODE_ACC_SUB` = 4, `ACC_INST_OPCODE_ACC_SUB_FIRST` = 5, `ACC_INST_OPCODE_NOP` = 6, `ACC_INST_OPCODE_ACC_STRIDE` = 7, `ACC_INST_OPCODE_AGG_SUM_FIRST` = 8, `ACC_INST_OPCODE_AGG_SUM` = 9, `ACC_INST_OPCODE_AGG_MAX_FIRST` = 10, `ACC_INST_OPCODE_AGG_MAX` = 11, `ACC_INST_OPCODE_ACC_RESHAPE` = 12 (see §6 for the full opcode table; opcode = position in `instruction_spec.py`'s `"acc"` slot). |
-| `mult_res` | `input logic [127:0][31:0]` | This cycle's multiply result from the MULT stage: 128 elements, each INT32 or FP32 depending on the active element dtype (INT8-mode multiplies produce INT32 products; FP8-mode multiplies produce FP32 products — see the MULT stage). |
-| `resolved_operands` | `input logic [131:0]` | Opcode-dependent union payload packed onto `acc_vliw_bus` alongside `op`. CTRL resolves every CR/LR operand this instruction needs (see §5) and packs it in here before dispatch; ACC never reads the CR/LR register files itself. Width is sized to the opcode with the largest operand set (`ACC_INST_OPCODE_ACC_RESHAPE`, 132 bits); other opcodes use only their low bits, and the rest are don't-care. Layout per opcode is in §3.1.1. |
-| `aaq_vliw_bus` | `input logic [AAQ_BUS_W-1:0]` | AAQ-slot bus, forwarded from MULT. Passed through unchanged. |
-| `str_vliw_bus` | `input logic [STR_BUS_W-1:0]` | STORE-slot bus, forwarded from MULT. Passed through unchanged. |
+| `rst_n` | `input logic` | Asynchronous reset, active low. Asserts asynchronously; the top level deasserts it synchronously to `clk`. See section 4.4. |
+| `op` | `input logic [3:0]` | Selects the ACC operation (section 3.1.1). |
+| `operands` | `input logic [115:0]` | The operands of the instruction, resolved by CTRL. A union: the layout depends on `op` (section 3.1.2). |
+| `mult_res` | `input logic [127:0][31:0]` | The multiply result from the MULT stage: 128 FP32 elements. |
+| `aaq_bus` | `input logic [AAQ_BUS_W-1:0]` | The AAQ slot and its operands. ACC passes it to the AaQ stage unchanged. **TBD:** `AAQ_BUS_W`. |
 
-#### 3.1.1 `resolved_operands` Layout (parsed relative to `op`)
+ACC does not read the `CR` and `LR` files. CTRL resolves every operand and
+sends its value in `operands`
+([Control Stage ARCH](ARCH-stage-ctrl.md), section 3.2).
 
-`resolved_operands` is a **union**, not a struct: since ACC executes exactly
-one opcode per cycle, each opcode's operands are packed starting at bit 0
-and reuse the same physical bits as every other opcode's operands would.
-ACC parses the buffer using the field layout for the value of `op`
-(see §6 for the opcode table); bits above a given opcode's own fields are
-don't-care for that opcode.
+ACC does not detect faults\*. CTRL checks every operand value before dispatch
+([Faults](../requirements/faults.md), IPU-FLT-2), and a faulting word reaches
+ACC as a `NOP` or not at all. If a reserved `op`, an out-of-range
+`horizontal_stride`, `vertical_stride` or `number_idx`, or an `ACC.STRIDE`
+that passes the end of `R_ACC` still reaches ACC, ACC uses a legal value or
+drops the extra elements, and sets a `cause` bit (section 3.3).
+
+\* The fault list is a proposal ([OQ-1](../requirements/open-questions.md)).
+Some checks may move to ACC.
+
+#### 3.1.1 `op` Encoding
+
+| `op` | Operation |
+|------|-----------|
+| `0` | `NOP` |
+| `1` | `ACC.SET` |
+| `2` | `ACC.ADD` |
+| `3` | `ACC.SUB` |
+| `4` | `ACC.MAX` |
+| `5` | `ACC.STRIDE` |
+| `6` | `AGG.SUM` |
+| `7` | `AGG.SUM.FIRST` |
+| `8` | `AGG.MAX` |
+| `9` | `AGG.MAX.FIRST` |
+| `10` | `ACC.RESHAPE` |
+| `11` | `BYPASS` |
+| `12`-`15` | Reserved: ACC treats it as `NOP` and sets `OP_RESERVED` (section 3.3). |
+
+The order follows the [Accumulator Stage ARCH](ARCH-stage-acc.md), section 4.
+`instruction_spec.py` does not have `ACC.SET` or `BYPASS` yet, and its
+opcodes do not match this table.
+
+#### 3.1.2 `operands` Layout
+
+`operands` is a **union**: each opcode uses the same bits for its own fields.
+Bits that an opcode does not use are don't-care.
+
+| `op` | Fields | Used bits |
+|------|--------|-----------|
+| `NOP`, `ACC.SET`, `ACC.ADD`, `ACC.SUB`, `ACC.MAX`, `BYPASS` | None | 0 |
+| `ACC.STRIDE` | `ds` `[15:0]`, `horizontal_stride` `[17:16]`, `vertical_stride` `[19:18]`, `offset` `[22:20]` | 23 |
+| `AGG.SUM`, `AGG.SUM.FIRST`, `AGG.MAX`, `AGG.MAX.FIRST` | `ds` `[15:0]`, `dest_slot` `[22:16]` | 23 |
+| `ACC.RESHAPE` | `source` `[55:0]`, `dest` `[111:56]`, `number_idx` `[115:112]` | 116 |
+
+`ACC.RESHAPE` is the widest opcode, so it sets the width of `operands`.
+
+##### `ds`
+
+`ACC.STRIDE` and `AGG.*` get the whole 16-bit `ds` half of a `CR`
+([IPU ARCH 8.2](ARCH-ipu-top.md#82-data-structure-ds)), always at `[15:0]`.
+ACC takes from it the fields that the opcode needs:
+
+| Bits | Field | Used by |
+|------|-------|---------|
+| `[15:12]` | `valid_partitions` | - |
+| `[11:10]` | `mask_type` | - |
+| `[9:8]` | `num_partitions` | `ACC.STRIDE`: code `0`-`3` = `1`, `2`, `4`, `8` rows. Every code is legal. Rows = `1 << code`, elements per row = `128 >> code`: shifts, no divider. |
+| `[7:0]` | `valid_elements` | `AGG.*`: `0`-`128`. ACC uses `min(valid_elements, 128)`. |
 
 ##### No operands
 
-`ACC_INST_OPCODE_ACC_ADD`, `ACC_INST_OPCODE_ACC_ADD_FIRST`,
-`ACC_INST_OPCODE_ACC_MAX`, `ACC_INST_OPCODE_ACC_MAX_FIRST`,
-`ACC_INST_OPCODE_ACC_SUB`, `ACC_INST_OPCODE_ACC_SUB_FIRST`,
-`ACC_INST_OPCODE_NOP` — entire buffer is don't-care.
+`NOP`, `ACC.SET`, `ACC.ADD`, `ACC.SUB`, `ACC.MAX` and `BYPASS` use only `op`.
+`operands` is don't-care.
 
-##### `ACC_INST_OPCODE_ACC_STRIDE`
+##### `ACC.STRIDE`
 
-| Bits | Field | Description |
-|---|---|---|
-| `[1:0]` | `elements_in_row` | Encoded row-width selector (0/1/2 → 16/32/64 elements per row); an immediate slot field, not CR/LR-resolved. |
-| `[3:2]` | `horizontal_stride` | Encoded column-decimation mode (0/1/2 → off/on/on_inv); an immediate slot field, not CR/LR-resolved. |
-| `[5:4]` | `vertical_stride` | Encoded row-decimation mode (0/1/2 → off/on/on_inv); an immediate slot field, not CR/LR-resolved. |
-| `[7:6]` | `offset` | CTRL-resolved **live** value of the `offset` `LrIdx` operand, truncated to its low 2 bits — `offset % 4` is exactly those 2 bits since 4 is a power of 2, so no arithmetic is needed to derive them from the 32-bit `LR` register. 4 possible values; ACC multiplies by 32 (a shift) to get the `R_ACC` start index: `0`, `32`, `64`, or `96`. |
+| Bits | Field | Source | Values |
+|------|-------|--------|--------|
+| `[15:0]` | `ds` | `CRn.L` or `CRn.H` | `num_partitions` (`ds[9:8]`): rows = `1 << ds[9:8]`, elements per row = `128 >> ds[9:8]`. |
+| `[17:16]` | `horizontal_stride` | Immediate | `0` = `OFF`, `1` = `ON`, `2` = `ON_INV`. `3` is reserved: ACC treats it as `2` (`ON_INV`) and sets `H_STRIDE_RESERVED`. |
+| `[19:18]` | `vertical_stride` | Immediate | `0` = `OFF`, `1` = `ON`, `2` = `ON_INV`. `3` is reserved: ACC treats it as `2` (`ON_INV`) and sets `V_STRIDE_RESERVED`. |
+| `[22:20]` | `offset` | Immediate | `0`-`7`: the first written `R_ACC` element is `offset x 16` (`0`, `16`, ..., `112`). |
 
-Total: 8 bits used (`[7:0]`); `[131:8]` is don't-care.
+`ACC.STRIDE` writes `N` elements (`32`, `64` or `128`) from `offset x 16`. If
+`offset x 16 + N` is above 128, ACC drops the elements past `R_ACC[127]`
+and sets `STRIDE_OVERFLOW` (section 3.3). For example, `offset = 7` with
+`N = 64` writes `kept[0..15]` to `R_ACC[112..127]` and drops `kept[16..63]`.
 
-##### `ACC_INST_OPCODE_AGG_SUM_FIRST`, `ACC_INST_OPCODE_AGG_SUM`, `ACC_INST_OPCODE_AGG_MAX_FIRST`, `ACC_INST_OPCODE_AGG_MAX`
+##### `AGG.SUM`, `AGG.SUM.FIRST`, `AGG.MAX`, `AGG.MAX.FIRST`
 
-| Bits | Field | Description |
-|---|---|---|
-| `[6:0]` | `dest_slot` | CTRL-resolved **post-LR-write** value of the `dest_slot` `LrIdx` operand, truncated to its low 7 bits — `dest_slot % 128` is exactly those 7 bits since 128 is a power of 2. Range 0–127, directly addressing an `R_ACC` word. |
-| `[14:7]` | `valid_elements` | The `valid_elements` field CTRL decodes out of the `cr_idx` `DstructureCrIdx` operand's `CR` register (8 bits, range 0–128); ACC clamps it to `min(valid_elements, 128)` itself. |
+| Bits | Field | Source | Values |
+|------|-------|--------|--------|
+| `[15:0]` | `ds` | `CRn.L` or `CRn.H` | `valid_elements` (`ds[7:0]`) |
+| `[22:16]` | `dest_slot` | `LR`, value at the end of the cycle | `0`-`127`: the written `R_ACC` element. CTRL sends the 7 LSBs of the `LR` value. A value above 127 is CTRL's case\*. |
 
-Total: 15 bits used (`[14:0]`); `[131:15]` is don't-care.
+##### `ACC.RESHAPE`
 
-##### `ACC_INST_OPCODE_ACC_RESHAPE`
+| Bits | Field | Source | Values |
+|------|-------|--------|--------|
+| `[55:0]` | `source` | `LRD`, value at the end of the cycle | 8 indices into `mult_res`, 7 bits each: `source[k]` is at `[7k+6:7k]`. |
+| `[111:56]` | `dest` | `LRD`, value at the end of the cycle | 8 indices into `R_ACC`, 7 bits each: `dest[k]` is at `[56+7k+6:56+7k]`. |
+| `[115:112]` | `number_idx` | Immediate or `LR` | `0`-`8`: the number of copied elements. ACC treats `9`-`15` as `8` and sets `NUMBER_IDX_ABOVE_8`. |
 
-| Bits | Field | Description |
-|---|---|---|
-| `[63:0]` | `source` | CTRL-resolved **post-LR-write** value of the `source` `LrdIdx` operand — the concatenated `LR(n+1):LR(n)` pair, read as 8 byte elements (`source[0..7]`), each a `MULT_RES` word index. |
-| `[127:64]` | `dest` | CTRL-resolved **post-LR-write** value of the `dest` `LrdIdx` operand — the concatenated `LR(n+1):LR(n)` pair, read as 8 byte elements (`dest[0..7]`), each an `R_ACC` word index. |
-| `[131:128]` | `reshape_mask` | CTRL-resolved value of the `reshape_mask` `LrOrReshapeMaskImmediate` operand: the immediate value if the encoded field is `< RESHAPE_MASK_LR_OFFSET` (8), otherwise the value of `LR[encoded − RESHAPE_MASK_LR_OFFSET]`. Field width is derived from the shared union field at assembler-build time (currently 4 bits); ACC raises an error if this resolved value exceeds `RESHAPE_ELEMENT_COUNT` (8) rather than clamping it. |
+`number_idx` is an unsigned integer, not a floating-point value: `4'b1000`
+is `8`. Every value from `8` to `15` has bit `[3]` set, so
+`n = number_idx[3] ? 8 : number_idx[2:0]`.
 
-Total: 132 bits used (`[131:0]`) — the widest opcode, so it sets the
-buffer's overall width.
+The `LRD` holds 8 indices of 1 byte, with index `k` in byte `k`
+([IPU ARCH 4.2](ARCH-ipu-top.md#42-lrd)). CTRL sends the 7 LSBs of each byte.
+A participating index of 128 or more, or a `number_idx` above 8, is F-5, which
+CTRL detects\*.
 
 ### 3.2 Outputs
 
 | Name | Type and Direction | Description |
 |------|--------------------|-------------|
-| `r_acc` | `output logic [127:0][31:0]` | The updated 128-element accumulator, driven to the AaQ stage every cycle (see the AaQ spec, §3.1). |
-| `aaq_vliw_bus` | `output logic [AAQ_BUS_W-1:0]` | Forwarded unchanged to the AaQ stage. |
-| `str_vliw_bus` | `output logic [STR_BUS_W-1:0]` | Forwarded unchanged to the AaQ stage (AaQ forwards it again to STORE). |
+| `data_out` | `output logic [127:0][31:0]` | 128 FP32 elements, to the AaQ stage. |
+| `aaq_bus` | `output logic [AAQ_BUS_W-1:0]` | The `aaq_bus` input, unchanged. |
+| `cause` | `output logic [CAUSE_W-1:0]` | Sticky event flags, one bit per event (section 3.3). |
 
-## 4. Disclaimers
+### 3.3 Cause
 
-- The ACC slot executes once per VLIW cycle.
-- Slot execution order within a VLIW word: CTRL → MULT → **ACC** → AaQ → STR.
-- `NOP` performs no state changes (`R_ACC` unchanged).
-- ACC never reads the CR/LR register files directly — every CR/LR-derived
-  operand value (`valid_elements`, `partition`, resolved LR values, etc.)
-  arrives pre-resolved on `acc_vliw_bus` from CTRL.
+ACC detects the arithmetic events of ACC
+([Faults](../requirements/faults.md#arithmetic-events)\*) and the
+out-of-range operand values that reach it. An event never halts. ACC writes
+its result to `R_ACC` as usual, with a legal value in place of an
+out-of-range operand.
 
-## 5. Data and Register Model
+`cause` is a **sticky** register in ACC: each cycle, ACC ORs the events of the
+instruction into it, and a set bit stays set. Only `rst_n` clears it. `cause` is
+wired to the controller that reads it.
 
-- `R_ACC` is **128 elements × 32 bits**, matching `MULT_RES`'s width and element
-  count. (The hardware parameter for this count is named `LANES`.)
-- Each element's numeric interpretation (INT32 vs FP32) tracks whatever format
-  `MULT_RES` was produced in that cycle — ACC's ALU does not carry an
-  independent dtype selector of its own.
-- **No dedicated clear/reset instruction.** Initialization is done purely
-  through the `.FIRST` mnemonic variants:
-  - `X` (no suffix) — running accumulation: combines `MULT_RES` with the
-    **previous** `R_ACC` value (read from the pre-cycle snapshot, so it does
-    not see this same cycle's in-flight write).
-  - `X.FIRST` — clean-init: overwrites `R_ACC` with a value derived purely
-    from `MULT_RES`, ignoring whatever was previously in `R_ACC`.
-  - This pairing applies to `ACC.ADD`/`ACC.ADD.FIRST`, `ACC.MAX`/`ACC.MAX.FIRST`,
-    `ACC.SUB`/`ACC.SUB.FIRST`, and `AGG.SUM`/`AGG.SUM.FIRST`,
-    `AGG.MAX`/`AGG.MAX.FIRST`.
-- `AGG.SUM`/`AGG.MAX` (and their `.FIRST` variants) reduce **all active
-  elements of `MULT_RES`** — not `R_ACC` — down to a single scalar, written
-  into one `R_ACC` word at an LR-selected index. The active element count
-  (`valid_elements`) and `partition` come from a `DstructureCrIdx` operand
-  (`cr_idx`: any `CR0`–`CR15`, must be given explicitly; `CR15`
-  conventionally holds dstructure config but is not an implicit default —
-  see the CLAUDE.md project directives).
-- **Historical note:** cross-element aggregation (`AGG.*`) was moved into the
-  ACC slot specifically to remove a RAW hazard that existed when it lived
-  in a separate AAQ-writable scalar register file consumed by MULT/ACC.
-- `ACC.RESHAPE` scatters `MULT_RES` elements into `R_ACC` at LR-pair-selected
-  indices, rather than reducing `MULT_RES` elementwise or aggregating them.
-  Like every other ACC-stage operation it reads this cycle's `MULT_RES`
-  (the `mult_res` input, §3.1): a `MULT.*` in the same instruction word is
-  the product it scatters. A participating `source[i]`/`dest[i]` outside
-  `[0, 127]`, or a resolved `reshape_mask` greater than `RESHAPE_ELEMENT_COUNT`
-  (8), raises an error rather than being silently skipped or clamped.
+| Bit | Event | Set when |
+|-----|-------|----------|
+| `[0]` | `ACC_OVERFLOW` | A result from finite inputs rounds to `inf` or `-inf` (below). |
+| `[1]` | `NAN_RESULT` | A result is `NaN` and no input is `NaN` (below). |
+| `[2]` | `H_STRIDE_RESERVED` | `ACC.STRIDE` with `horizontal_stride = 3`. ACC uses `2` (`ON_INV`). |
+| `[3]` | `V_STRIDE_RESERVED` | `ACC.STRIDE` with `vertical_stride = 3`. ACC uses `2` (`ON_INV`). |
+| `[4]` | `NUMBER_IDX_ABOVE_8` | `ACC.RESHAPE` with `number_idx` of `9`-`15`. ACC uses `8`. |
+| `[5]` | `OP_RESERVED` | `op` of `12`-`15`. ACC runs a `NOP`. |
+| `[6]` | `STRIDE_OVERFLOW` | `ACC.STRIDE` with `offset x 16 + N` above 128. ACC drops the elements past `R_ACC[127]`. |
 
-## 6. ISA: Instruction Reference
+**`ACC_OVERFLOW`.** A value is `±inf` when its exponent is `0xFF` and its
+mantissa is `0`. ACC compares the inputs with the result:
+
+| Operation | Checked values | `ACC_OVERFLOW` when |
+|-----------|----------------|---------------------|
+| `ACC.ADD`, `ACC.SUB` | Each of the 128 elements: `R_ACC[i]`, `mult_res[i]` and the result | For some `i`, the result is `±inf` and neither input is `±inf`. |
+| `AGG.SUM`, `AGG.SUM.FIRST` | The final result of the tree only, against the 128 masked tree inputs (and `R_ACC[dest_slot]` for `AGG.SUM`) | The result is `±inf` and no input is `±inf`. |
+
+ACC ORs the 128 element checks of `ACC.ADD` and `ACC.SUB` into the one bit.
+An overflow inside the AGG tree is not checked: only the final result is.
+`ACC.MAX`, `AGG.MAX`, `ACC.SET`, `ACC.STRIDE` and `ACC.RESHAPE` never set
+`ACC_OVERFLOW`.
+
+**`NAN_RESULT`.** ACC sets it when it **creates** a `NaN`, not when it passes
+one on. A value is `NaN` when its exponent is `0xFF` and its mantissa is not
+`0`. The checked values are the same as for `ACC_OVERFLOW`:
+
+| Operation | `NAN_RESULT` when |
+|-----------|-------------------|
+| `ACC.ADD`, `ACC.SUB` | For some `i`, the result is `NaN` and neither input is `NaN` (for example `inf + -inf`). |
+| `AGG.SUM`, `AGG.SUM.FIRST` | The final result of the tree is `NaN` and no input is `NaN`. |
+
+ACC ORs the 128 element checks into the one bit. A `NaN` that arrives in
+`mult_res` or is already in `R_ACC` does not set it. `ACC.MAX`, `AGG.MAX`,
+`ACC.SET`, `ACC.STRIDE`, `ACC.RESHAPE` and `BYPASS` never set `NAN_RESULT`.
+
+> **TBD:** `CAUSE_W` and the meaning of each bit.
+
+\* The list of arithmetic events is a proposal.
+
+### 3.4 Parameters
+
+| Name | Value | Description |
+|------|-------|-------------|
+| `NUM_ELEMENTS` | `128` | Elements in `mult_res`, `R_ACC` and `data_out` ([IPU ARCH 13](ARCH-ipu-top.md#13-parameters)). |
+| `AAQ_BUS_W` | TBD | Width of `aaq_bus`. |
+| `CAUSE_W` | `7` | Width of `cause`: bits `[0]`-`[6]` (section 3.3). TBD: may grow. |
+
+## 4. Datapath and Timing
+
+ACC has two pipeline stages. An instruction that enters at cycle `T` updates
+`R_ACC` and drives `data_out`, `aaq_bus` and `cause` at `T+2`. The AGG tree is
+the longest path, so it is split across the two stages.
+
+> **TBD:** the number of stages may change after synthesis.
+
+![ACC pipeline: Stage 1, a register column at T+1, Stage 2, and R_ACC with a register column at T+2](assets/acc-pipeline.svg)
+
+Each yellow column is one register level. The `T+2` column has two special
+registers: `R_ACC`, and the sticky `cause` register. The other lines
+(`mult_res` and `op == BYPASS` for the output mux, and `aaq_bus`) pass through
+one plain register per column.
+
+### 4.1 Stages
+
+| Stage | Cycle | Work |
+|-------|-------|------|
+| 1 | `T` → `T+1` | Everything that depends only on `mult_res` and `operands`: levels 1-4 of the AGG tree (128 → 8 partial results, masked to the first `valid_elements` elements), the element selection of `ACC.STRIDE`, the 8-element gather of `ACC.RESHAPE`, the decode of `op` and the operand checks for `cause`. |
+| 2 | `T+1` → `T+2` | Levels 5-7 of the AGG tree (8 → 1). Everything that reads `R_ACC`: `ACC.ADD`, `ACC.SUB` and `ACC.MAX` (128 FP32 units); adding the tree result to `R_ACC[dest_slot]` for `AGG.SUM` and `AGG.MAX`. Then the write to `R_ACC`, including the `ACC.SET`, `ACC.STRIDE` and `ACC.RESHAPE` writes, and the arithmetic events for `cause`. |
+
+**Every read of `R_ACC` is in stage 2.** ACC starts one instruction per cycle,
+so the next instruction reaches stage 2 one cycle after this one writes
+`R_ACC`. It reads the updated value, and ACC needs no forwarding. The AGG tree
+therefore does not include `R_ACC[dest_slot]`: the running variants add it in
+stage 2, after level 7.
+
+**AGG masking.** The tree always has 128 inputs. Element `i` enters as
+`mult_res[i]` when `i < min(valid_elements, 128)`, and as the identity value
+otherwise: `0` for `AGG.SUM`, `-inf` for `AGG.MAX`. So `AGG.MAX.FIRST` with
+`valid_elements = 0` writes `-inf`, and `AGG.SUM.FIRST` writes `0`.
+
+**FP32 adder.** Every FP32 add in ACC (`ACC.ADD`, `ACC.SUB`, the AGG.SUM tree
+and the running `AGG.SUM` add) is IEEE-754 single precision, combinational:
+
+| Topic | Requirement |
+|-------|-------------|
+| Rounding | Round to nearest, ties to even. Alignment keeps guard, round and sticky bits. |
+| Subnormals | Full support, as inputs and as results. |
+| `NaN` input | The result is `NaN` (`0x7FC00000`). |
+| `inf + (-inf)` | `NaN` (`0x7FC00000`). |
+| `±inf + f`, `inf + inf` of the same sign | That infinity. |
+| Overflow | `±inf`: `{sign, 8'hFF, 23'h0}`, never a `NaN` code. |
+| `x - x` | `+0`. `-0 + -0` is `-0`. |
+
+`ACC.SUB` uses the same adder with the sign of `mult_res[i]` flipped. The
+special cases follow section 7.2.
+
+The adder has no flag outputs. ACC detects `ACC_OVERFLOW` and `NAN_RESULT`
+outside it, from the adder's inputs and result (section 3.3): one check per
+adder of `ACC.ADD`/`ACC.SUB`, and one on the final result of the AGG.SUM tree.
+The external check depends on the adder giving `±inf` on overflow.
+
+`ACC.MAX` and `AGG.MAX` use an FP32 comparator, not the adder: a `NaN` input
+gives `NaN`, `inf` wins and `-inf` loses (section 7.2).
+
+### 4.2 Output
+
+`data_out` is a 2:1 mux after the registers:
+
+```text
+data_out = bypass_q2 ? mult_res_q2 : R_ACC
+```
+
+`bypass_q2` (`op == BYPASS`) and `mult_res_q2` are delayed by two register
+levels, so `data_out` is aligned with `R_ACC` at `T+2`. In a `NOP` or a
+`BYPASS` cycle `R_ACC` keeps its value.
+
+`aaq_bus` passes through two register levels, unchanged.
+
+### 4.3 Cause Timing
+
+All the events of an instruction reach the sticky `cause` register together,
+at `T+2`:
+
+| Found in | Bits | Path to the `cause` register |
+|----------|------|------------------------------|
+| Stage 1 | `H_STRIDE_RESERVED`, `V_STRIDE_RESERVED`, `NUMBER_IDX_ABOVE_8`, `OP_RESERVED`, `STRIDE_OVERFLOW` | The `T+1` register, then `cause` |
+| Stage 2 | `ACC_OVERFLOW`, `NAN_RESULT` | Straight into `cause` |
+
+```text
+cause <= cause | {stage 2 events, stage 1 events from T+1}
+```
+
+### 4.4 Reset
+
+`rst_n` is asynchronous and active low.
+
+| Register | Reset value |
+|----------|-------------|
+| `R_ACC` | `0` (all 128 elements) |
+| `cause` | `0` |
+| The delayed `op` and `op == BYPASS` bits, at `T+1` and `T+2` | `NOP`, not `BYPASS` |
+| The data registers: the delayed `mult_res`, the `T+1` tree partial results and the stage 1 data | Not reset |
+
+The data registers need no reset: their values are not used until an
+instruction reaches them, and the reset `op` bits make the first cycles
+`NOP`s.
+
+## 5. Disclaimers
+
+- The ACC slot executes once per word.
+- Stage order: CTRL → MULT → **ACC** → AaQ
+  ([IPU ARCH 6.1](ARCH-ipu-top.md#61-stages)).
+- `NOP` changes no state. `R_ACC` keeps its value, and `data_out` is the
+  `R_ACC` value from before the `NOP`.
+- ACC never reads the `CR` and `LR` files. CTRL resolves every operand value
+  (`ds`, `LR` values, `LRD` indices) and sends it in `operands` (section 3.1).
+
+## 6. Data and Register Model
+
+- `R_ACC` is **128 elements x 32 bits**, the same as `mult_res`
+  (`NUM_ELEMENTS`, [IPU ARCH 13](ARCH-ipu-top.md#13-parameters)).
+- Each element of `R_ACC` and of `mult_res` is an FP32 value (IEEE-754 single
+  precision). It can be `inf` or `-inf`.
+- **Initialization:**
+  - `ACC.SET` sets every `R_ACC` element to `mult_res`. It starts a new
+    element-wise accumulation.
+  - `ACC.ADD`, `ACC.SUB` and `ACC.MAX` combine `mult_res` with the `R_ACC`
+    value from before this word.
+  - `AGG.SUM` and `AGG.MAX` each have a `.FIRST` variant. The running variant
+    uses the current `R_ACC[dest_slot]`. The `.FIRST` variant does not: its
+    result depends on `mult_res` only.
+- `AGG.SUM` and `AGG.MAX` reduce the **first `valid_elements` elements of
+  `mult_res`** (`n = min(valid_elements, 128)`), not of `R_ACC`, to one value.
+  ACC writes it to `R_ACC[dest_slot]`. `valid_elements` comes from the `ds`
+  operand (`CRn.L` or `CRn.H`).
+- **Historical note** (from the old MAS): cross-element aggregation (`AGG.*`)
+  was moved into the ACC slot specifically to remove a RAW hazard that existed
+  when it lived in a separate AAQ-writable scalar register file consumed by
+  MULT/ACC.
+- `ACC.RESHAPE` copies `mult_res[source[k]]` to `R_ACC[dest[k]]` for
+  `k = 0..number_idx-1`. When two `dest[k]` are equal, the higher `k` wins.
+  A participating index of 128 or more, or a `number_idx` above 8, is F-5,
+  which CTRL detects\*. ACC treats a `number_idx` of `9`-`15` as `8` and sets
+  `NUMBER_IDX_ABOVE_8` (section 3.3).
+- `BYPASS` sends `mult_res` to `data_out`. `R_ACC` keeps its value.
+
+## 7. Accumulator ISA
+
+The ACC slot is resolved by CTRL and forwarded down the pipeline. The stage
+does not read the CR/LR register files itself (see the [Control Stage spec](ARCH-stage-ctrl.md),
+section 3.2).
 
 The opcode enum (`acc_inst_opcode_t`, package `ipu_instr_pkg`) is generated
-from
-[`instruction_spec.py`](../../../src/ipu-isa/src/ipu_isa/instruction_spec.py)
-by
-[`sv_package.py`](../../../src/ipu-gen/src/ipu_gen/sv_package.py).
-Per the project's opcode-derivation rule, opcode = position within the
-`"acc"` slot dict — the table below lists mnemonics in that exact order.
+from [`instruction_spec.py`](../../../src/ipu-isa/src/ipu_isa/instruction_spec.py)
+by [`sv_package.py`](../../../src/ipu-gen/src/ipu_gen/sv_package.py).
 
-### 6.1 `ACC.ADD` (opcode 0): Accumulate Add
+**Instructions in this section:**
 
-- **Summary:** Running add accumulation: add the multiply result into each `R_ACC` element.
-- **Syntax:** `ACC.ADD`
-- **Operands:** none.
-- **Operation:**
-  ```text
-  for i in 0..127:
-      R_ACC[i] += MULT_RES[i]
-  ```
-- **Example:** `ACC.ADD;;`
+| Instruction | Purpose |
+|-------------|---------|
+| [`NOP`](#71-nop-no-operation) | Do nothing. |
+| [`ACC.SET`, `ACC.ADD`, `ACC.SUB`, `ACC.MAX`](#72-accset-accadd-accsub-accmax-element-wise-accumulate) | Set `R_ACC` to `input data`, or combine them, element by element. |
+| [`ACC.STRIDE`](#73-accstride-accumulator-stride) | Reshape `input data` into a range of `R_ACC` with a predetermined pattern. |
+| [`AGG.SUM`, `AGG.MAX`](#74-aggsum-aggmax-aggregate) | Reduce `input data` to one `R_ACC` element. |
+| [`ACC.RESHAPE`](#75-accreshape-reshape) | Copy chosen `input data` elements to chosen `R_ACC` elements. |
+| [`BYPASS`](#76-bypass-bypass) | Send `input data` to `output data`. |
 
-### 6.2 `ACC.ADD.FIRST` (opcode 1): Accumulate Add (First)
+---
 
-- **Summary:** Clean-init add: overwrite each `R_ACC` element with the multiply result, ignoring the previous `R_ACC`.
-- **Syntax:** `ACC.ADD.FIRST`
-- **Operands:** none.
-- **Operation:**
-  ```text
-  for i in 0..127:
-      R_ACC[i] = MULT_RES[i]
-  ```
-- **Example:** `ACC.ADD.FIRST;;`
+### 7.1 `NOP`: No Operation
 
-### 6.3 `ACC.MAX` (opcode 2): Accumulate Max
+No operation for the ACC slot. `R_ACC` keeps its value.
 
-- **Summary:** Running max accumulation: each `R_ACC` element takes the max of its current value and the multiply result.
-- **Syntax:** `ACC.MAX`
-- **Operands:** none.
-- **Operation:**
-  ```text
-  for i in 0..127:
-      R_ACC[i] = max(R_ACC[i], MULT_RES[i])
-  ```
-- **Example:** `ACC.MAX;;`
+#### Syntax
 
-### 6.4 `ACC.MAX.FIRST` (opcode 3): Accumulate Max (First)
+```text
+NOP
+```
 
-- **Summary:** Clean-init max: overwrite each `R_ACC` element unconditionally with the multiply result.
-- **Syntax:** `ACC.MAX.FIRST`
-- **Operands:** none.
-- **Operation:**
-  ```text
-  for i in 0..127:
-      R_ACC[i] = MULT_RES[i]   // unconditional overwrite
-  ```
-- **Example:** `ACC.MAX.FIRST;;`
+#### Operands
 
-### 6.5 `ACC.SUB` (opcode 4): Accumulate Subtract
+None.
 
-- **Summary:** Running subtract accumulation: subtract the multiply result from each `R_ACC` element.
-- **Syntax:** `ACC.SUB`
-- **Operands:** none.
-- **Operation:**
-  ```text
-  for i in 0..127:
-      R_ACC[i] -= MULT_RES[i]
-  ```
-- **Example:** `ACC.SUB;;`
+#### Example
 
-### 6.6 `ACC.SUB.FIRST` (opcode 5): Accumulate Subtract (First)
+```text
+NOP;;
+```
 
-- **Summary:** Clean-init subtract: set each `R_ACC` element to the negated multiply result.
-- **Syntax:** `ACC.SUB.FIRST`
-- **Operands:** none.
-- **Operation:**
-  ```text
-  for i in 0..127:
-      R_ACC[i] = -MULT_RES[i]
-  ```
-- **Example:** `ACC.SUB.FIRST;;`
+---
 
-### 6.7 `NOP` (opcode 6): No Operation
+### 7.2 `ACC.SET`, `ACC.ADD`, `ACC.SUB`, `ACC.MAX`: Element-wise Accumulate
 
-- **Summary:** No operation for the ACC slot; `R_ACC` unchanged.
-- **Syntax:** `NOP`
-- **Operands:** none.
+Sets each element of `R_ACC` to the same element of `input data`, or combines
+them. All 128 elements are written.
 
-### 6.8 `ACC.STRIDE` (opcode 7): Accumulator Stride
+#### Syntax
 
-- **Summary:** Reorder `MULT_RES` into `R_ACC` using horizontal/vertical stride decimation. Only the written `R_ACC` indices change; the rest of `R_ACC` is left unchanged.
-- **Syntax:** `ACC.STRIDE elements_in_row, horizontal_stride, vertical_stride, offset`
-- **Operands:**
-  - `elements_in_row`: elements per row viewed over the 128-element `MULT_RES` — encoded 0/1/2 → 16/32/64 elements (`elements_per_row`, minimum 16).
-  - `horizontal_stride`: column decimation mode — encoded 0/1/2 → `off`/`on`/`on_inv` (`on` keeps even-indexed columns per row, `on_inv` keeps odd-indexed columns).
-  - `vertical_stride`: row decimation mode — encoded 0/1/2 → `off`/`on`/`on_inv` (`on` keeps even-indexed rows, `on_inv` keeps odd-indexed rows).
-  - `offset`: `LR0`–`LR15` (`LrIdx`, live value); `(offset % 4) * 32` gives the start index in `R_ACC` (0, 32, 64, or 96).
-- **Operation:**
-  ```text
-  rows = 128 / elements_per_row
-  view MULT_RES as [rows][elements_per_row]
-  if horizontal_stride enabled: keep every 2nd column per row (parity per on/on_inv)
-  if vertical_stride enabled:   keep every 2nd row (parity per on/on_inv)
-  N = 128 >> (horizontal_stride_enabled + vertical_stride_enabled)   // 128, 64, or 32
-  start = (offset % 4) * 32
-  R_ACC[start : start + N] = decimated MULT_RES, row-major
-  ```
-- **Example:** `ACC.STRIDE 16, off, off, LR0;;`
-- **Notes:** when a data structure has fewer than 8 elements, hardware pads to 16 automatically (not programmable).
+```text
+ACC.SET
+ACC.ADD
+ACC.SUB
+ACC.MAX
+```
 
-### 6.9 `AGG.SUM.FIRST` (opcode 8): Aggregate Sum (First)
+#### Operands
 
-- **Summary:** Sum active `MULT_RES` elements and write the result into `R_ACC` at the slot given by `LR[dest_slot]`. The current value at the destination slot is **not** included (clean initialization).
-- **Syntax:** `AGG.SUM.FIRST dest_slot, cr_idx`
-- **Operands:**
-  - `dest_slot`: `LR0`–`LR15` (`LrIdx`, post-LR-write value) — its value gives the destination slot in `R_ACC` (0–127).
-  - `cr_idx`: `CR0`–`CR15` (`DstructureCrIdx`, must be given explicitly) — supplies `valid_elements`.
-- **Operation:**
-  ```text
-  n = min(CR[cr_idx].valid_elements, 128)
-  dest = LR[dest_slot] % 128
-  R_ACC[dest] = sum(MULT_RES[0..n-1])
-  ```
-- **Example:** `AGG.SUM.FIRST LR0, CR3;;`
+None.
 
-### 6.10 `AGG.SUM` (opcode 9): Aggregate Sum
+#### Operation
 
-- **Summary:** Sum active `MULT_RES` elements and add the result to `R_ACC` at the slot given by `LR[dest_slot]` (running cross-cycle accumulation).
-- **Syntax:** `AGG.SUM dest_slot, cr_idx`
-- **Operands:** identical to `AGG.SUM.FIRST`.
-- **Operation:**
-  ```text
-  n = min(CR[cr_idx].valid_elements, 128)
-  dest = LR[dest_slot] % 128
-  R_ACC[dest] = sum(MULT_RES[0..n-1]) + R_ACC[dest]
-  ```
-- **Example:** `AGG.SUM LR0, CR3;;`
+For each element `i` in `0..127`:
 
-### 6.11 `AGG.MAX.FIRST` (opcode 10): Aggregate Max (First)
+| Mnemonic | `R_ACC[i]` becomes |
+|----------|--------------------|
+| `ACC.SET` | `input_data[i]` |
+| `ACC.ADD` | `R_ACC[i] + input_data[i]` |
+| `ACC.SUB` | `R_ACC[i] - input_data[i]` |
+| `ACC.MAX` | `input_data[i]` if `input_data[i] > R_ACC[i]`, else `R_ACC[i]` |
 
-- **Summary:** Find the maximum of active `MULT_RES` elements and write it into `R_ACC` at the slot given by `LR[dest_slot]`. The current destination value is **not** used as a seed.
-- **Syntax:** `AGG.MAX.FIRST dest_slot, cr_idx`
-- **Operands:** identical to `AGG.SUM.FIRST`.
-- **Operation:**
-  ```text
-  n = min(CR[cr_idx].valid_elements, 128)
-  dest = LR[dest_slot] % 128
-  R_ACC[dest] = max(MULT_RES[0..n-1])
-  // when n = 0: identity seed (INT32_MIN for integer elements, -inf for float elements)
-  ```
-- **Example:** `AGG.MAX.FIRST LR0, CR3;;`
+**Special cases.** `param1` is `R_ACC[i]` and `param2` is `input_data[i]`. `x`
+is any value that is not NaN. `f` is a finite value. `±inf` is `inf` or `-inf`.
 
-### 6.12 `AGG.MAX` (opcode 11): Aggregate Max
+| Mnemonic | Case | Result |
+|----------|------|--------|
+| `ACC.ADD`, `ACC.SUB`, `ACC.MAX` | `param1` or `param2` is NaN | NaN |
+| `ACC.ADD` | One parameter is `inf`, the other is `-inf` | NaN |
+| `ACC.SUB` | `param1` and `param2` are the same infinity | NaN |
+| `ACC.ADD` | One parameter is `±inf`, the other is `f` or the same infinity | That infinity |
+| `ACC.SUB` | `param1` is `±inf`, `param2` is `f` or the opposite infinity | `param1` |
+| `ACC.SUB` | `param1` is `f`, `param2` is `±inf` | `-param2` |
+| `ACC.MAX` | One parameter is `inf`, the other is `x` | `inf` |
+| `ACC.MAX` | One parameter is `-inf`, the other is `x` | `x` |
 
-- **Summary:** Find the maximum of active `MULT_RES` elements seeded with the current destination slot value (running cross-cycle max).
-- **Syntax:** `AGG.MAX dest_slot, cr_idx`
-- **Operands:** identical to `AGG.SUM.FIRST`.
-- **Operation:**
-  ```text
-  n = min(CR[cr_idx].valid_elements, 128)
-  dest = LR[dest_slot] % 128
-  R_ACC[dest] = max(MULT_RES[0..n-1], R_ACC[dest])
-  ```
-- **Example:** `AGG.MAX LR0, CR3;;`
+#### Example
 
-### 6.13 `ACC.RESHAPE` (opcode 12): Reshape
+```text
+ACC.SET;;            // first partial product of a dot product
+ACC.ADD;;            // add the next ones
+```
 
-- **Summary:** Scatter `MULT_RES` elements into `R_ACC`: for each of the trailing `(8 - reshape_mask)` byte elements of the `source`/`dest` `LRDn` pairs (indices `reshape_mask..7`), copy `MULT_RES[source[i]]` to `R_ACC[dest[i]]`.
-- **Syntax:** `ACC.RESHAPE source, dest, reshape_mask`
-- **Operands:**
-  - `source`: `LRD0`, `LRD2`, …, `LRD14` (`LrdIdx`, post-LR-write value) — read as `source[0..7]`, 8 byte elements, each a `MULT_RES` word index.
-  - `dest`: `LRD0`, `LRD2`, …, `LRD14` (`LrdIdx`, post-LR-write value) — read as `dest[0..7]`, 8 byte elements, each an `R_ACC` word index.
-  - `reshape_mask`: immediate 0–7 or an LR register (`LrOrReshapeMaskImmediate`) — selects the first participating element index; elements `reshape_mask..7` participate (`reshape_mask = 0` uses all 8, `reshape_mask = 7` uses only element 7, `reshape_mask = 8` uses none). When an LR is given, its value is used directly as the mask (not truncated).
-- **Operation:**
-  ```text
-  mult_res = MULT_RES   // this cycle's MULT result
-  mask = reshape_mask if immediate else LR[reshape_mask]
-  if mask > 8: raise error
-  for i in mask..7:
-      if source[i] >= 128 or dest[i] >= 128: raise error
-      R_ACC[dest[i]] = mult_res[source[i]]
-  ```
-- **Example:** `ACC.RESHAPE LRD0, LRD2, 0;;`
-- **Notes:** `reshape_mask` skips the lowest-indexed elements `0..reshape_mask-1`; the rest participate. **Example:** `reshape_mask = 2` skips elements 0, 1; elements 2-7 participate. **Example:** `reshape_mask = 5` skips elements 0-4; elements 5-7 participate.
+---
 
-### 6.14 Summary Table
+### 7.3 `ACC.STRIDE`: Accumulator Stride
 
-| Opcode | Mnemonic | Operands | One-line Effect |
-|--------|----------|----------|-----------------|
-| 0 | `ACC.ADD` | - | `R_ACC[i] += MULT_RES[i]` |
-| 1 | `ACC.ADD.FIRST` | - | `R_ACC[i] = MULT_RES[i]` |
-| 2 | `ACC.MAX` | - | `R_ACC[i] = max(R_ACC[i], MULT_RES[i])` |
-| 3 | `ACC.MAX.FIRST` | - | `R_ACC[i] = MULT_RES[i]` (unconditional) |
-| 4 | `ACC.SUB` | - | `R_ACC[i] -= MULT_RES[i]` |
-| 5 | `ACC.SUB.FIRST` | - | `R_ACC[i] = -MULT_RES[i]` |
-| 6 | `NOP` | - | no state change |
-| 7 | `ACC.STRIDE` | `elements_in_row, horizontal_stride, vertical_stride, offset` | decimate `MULT_RES` into `R_ACC[start:start+N]` |
-| 8 | `AGG.SUM.FIRST` | `dest_slot, cr_idx` | `R_ACC[dest] = sum(MULT_RES[0..n-1])` |
-| 9 | `AGG.SUM` | `dest_slot, cr_idx` | `R_ACC[dest] += sum(MULT_RES[0..n-1])` |
-| 10 | `AGG.MAX.FIRST` | `dest_slot, cr_idx` | `R_ACC[dest] = max(MULT_RES[0..n-1])` |
-| 11 | `AGG.MAX` | `dest_slot, cr_idx` | `R_ACC[dest] = max(MULT_RES[0..n-1], R_ACC[dest])` |
-| 12 | `ACC.RESHAPE` | `source, dest, reshape_mask` | scatter `MULT_RES` elements into `R_ACC` per `LRDn` index pairs |
+A reshape with a predetermined pattern. It views `input data` as rows, keeps
+every second column and/or every second row, and writes the kept elements, row
+by row, into a range of `R_ACC`. The other `R_ACC` elements keep their values.
+
+#### Syntax
+
+```text
+ACC.STRIDE ds, horizontal_stride, vertical_stride, offset
+```
+
+#### Operands
+
+| Name | Type | Details |
+|------|------|---------|
+| `ds` | [`HalfCrIdx`](../reference/isa/operand-types.md#halfcridx) | `CR0.L`-`CR15.H`. Supplies `num_partitions` ([IPU ARCH 8.2](ARCH-ipu-top.md#82-data-structure-ds)): the number of rows of `input data`. |
+| `horizontal_stride` | [`Imm`](../reference/isa/operand-types.md#horizontalstride) | `off`, `on` or `on_inv`. Column pattern. |
+| `vertical_stride` | [`Imm`](../reference/isa/operand-types.md#verticalstride) | `off`, `on` or `on_inv`. Row pattern. |
+| `offset` | `Imm` | `0`, `16`, `32`, `48`, `64`, `80`, `96` or `112`. The first written `R_ACC` element. |
+
+**Pattern modes:**
+
+| Mode | Columns kept (`horizontal_stride`) | Rows kept (`vertical_stride`) |
+|------|------------------------------------|-------------------------------|
+| `off` | all | all |
+| `on` | even: `0, 2, 4, ...` | even: `0, 2, 4, ...` |
+| `on_inv` | odd: `1, 3, 5, ...` | odd: `1, 3, 5, ...` |
+
+#### Operation
+
+```text
+rows = num_partitions
+elements_in_row = 128 / num_partitions
+view input_data as [rows][elements_in_row]          // row r = input_data[r*elements_in_row ...]
+keep the columns selected by horizontal_stride
+keep the rows selected by vertical_stride
+kept = the kept elements, row by row                  // N elements
+
+R_ACC[offset + k] = kept[k]   for k in 0..N-1
+```
+
+The number of written elements is:
+
+| `horizontal_stride` | `vertical_stride` | `N` (`num_partitions` = `2`, `4`, `8`) | `N` (`num_partitions` = `1`) |
+|---------------------|-------------------|-----|-----|
+| `off` | `off` | 128 | 128 |
+| `on` / `on_inv` | `off` | 64 | 64 |
+| `off` | `on` / `on_inv` | 64 | 128 |
+| `on` / `on_inv` | `on` / `on_inv` | 32 | 64 |
+
+`offset + N` is at most 128.
+
+**Example:** `num_partitions = 8`, `horizontal_stride = on`,
+`vertical_stride = on`, `offset = 0`. `input data` is 8 rows of 16. The
+even columns of rows 0, 2, 4 and 6 are kept: 32 elements, written to
+`R_ACC[0..31]`.
+
+![ACC.STRIDE example: 8 rows of 16, even columns of even rows kept](assets/acc-stride.svg)
+
+> **Note:** When a data structure has fewer than 8 elements, the hardware pads
+> it to 16.
+
+#### Example
+
+```text
+ACC.STRIDE CR3.L, on, on, 0;;
+```
+
+---
+
+### 7.4 `AGG.SUM`, `AGG.MAX`: Aggregate
+
+Reduces the first `valid_elements` elements of `input data` to one value and
+writes it into one `R_ACC` element. The other `R_ACC` elements keep their
+values.
+
+#### Syntax
+
+```text
+AGG.SUM dest_slot, ds
+AGG.SUM.FIRST dest_slot, ds
+AGG.MAX dest_slot, ds
+AGG.MAX.FIRST dest_slot, ds
+```
+
+#### Operands
+
+| Name | Type | Details |
+|------|------|---------|
+| `dest_slot` | [`LrIdx`](../reference/isa/operand-types.md#lridx) | `LR0`-`LR15`. selects the written element. |
+| `ds` | [`HalfCrIdx`](../reference/isa/operand-types.md#halfcridx) | `CR0.L`-`CR15.H`. Supplies `valid_elements` ([IPU ARCH 8.2](ARCH-ipu-top.md#82-data-structure-ds)). |
+
+#### Operation
+
+```text
+n    = min(valid_elements, 128)
+```
+
+| Mnemonic | `R_ACC[dest_slot]` becomes |
+|----------|-----------------------|
+| `AGG.SUM` | `R_ACC[dest_slot] + sum(input_data[0..n-1])` |
+| `AGG.SUM.FIRST` | `sum(input_data[0..n-1])` |
+| `AGG.MAX` | `max(R_ACC[dest_slot], input_data[0..n-1])` |
+| `AGG.MAX.FIRST` | `max(input_data[0..n-1])` |
+
+**Special cases.** `AGG.SUM` and `AGG.SUM.FIRST` follow the `ACC.ADD` special
+cases. `AGG.MAX` and `AGG.MAX.FIRST` follow the `ACC.MAX` special cases
+(section 7.2).
+
+#### Example
+
+```text
+AGG.SUM.FIRST LR0, CR3.L;;      // R_ACC[LR0 % 128] = sum of the first valid_elements elements
+```
+
+---
+
+### 7.5 `ACC.RESHAPE`: Reshape
+
+A reshape with an arbitrary pattern: each element goes from any source index
+to any destination index. It copies up to 8 elements of `input data` to
+`R_ACC`. Two `LRD` register pairs hold the element indices: one list of 8
+source indices and one list of 8 destination indices. The other `R_ACC`
+elements keep their values.
+
+#### Syntax
+
+```text
+ACC.RESHAPE source, dest, number_idx
+```
+
+#### Operands
+
+| Name | Type | Details |
+|------|------|---------|
+| `source` | `LrdIdx` | `LRD0`, `LRD2`, ..., `LRD14`. 8 byte indices `source[0..7]` into `input data`. |
+| `dest` | `LrdIdx` | `LRD0`, `LRD2`, ..., `LRD14`. 8 byte indices `dest[0..7]` into `R_ACC`. |
+| `number_idx` | `LrIdx` / `Imm` | An immediate `0`-`7`, or `LR0`-`LR15` whose value is `0`-`8`. Elements `0..number_idx - 1` take part. |
+
+**`number_idx` values.** `number_idx` is the number of copied elements.
+Elements `k = 0..number_idx - 1` are copied:
+
+| `number_idx` | Copied `k` | Skipped `k` |
+|--------------|------------|-------------|
+| `0` | none | `0`-`7` |
+| `1` | `0` | `1`-`7` |
+| `2` | `0`-`1` | `2`-`7` |
+| `3` | `0`-`2` | `3`-`7` |
+| `4` | `0`-`3` | `4`-`7` |
+| `5` | `0`-`4` | `5`-`7` |
+| `6` | `0`-`5` | `6`-`7` |
+| `7` | `0`-`6` | `7` |
+
+**`LRD` layout.** `LRDn` is the 64-bit pair `{LR(n+1), LR(n)}`. It holds 8
+indices of 1 byte. Index `0` is in byte `0` of `LR(n)`:
+
+| Byte | Register byte | Index |
+|------|---------------|-------|
+| `7` | `LR(n+1)` byte `3` | `[7]` |
+| `6` | `LR(n+1)` byte `2` | `[6]` |
+| `5` | `LR(n+1)` byte `1` | `[5]` |
+| `4` | `LR(n+1)` byte `0` | `[4]` |
+| `3` | `LR(n)` byte `3` | `[3]` |
+| `2` | `LR(n)` byte `2` | `[2]` |
+| `1` | `LR(n)` byte `1` | `[1]` |
+| `0` | `LR(n)` byte `0` | `[0]` |
+
+Every participating `source[k]` and `dest[k]` is `0`-`127`.
+
+#### Operation
+
+```text
+for k in 0..number_idx-1:                   // ascending k
+    R_ACC[dest[k]] = input_data[source[k]]
+```
+
+When two `dest[k]` are equal, the higher `k` wins.
+
+**Example:** `number_idx = 6`, `source = 5, 9, 127, 100, 64, 42, 33, 20`,
+`dest = 0, 1, 18, 40, 64, 90, 101, 126`. Elements `k = 0..5` are copied, for
+example `R_ACC[0] = input_data[5]` and `R_ACC[18] = input_data[127]`.
+Elements `k = 6, 7` are skipped. The figure has one column per `k`.
+
+![ACC.RESHAPE example: number_idx = 6, k = 0..5 copied, k = 6, 7 skipped](assets/acc-reshape.svg)
+
+#### Example
+
+```text
+ACC.RESHAPE LRD0, LRD2, 6;;      // copy elements 0-5 of the index lists
+```
+
+---
+
+### 7.6 `BYPASS`: Bypass
+
+Sends `input data` to `output data`. `R_ACC` keeps its value.
+
+#### Syntax
+
+```text
+BYPASS
+```
+
+#### Operands
+
+None.
+
+#### Operation
+
+```text
+for i in 0..127:
+    output_data[i] = input_data[i]
+```
+
+#### Example
+
+```text
+BYPASS;;      // send the multiply result to the AaQ stage
+```
