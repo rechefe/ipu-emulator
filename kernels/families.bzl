@@ -51,7 +51,13 @@ KERNELS = {
         "matmul_x128_c4",
     ],
     "mobilevit": [],
-    "normalize": ["l2_normalize_channels", "layernorm", "packed_layernorm", "rmsnorm"],
+    "normalize": [
+        "groupnorm_mish",
+        "l2_normalize_channels",
+        "layernorm",
+        "packed_layernorm",
+        "rmsnorm",
+    ],
     "pooling": [
         "maxpool2d_nms",
         "maxpool2d_stride2",
