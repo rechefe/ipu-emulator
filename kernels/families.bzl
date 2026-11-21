@@ -39,7 +39,7 @@ KERNELS = {
         "pointwise_conv_tpl",
     ],
     "detect": ["channel_peak", "score_threshold"],
-    "elementwise": ["residual_add", "residual_add_rows", "scale"],
+    "elementwise": ["residual_add", "residual_add_rows", "scale", "swiglu_gate"],
     "linear": ["fully_connected"],
     "matmul": [
         "matmul_small",
