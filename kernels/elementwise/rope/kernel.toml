@@ -1,0 +1,101 @@
+# rope: half-split rotary position embedding on channel-major x, FP32 (Physical-AI K3).
+# cos/sin are precomputed and gathered on the host for this call's positions.
+[kernel]
+op = "rope"
+formats = ["fp32"]
+
+[params]
+heads    = { type = "int", min = 1 }
+head_dim = { type = "int", min = 2, multiple_of = 2 }   # D; rows d and d + D/2 pair up
+tokens   = { type = "int", min = 1 }                    # positions, 128 a tile, in the lanes
+
+[derived]
+tiles       = "ceil(tokens / 128)"
+half_rows   = "head_dim / 2 * tiles"            # rows of cos/sin = (i, tile) steps; x1 -> x2 offset
+head_stride = "head_dim * tiles"                # rows of one head in x and y
+wrap        = "1 - (heads - 1) * head_dim * tiles"   # last head of step j -> head 0 of step j + 1
+heads_m1    = "heads - 1"
+slot        = "128"                             # one R_CYCLIC slot, in elements
+qf          = "case_qf"                         # the case's QF half (0: FP32 ignores it)
+
+# Row order as l2_normalize_channels / layernorm: row = channel * tiles + tile,
+# channel = h * head_dim + d. cos/sin: row = i * tiles + tile.
+[inputs.x]
+shape = ["heads * head_dim", "tokens"]
+
+[inputs.cos]
+shape = ["head_dim / 2", "tokens"]
+
+[inputs.sin]
+shape = ["head_dim / 2", "tokens"]
+
+[outputs.y]
+shape = ["heads * head_dim", "tokens"]
+
+[abi]
+x           = "CR2"
+y           = "CR3"
+cos         = "CR4"
+sin         = "CR5"
+heads       = "CR6"
+heads_m1    = "CR7"
+half_rows   = "CR8"
+head_stride = "CR9"
+wrap        = "CR10"
+slot        = "CR11"
+qf          = "CR14"
+
+[tables]
+x = { repetitions = "half_rows" }   # one ascending walk over the heads per step j
+y = { repetitions = "half_rows" }   # written in the order x is read
+cos = { overhead_rows = 1 }   # the last step prefetches cos row J, never used
+sin = { overhead_rows = 1 }   # likewise sin row J
+
+[golden]
+reference = "reference.py:reference"
+tolerance = { fp32 = "FP32_ORDER" }     # two exact-fp32 products and one fp32 add per element
+
+[cases.default]                         # SmolVLA action expert, q heads, positions 241..481
+heads = 15
+head_dim = 64
+tokens = 241
+generator = "gen.py:positions_from_241"
+
+[cases.k_heads]                         # k heads, 50 action tokens
+heads = 5
+head_dim = 64
+tokens = 50
+generator = "gen.py:positions_from_241"
+
+[cases.single]                          # one head, one token: the heads == 1 path
+heads = 1
+head_dim = 64
+tokens = 1
+generator = "gen.py:positions_from_241"
+
+[cases.openvla_tile_boundary]           # head_dim 128, tokens straddling a tile
+heads = 2
+head_dim = 128
+tokens = 129
+generator = "gen.py:positions_from_241"
+
+[cases.openvla_32_heads]
+heads = 32
+head_dim = 128
+tokens = 8
+generator = "gen.py:positions_from_241"
+
+[cases.tiny]                            # smallest head: one pair of rows
+heads = [1, 3]
+head_dim = 2
+tokens = 128
+
+[benchmark]
+points = [
+    { heads = 15, head_dim = 64, tokens = 241 },
+    { heads = 5, head_dim = 64, tokens = 241 },
+    { heads = 15, head_dim = 64, tokens = 50 },
+    { heads = 5, head_dim = 64, tokens = 50 },
+    { heads = 32, head_dim = 128, tokens = 8 },
+]
+per = "heads"
