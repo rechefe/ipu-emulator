@@ -1,7 +1,9 @@
 # gqa_attn_v: grouped-query attention output, key-major P -> channel-major O,
 # FP32 (physical-AI wave 2, W2-A). o[h, c, i] = SUM_s p[h, s, i] v[h // group, c, s].
-# Takes softmax_columns(_packed)'s output per head (gqa_scores' layout); one
-# binary for every shape: every count is a CR (gqa_attn_v.asm).
+# Takes softmax_columns(_packed)'s output per block (gqa_scores' layout: with
+# pack_heads = 1 and lq <= 64, hpr heads of a KV group share one lane row);
+# one binary for every shape and both packings: every count is a CR, the
+# packing a run-time branch (gqa_attn_v.asm). o is always one head a row.
 [kernel]
 op = "gqa_attn_v"
 formats = ["fp32"]                     # ACTIVATE.EXACT identity stores
@@ -13,13 +15,22 @@ kv_heads = { type = "int", min = 1, max = 64 }     # KV heads (SmolVLA 5); heads
 head_dim = { type = "int", min = 1, max = 4096 }   # output channels per head
 lq       = { type = "int", min = 1, max = 4096 }   # queries, in the lanes
 lk       = { type = "int", min = 1, max = 4096 }   # keys, the contraction
+# 1: p packs the heads of a KV group side by side in the lanes when lq <= 64
+# (gqa_scores' layout); 0: one head a row. An int: the derived expressions read it.
+pack_heads = { type = "int", choices = [0, 1], default = 1 }
 
 [derived]
-tiles     = "ceil(lq / 128)"
-ktiles    = "ceil(lk / 128)"
 group     = "heads / kv_heads"                     # refused unless whole
+hpr       = "1 + pack_heads * (max(1, min(group, 128 // lq)) - 1)"   # heads per packed row
+units     = "ceil(group / hpr)"                    # packed rows (P blocks) per kv head
+hlast     = "group - (units - 1) * hpr"            # heads in a group's last unit
+blocks    = "kv_heads * units"
+width     = "hpr * lq"                             # lanes of a P row (lq unpacked)
+packed    = "min(1, hpr - 1)"
+tiles     = "ceil(width / 128)"                    # 1 whenever hpr > 1
+ktiles    = "ceil(lk / 128)"
 tq        = "halves(tiles, tiles - 1)"             # LOW: P / o row stride; HIGH: t-loop bound
-dg        = "halves(head_dim - 1, group - 1)"      # LOW: c-loop bound; HIGH: j-loop bound
+dg        = "halves(head_dim - 1, units - 1)"      # LOW: c-loop bound; HIGH: k-loop bound
 kk        = "halves(kv_heads - 1, ktiles - 1)"     # LOW: g-loop bound; HIGH: 0 = no full key tile
 # kt: LOW full-tile bound ktiles - 2, HIGH tail-tile bound tail - 2; either may
 # be -1, stored as 65535 (a half is read sign-extended).
@@ -27,10 +38,13 @@ kt        = "halves((ktiles - 2 + 65536) % 65536, (lk - 128 * (ktiles - 1) - 2 +
 v_rewind  = "head_dim * ktiles"                    # rows of one kv head's V
 o_hstride = "(head_dim - 1) * tiles + 1"           # o: last tile of head h -> head h + 1
 p_hstride = "(lk - 1) * tiles"                     # P: past the last tile of head h -> head h + 1
+unpack    = "halves(ds(min(lq, 128)), packed * lq)"   # LOW: an o row's lanes; HIGH: lane slot stride, 0 = unpacked
+slots     = "halves((hpr - 1) * lq, (hlast - 1) * lq)"  # rc_idx of the top slot of a full / a last unit
+o_rows    = "heads * head_dim"                     # the unpack's first o row + 1
 ds_qf     = "halves(ds(128), case_qf)"             # LOW: every lane; HIGH: the case's QF (FP32 ignores it)
 
 [inputs.p]
-shape = ["heads", "lk", "lq"]                      # row (h * lk + s) * tiles + t
+shape = ["blocks", "lk", "width"]                  # row (u * lk + s) * tiles + t, slot m = head g * group + k * hpr + m
 
 [inputs.v]
 shape = ["kv_heads * head_dim", "lk"]              # row (g * head_dim + c) * ktiles + kt
@@ -49,6 +63,9 @@ kt        = "CR8"
 v_rewind  = "CR9"
 o_hstride = "CR10"
 p_hstride = "CR11"
+unpack    = "CR12"
+slots     = "CR13"
+o_rows    = "CR14"
 ds_qf     = "CR15"
 
 [golden]
@@ -77,6 +94,34 @@ kv_heads = 1
 head_dim = 64
 lq = 50
 lk = 241
+generator = "gen.py:pv"
+
+[cases.expert_unpacked]                # pack_heads = 0 forces one head a row at lq = 50
+heads = 3
+kv_heads = 1
+head_dim = 64
+lq = 50
+lk = 241
+pack_heads = 0
+generator = "gen.py:pv"
+
+# Head packing over lq (group 3: hpr 2 at 50, 3 at 42 and 33, 2 at 64, 1 at
+# 65, 3 at 1) and over the group (1 .. 5: one-head, two-head and full last
+# units, 4 slots at group 4, lq 30), head_dim 1 and 2 (no / one u_row word).
+[cases.pack_lq]
+heads = 6
+kv_heads = 2
+head_dim = 5
+lq = [50, 42, 33, 64, 65, 1]
+lk = 37
+generator = "gen.py:pv"
+
+[cases.pack_group]
+heads = [2, 4, 6, 8, 10]
+kv_heads = 2
+head_dim = [1, 2, 6]
+lq = [50, 42, 30]
+lk = 5
 generator = "gen.py:pv"
 
 [cases.key_tiles]                      # tail tiles of 1, 2, 128 keys; a full-tile-only shape
@@ -118,4 +163,5 @@ points = [
     { heads = 15, kv_heads = 5, head_dim = 64, lq = 241, lk = 241 },
     { heads = 15, kv_heads = 5, head_dim = 64, lq = 50, lk = 291 },
     { heads = 15, kv_heads = 5, head_dim = 64, lq = 50, lk = 241 },
+    { heads = 15, kv_heads = 5, head_dim = 64, lq = 32, lk = 241 },
 ]

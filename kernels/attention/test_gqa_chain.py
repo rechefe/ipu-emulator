@@ -8,9 +8,13 @@ queries over the 241 prefix keys). The steps run on one ``Chain``:
 
 * ``gqa_scores`` (Q channel-major as rope emits it, K key-major, the
   host-precomputed mask bias), held to its golden;
-* the softmax over the keys of each head, unchanged softmax-family kernels:
-  ``softmax_columns`` (rows = lk, width = lq >= 65) or
-  ``softmax_columns_packed`` (width <= 64), held to their goldens;
+* the softmax over the keys of each score block, unchanged softmax-family
+  kernels: ``softmax_columns`` (rows = lk, width >= 65) or
+  ``softmax_columns_packed`` (width <= 64), held to their goldens. With head
+  packing (lq <= 64) a block holds hpr heads of one KV group side by side
+  (width = hpr * lq lanes); the softmax is per lane, so the packed block is
+  one column softmax. The block count and the width come from the kernel's
+  derived values (``blocks``, ``width``), not from the test;
 * ``gqa_attn_v`` on the stacked probabilities, held to its golden;
 
 and the output against torch eager attention (SmolVLA's
@@ -20,8 +24,9 @@ with ``finfo(float32).min``, softmax, P @ V) in float64.
 The scores and probabilities pass through the host between steps (the
 outputs read back, the next step's array inputs), as the MobileViT key-major
 chain does: the softmax kernels pin their regions to fixed rows, so a
-resident hand-over is refused. A head's softmax runs on its own: the column
-softmax reduces down every row, and the heads are stacked along the rows.
+resident hand-over is refused. A block's softmax runs on its own: the column
+softmax reduces down every row, and the blocks are stacked along the rows.
+pack_heads = 0 (one head a block) must give the same output.
 """
 
 from __future__ import annotations
@@ -34,6 +39,8 @@ import pytest
 import torch
 
 from ipu_harness.chain import Chain
+from ipu_harness.manifest import load_manifest
+from ipu_harness.params import check_params
 from ipu_isa.formats import ElementFormat
 
 FP32 = ElementFormat.FP32
@@ -54,7 +61,11 @@ CALLS = {
     "prefix": (3, 1, 241, 241, "prefix"),
     "expert_self": (6, 2, 50, 291, "self"),
     "expert_cross": (3, 1, 50, 241, "cross"),
+    "cross_lq32": (3, 1, 32, 241, "cross"),  # hpr 3: one block of width 96 a group
+    "cross_lq20": (3, 1, 20, 121, "cross"),  # width 60: softmax_columns_packed
 }
+#: heads per packed row each call must get (gqa_scores' derived hpr)
+HPR = {"prefix": 1, "expert_self": 2, "expert_cross": 2, "cross_lq32": 3, "cross_lq20": 3}
 
 
 def eager_attention(q, k, v, keep, heads, kv_heads):
@@ -73,31 +84,55 @@ def eager_attention(q, k, v, keep, heads, kv_heads):
     return o.transpose(1, 2).reshape(heads * d, lq).numpy()
 
 
-def _softmax_step(chain: Chain, s_head: np.ndarray):
-    lk, lq = s_head.shape
-    name = "softmax_columns" if lq >= 65 else "softmax_columns_packed"
-    step = chain.run(name, {"rows": lk, "width": lq}, {"x": s_head}, check=True)
+def _softmax_step(chain: Chain, block: np.ndarray):
+    lk, width = block.shape
+    name = "softmax_columns" if width >= 65 else "softmax_columns_packed"
+    step = chain.run(name, {"rows": lk, "width": width}, {"x": block}, check=True)
     assert step.result.passed, step.result.describe()
     return np.asarray(step.result.outputs["y"], dtype=np.float32)
 
 
-def run_attention(q, k, m, v, heads, kv_heads):
-    """The three-stage chain; returns (scores, probabilities, output)."""
+def derived(dims):
+    """gqa_scores' [derived] values for these dimensions (blocks, width, hpr...)."""
+    manifest = load_manifest(Path(__file__).with_name("gqa_scores"))
+    return check_params(manifest, dims).derived
+
+
+def unpack(blocks: np.ndarray, heads, kv_heads, lq, hpr, units):
+    """Packed ``[blocks, lk, hpr * lq]`` -> ``[heads, lk, lq]`` (gqa_scores' layout)."""
+    group = heads // kv_heads
+    out = []
+    for h in range(heads):
+        g, j = divmod(h, group)
+        k, m = divmod(j, hpr)
+        out.append(blocks[g * units + k, :, m * lq : (m + 1) * lq])
+    return np.stack(out)
+
+
+def run_attention(tensors, heads, kv_heads, *, pack_heads=1):
+    """The three-stage chain; returns (per-head scores, per-head probabilities,
+    output, the derived values). ``tensors`` = (q, k, m, v)."""
+    q, k, m, v = tensors
     lq, lk = q.shape[-1], k.shape[1]
     dims = {"heads": heads, "kv_heads": kv_heads, "head_dim": HEAD_DIM, "lq": lq, "lk": lk}
+    dims["pack_heads"] = pack_heads
+    der = derived(dims)
     chain = Chain(FP32)
     scores = chain.run("gqa_scores", {**dims, "scale": SCALE}, {"q": q, "k": k, "m": m}, check=True)
     assert scores.result.passed, scores.result.describe()
-    s = np.asarray(scores.result.outputs["s"], dtype=np.float32)  # [h, lk, lq]
-    p = np.stack([_softmax_step(chain, s[h]) for h in range(heads)])
+    s = np.asarray(scores.result.outputs["s"], dtype=np.float32)  # [blocks, lk, width]
+    assert s.shape == (der["blocks"], lk, der["width"])
+    p = np.stack([_softmax_step(chain, s[b]) for b in range(der["blocks"])])
     out = chain.run("gqa_attn_v", dims, {"p": p, "v": v}, check=True)
     assert out.result.passed, out.result.describe()
-    return s, p, np.asarray(out.result.outputs["o"], dtype=np.float64)
+    per_head = (heads, kv_heads, lq, der["hpr"], der["units"])
+    o = np.asarray(out.result.outputs["o"], dtype=np.float64)
+    return unpack(s, *per_head), unpack(p, *per_head), o, der
 
 
-@pytest.mark.parametrize("call", CALLS.values(), ids=CALLS.keys())
-def test_gqa_chain_matches_eager_attention(call):
-    heads, kv, lq, lk, kind = call
+@pytest.mark.parametrize("name", CALLS)
+def test_gqa_chain_matches_eager_attention(name):
+    heads, kv, lq, lk, kind = CALLS[name]
     gen = _gen()
     rng = np.random.default_rng(lq * 1000 + lk)
     keep = gen.allowed(kind, lq, lk, rng)
@@ -106,9 +141,13 @@ def test_gqa_chain_matches_eager_attention(call):
     v = rng.uniform(-1, 1, size=(kv * HEAD_DIM, lk)).astype(np.float32)
     m = gen.mask_bias(keep).astype(np.float32)
 
-    s, p, o = run_attention(q, k, m, v, heads, kv)
+    s, p, o, der = run_attention((q, k, m, v), heads, kv)
+    assert der["hpr"] == HPR[name]
     want = eager_attention(q, k, v, keep, heads, kv)
     np.testing.assert_allclose(o, want, rtol=1e-4, atol=2e-5)
+    if der["hpr"] > 1:
+        *_, o_unpacked, _ = run_attention((q, k, m, v), heads, kv, pack_heads=0)
+        np.testing.assert_allclose(o, o_unpacked, rtol=1e-5, atol=1e-6)
 
     # Not degenerate: the mask is real (some keys of most queries masked),
     # masked keys get probability 0 (a padded query, every key masked,

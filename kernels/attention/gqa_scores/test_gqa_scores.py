@@ -1,8 +1,11 @@
 """gqa_scores outputs a broken kernel could not produce.
 
-- Each query head reads its own KV group: with Q = 1 and K[g] = g + 1, every
-  score of head h is scale * head_dim * (h // group + 1) (a wrong group, a
-  head read twice or a shifted block shows up).
+- Each query head reads its own KV group and lands in its own lane slot: with
+  Q[h] = h + 1 and K[g] = g + 1, every score of head h is scale * head_dim *
+  (h + 1) * (h // group + 1) (a wrong group, a head read twice, a shifted
+  block or a slot shifted onto its neighbour shows up), packed and not.
+- An empty slot of a last unit is finite; pack_heads = 0 gives the unpacked
+  layout, and the same scores.
 - The default case is not degenerate: masked scores are exactly the mask
   bias, the kept ones are real dot products (spread, not the bias, not 0).
 """
@@ -20,10 +23,27 @@ from ipu_isa.formats import ElementFormat
 FP32 = ElementFormat.FP32
 
 
+def unpack(s, heads, kv, lq, pack_heads=1):
+    """The packed ``[blocks, lk, hpr * lq]`` -> ``[heads, lk, lq]`` (block
+    g * units + k, slot m = head g * group + k * hpr + m)."""
+    group = heads // kv
+    hpr = max(1, min(group, 128 // lq)) if pack_heads else 1
+    units = -(-group // hpr)
+    assert s.shape[0] == kv * units and s.shape[2] == hpr * lq
+    out = np.empty((heads, s.shape[1], lq), s.dtype)
+    for h in range(heads):
+        g, j = divmod(h, group)
+        k, m = divmod(j, hpr)
+        out[h] = s[g * units + k, :, m * lq : (m + 1) * lq]
+    return out
+
+
 @pytest.mark.parametrize("masked", [True, False])
-def test_each_head_reads_its_kv_group(kernel, masked):
-    heads, kv, d, lq, lk = 6, 3, 8, 130, 5
-    q = np.ones((heads * d, lq), np.float32)
+@pytest.mark.parametrize(("heads", "kv", "lq"), [(6, 3, 130), (6, 2, 50), (8, 2, 30), (10, 2, 42)])
+def test_each_head_reads_its_kv_group(kernel, masked, heads, kv, lq):
+    d, lk = 8, 5
+    group = heads // kv
+    q = np.repeat(np.arange(1, heads + 1, dtype=np.float32), d)[:, None] * np.ones(lq, np.float32)
     k = np.ones((kv, lk, d), np.float32) * np.arange(1, kv + 1, dtype=np.float32)[:, None, None]
     inputs = {"q": q, "k": k}
     params = {"heads": heads, "kv_heads": kv, "head_dim": d, "lq": lq, "lk": lk, "masked": masked}
@@ -32,8 +52,30 @@ def test_each_head_reads_its_kv_group(kernel, masked):
     step = Chain(FP32).run(kernel, params, inputs, check=True)
     assert step.result.passed, step.result.describe()
     s = np.asarray(step.result.outputs["s"])
+    assert np.isfinite(s).all()
+    per_head = unpack(s, heads, kv, lq)
     for h in range(heads):
-        np.testing.assert_array_equal(s[h], np.float32(0.125 * d * (h // (heads // kv) + 1)))
+        want = np.float32(0.125 * d * (h + 1) * (h // group + 1))
+        np.testing.assert_array_equal(per_head[h], want)
+
+
+def test_pack_heads_zero_is_the_unpacked_layout(kernel):
+    heads, kv, d, lq, lk = 6, 2, 8, 40, 7
+    rng = np.random.default_rng(3)
+    inputs = {
+        "q": rng.uniform(-1, 1, (heads * d, lq)).astype(np.float32),
+        "k": rng.uniform(-1, 1, (kv, lk, d)).astype(np.float32),
+        "m": np.where(rng.random((lk, lq)) < 0.3, -1e30, 0.0).astype(np.float32),
+    }
+    params = {"heads": heads, "kv_heads": kv, "head_dim": d, "lq": lq, "lk": lk}
+    runs = {}
+    for pack_heads in (0, 1):
+        step = Chain(FP32).run(kernel, {**params, "pack_heads": pack_heads}, inputs, check=True)
+        assert step.result.passed, step.result.describe()
+        runs[pack_heads] = np.asarray(step.result.outputs["s"])
+    assert runs[0].shape == (heads, lk, lq)
+    assert runs[1].shape == (kv * 1, lk, 3 * lq)  # group 3, hpr 3: one unit a group
+    np.testing.assert_array_equal(unpack(runs[1], heads, kv, lq), runs[0])
 
 
 def test_default_case_is_not_degenerate(kernel, cases, run_case):
