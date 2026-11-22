@@ -1,18 +1,25 @@
 """gqa_scores' XMEM tables (``[kernel] tables``), per case.
 
-A hook, not ``[tables]``: the walks of qs, m and s interleave the heads of a
-KV group (j innermost), which the shape grammar cannot count, and depend on
-``masked`` (a bool). So the hook replays the rows the program touches, in its
-order (gqa_scores.asm), and splits them as ``ipu_harness.tables`` does: a
-repetition starts at a backward jump larger than ``jump_back``, and
-``jump_back`` is the smallest value covering every repetition's reach.
+A hook, not ``[tables]``: the walks of q, qs, m and s interleave the units of
+a KV group (u innermost) and the heads of a unit, which the shape grammar
+cannot count, and depend on ``masked`` (a bool). So the hook replays the rows
+the program touches, in its order (gqa_scores.asm), and splits them as
+``ipu_harness.tables`` does: a repetition starts at a backward jump larger
+than ``jump_back``, and ``jump_back`` is the smallest value covering every
+repetition's reach.
 
-Pass 1 reads q 0 .. R (one prefetch past it) and writes qs 0 .. R - 1, R =
-heads * head_dim * tiles. Pass 2, per (g, s, tile, j) with h = g * group + j:
-reads qs rows (h * head_dim + c) * tiles + tile, c = 0 .. head_dim - 1, and
-writes s row (h * lk + s) * tiles + tile. Masked: m row 0 before each g and
-after the last, and row s * tiles + tile + 1 after each (s, tile). Plain: the
-Q row 0 of the next head, the next tile, the next s and the next g are
+Pass 1, hpr = 1: reads q 0 .. R (one prefetch past it) and writes qs 0 .. R - 1,
+R = heads * head_dim * tiles. hpr > 1: q row 0 (the shift source), then per
+unit (first q row u0, hk heads): u0, and per channel c the rows of its heads
+m = 1 .. hk - 1 then the next channel's u0 + c + 1; each channel writes one qs
+row. The packed mask (masked): m row 0, then per key s the row s hpr - 1
+times and s + 1, writing qs rows mbase + s.
+
+Pass 2, per (g, s, tile, u): reads qs rows (u * head_dim + c) * tiles + tile,
+c = 0 .. head_dim - 1, and writes s row (u * lk + s) * tiles + tile. Masked:
+the mask row mbase before each g and after the last, and mbase + s * tiles +
+tile + 1 after each (s, tile) (from m, or from qs when packed). Plain: the Q
+row 0 of the next unit, the next tile, the next s and the next g are
 prefetched (the last of each one past what is used).
 """
 
@@ -45,56 +52,92 @@ def declare(rows, overhead_rows=0):
         jump_back = reach
 
 
-def _shape(p):
-    tiles = -(-p["lq"] // 128)
-    return p["heads"] // p["kv_heads"], p["head_dim"], p["lk"], tiles
+def shape(p):
+    """The [derived] packing values: group, hpr, units, hlast, tiles."""
+    group = p["heads"] // p["kv_heads"]
+    hpr = max(1, min(group, 128 // p["lq"])) if p["pack_heads"] else 1
+    units = -(-group // hpr)
+    return group, hpr, units, group - (units - 1) * hpr, -(-hpr * p["lq"] // 128)
 
 
-def _q_row(h, c, t, d, tiles):
-    return (h * d + c) * tiles + t
+def _pass1_packed(p, hpr, units, hlast):
+    """(q reads, m reads, qs writes) of the packed pass 1."""
+    d, lk = p["head_dim"], p["lk"]
+    q, m, qs = [0], [], []
+    u0 = 0
+    for _g, k in product(range(p["kv_heads"]), range(units)):
+        hk = hlast if k == units - 1 else hpr
+        q.append(u0)
+        for c in range(d):
+            q += [u0 + mm * d + c for mm in range(1, hk)] + [u0 + c + 1]
+            qs.append(len(qs))
+        u0 += hk * d
+    if p["masked"]:
+        mbase = len(qs)
+        m.append(0)
+        for s in range(lk):
+            m += [s] * (hpr - 1) + [s + 1]
+            qs.append(mbase + s)
+    return q, m, qs
 
 
-def _walks(p):
-    """(qs reads, m rows, s writes) of pass 2, in program order."""
-    group, d, lk, tiles = _shape(p)
+def _pass2(p, units, tiles, mbase):
+    """(qs or m reads in order as (table, row), s writes) of pass 2."""
+    d, lk = p["head_dim"], p["lk"]
     masked = bool(p["masked"])
-    qs, m, s = [], [0], []
-    if not masked:
-        qs.append(0)
+    mt = "qs" if mbase else "m"
+    reads, s = [], []
+
+    def q_row(u, c, t):
+        return ("qs", (u * d + c) * tiles + t)
+
+    if masked:
+        reads.append((mt, mbase))
+    else:
+        reads.append(q_row(0, 0, 0))
     for g in range(p["kv_heads"]):
-        h0 = g * group
+        u0 = g * units
         for key, t in product(range(lk), range(tiles)):
-            for j in range(group):
-                h = h0 + j
+            for j in range(units):
                 first = 0 if masked else 1
-                qs += [_q_row(h, c, t, d, tiles) for c in range(first, d)]
+                reads += [q_row(u0 + j, c, t) for c in range(first, d)]
                 if not masked:
-                    qs.append(_q_row(h + 1, 0, t, d, tiles))
-                s.append((h * lk + key) * tiles + t)
+                    reads.append(q_row(u0 + j + 1, 0, t))
+                s.append(((u0 + j) * lk + key) * tiles + t)
             if masked:
-                m.append(key * tiles + t + 1)
+                reads.append((mt, mbase + key * tiles + t + 1))
             else:
-                qs.append(_q_row(h0, 0, t + 1, d, tiles))
+                reads.append(q_row(u0, 0, t + 1))
             if t == tiles - 1 and not masked:
-                qs.append(_q_row(h0, 0, 0, d, tiles))
+                reads.append(q_row(u0, 0, 0))
         if masked:
-            m.append(0)
+            reads.append((mt, mbase))
         else:
-            qs.append(_q_row(h0 + group, 0, 0, d, tiles))
-    return qs, m, s
+            reads.append(q_row(u0 + units, 0, 0))
+    return reads, s
 
 
 def tables(plan):
     p = plan.params
-    rows = p["heads"] * p["head_dim"] * -(-p["lq"] // 128)
-    qs, m, s = _walks(p)
-    reads = [r for r in qs if r >= rows]
+    group, hpr, units, hlast, tiles = shape(p)
+    blocks = p["kv_heads"] * units
+    q_rows = p["heads"] * p["head_dim"] * -(-p["lq"] // 128)
+    qs_rows = blocks * p["head_dim"] * tiles + (p["lk"] if hpr > 1 else 0)
+    if hpr > 1:
+        q, m, qs = _pass1_packed(p, hpr, units, hlast)
+        mbase = blocks * p["head_dim"] if p["masked"] else 0
+    else:
+        q, m, qs = list(range(q_rows + 1)), [], list(range(q_rows))
+        mbase = 0
+    reads, s = _pass2(p, units, tiles, mbase)
+    qs += [row for table, row in reads if table == "qs"]
+    m += [row for table, row in reads if table == "m"]
     out = {
-        "q": {"overhead_rows": 1},
+        "q": declare(q, max(0, max(q) + 1 - q_rows)),
         "k": {"overhead_rows": 1},
         "s": declare(s),
-        "qs": declare(list(range(rows)) + qs, 1 + max(reads, default=rows - 1) - rows),
+        "qs": declare(qs, max(0, max(qs) + 1 - qs_rows)),
     }
     if p["masked"]:
-        out["m"] = declare(m, 1)
+        out["m"] = declare(m, max(0, max(m) + 1 - p["lk"] * tiles))
     return out
