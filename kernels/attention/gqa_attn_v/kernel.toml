@@ -1,0 +1,121 @@
+# gqa_attn_v: grouped-query attention output, key-major P -> channel-major O,
+# FP32 (physical-AI wave 2, W2-A). o[h, c, i] = SUM_s p[h, s, i] v[h // group, c, s].
+# Takes softmax_columns(_packed)'s output per head (gqa_scores' layout); one
+# binary for every shape: every count is a CR (gqa_attn_v.asm).
+[kernel]
+op = "gqa_attn_v"
+formats = ["fp32"]                     # ACTIVATE.EXACT identity stores
+tables = "tables.py:tables"            # the XMEM tables: walk restarts depend on tiles and head bounds
+
+[params]
+heads    = { type = "int", min = 1, max = 64 }     # query heads (SmolVLA 15)
+kv_heads = { type = "int", min = 1, max = 64 }     # KV heads (SmolVLA 5); heads % kv_heads == 0 (group)
+head_dim = { type = "int", min = 1, max = 4096 }   # output channels per head
+lq       = { type = "int", min = 1, max = 4096 }   # queries, in the lanes
+lk       = { type = "int", min = 1, max = 4096 }   # keys, the contraction
+
+[derived]
+tiles     = "ceil(lq / 128)"
+ktiles    = "ceil(lk / 128)"
+group     = "heads / kv_heads"                     # refused unless whole
+tq        = "halves(tiles, tiles - 1)"             # LOW: P / o row stride; HIGH: t-loop bound
+dg        = "halves(head_dim - 1, group - 1)"      # LOW: c-loop bound; HIGH: j-loop bound
+kk        = "halves(kv_heads - 1, ktiles - 1)"     # LOW: g-loop bound; HIGH: 0 = no full key tile
+# kt: LOW full-tile bound ktiles - 2, HIGH tail-tile bound tail - 2; either may
+# be -1, stored as 65535 (a half is read sign-extended).
+kt        = "halves((ktiles - 2 + 65536) % 65536, (lk - 128 * (ktiles - 1) - 2 + 65536) % 65536)"
+v_rewind  = "head_dim * ktiles"                    # rows of one kv head's V
+o_hstride = "(head_dim - 1) * tiles + 1"           # o: last tile of head h -> head h + 1
+p_hstride = "(lk - 1) * tiles"                     # P: past the last tile of head h -> head h + 1
+ds_qf     = "halves(ds(128), case_qf)"             # LOW: every lane; HIGH: the case's QF (FP32 ignores it)
+
+[inputs.p]
+shape = ["heads", "lk", "lq"]                      # row (h * lk + s) * tiles + t
+
+[inputs.v]
+shape = ["kv_heads * head_dim", "lk"]              # row (g * head_dim + c) * ktiles + kt
+
+[outputs.o]
+shape = ["heads * head_dim", "lq"]                 # row (h * head_dim + c) * tiles + t
+
+[abi]
+p         = "CR2"
+v         = "CR3"
+o         = "CR4"
+tq        = "CR5"
+dg        = "CR6"
+kk        = "CR7"
+kt        = "CR8"
+v_rewind  = "CR9"
+o_hstride = "CR10"
+p_hstride = "CR11"
+ds_qf     = "CR15"
+
+[golden]
+reference = "reference.py:reference"
+tolerance = { fp32 = "FP32_LONG" }     # an lk-term fp32 sum (up to 291 keys in the model)
+
+[cases.default]                        # SmolVLA prefix, one KV group: 241 keys, 241 queries
+heads = 3
+kv_heads = 1
+head_dim = 64
+lq = 241
+lk = 241
+generator = "gen.py:pv"
+
+[cases.expert_self]                    # action expert self-attention: 291 keys (3 key tiles), 50 queries
+heads = 6
+kv_heads = 2
+head_dim = 64
+lq = 50
+lk = 291
+generator = "gen.py:pv"
+
+[cases.expert_cross]                   # action expert cross-attention: 241 prefix keys
+heads = 3
+kv_heads = 1
+head_dim = 64
+lq = 50
+lk = 241
+generator = "gen.py:pv"
+
+[cases.key_tiles]                      # tail tiles of 1, 2, 128 keys; a full-tile-only shape
+heads = 2
+kv_heads = 1
+head_dim = 4
+lq = 129
+lk = [1, 2, 128, 129, 256, 385]
+generator = "gen.py:pv"
+
+[cases.mha]                            # group 1, three query tiles
+heads = 3
+kv_heads = 3
+head_dim = 2
+lq = 300
+lk = 7
+generator = "gen.py:pv"
+
+[cases.tiny]                           # one of everything
+heads = 1
+kv_heads = 1
+head_dim = 1
+lq = 1
+lk = 1
+generator = "gen.py:pv"
+
+[cases.smolvla_prefix]                 # the full model call (15 q heads over 5 KV heads)
+heads = 15
+kv_heads = 5
+head_dim = 64
+lq = 241
+lk = 241
+generator = "gen.py:pv"
+tier = "nightly"
+
+[benchmark]
+per = "heads"
+points = [
+    { heads = 15, kv_heads = 5, head_dim = 64, lq = 241, lk = 241 },
+    { heads = 15, kv_heads = 5, head_dim = 64, lq = 50, lk = 291 },
+    { heads = 15, kv_heads = 5, head_dim = 64, lq = 50, lk = 241 },
+]

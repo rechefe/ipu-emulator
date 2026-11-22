@@ -20,6 +20,8 @@ KERNELS = {
         "attn_v_bcast_36",
         "attn_v_bcast_48",
         "attn_v_bcast_60",
+        "gqa_attn_v",
+        "gqa_scores",
         "qk_scores_16x60",
         "qk_scores_256x36",
         "qk_scores_64x48",
