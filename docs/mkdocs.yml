@@ -134,6 +134,7 @@ nav:
           - Normalization and shaping: kernels/normalization-and-shaping.md
           - Attention: kernels/attention.md
           - MobileViT-S: kernels/mobilevit.md
+          - Physical AI: kernels/physical-ai.md
       - Code conventions: reference/code-conventions.md
       - Code review: reference/code-review.md
       - Glossary: reference/glossary.md
