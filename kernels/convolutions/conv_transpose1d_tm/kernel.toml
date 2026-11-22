@@ -1,0 +1,102 @@
+# conv_transpose1d_tm: time-major ConvTranspose1d(k 4, stride 2, pad 1), FP32:
+# DP3 / Diffusion Policy's Upsample1d, t_out = 2 t_in, split by output parity
+# into two 2-tap convs. One binary for every shape (conv_transpose1d_tm.asm).
+[kernel]
+op = "conv_transpose1d"
+formats = ["fp32"]
+tables = "tables.py:tables"              # the clipped end steps decide the walks
+
+[params]
+cin  = { type = "int", min = 1, max = 4096 }     # input channels, in the lanes of x
+cout = { type = "int", min = 1, max = 4096 }     # output channels, in the lanes of y
+t_in = { type = "int", min = 1, max = 512 }      # input time steps
+
+[derived]
+t_out   = "2 * t_in"
+ct_in   = "ceil(cin / 128)"
+ct_out  = "ceil(cout / 128)"
+ctl     = "ct_in - 1"                            # last x tile of a tap
+lbl     = "cin - 128 * (ct_in - 1) - 2"          # its lanes - 2 (the inner loop's bound)
+steps   = "halves(ct_in, cin)"                   # tlo + 1: x rows, weight rows
+xlim    = "halves(2 * ct_in - 1, t_in * ct_in - 1)"   # a step's x span - 1, the last x row
+par     = "ct_out * 2 * cin"                     # the odd parity's weight offset
+wblock  = "2 * cin"                              # weight rows per (parity, output tile)
+ctl_out = "ct_out - 1"
+ylast   = "2 * t_in * ct_out - 1"
+ds_qf   = "halves(ds(128), case_qf)"             # LOW: every lane; HIGH: QF (FP32 ignores it)
+
+[inputs.x]
+shape = ["t_in", "cin"]                  # row m * ct_in + it, zero past cin
+
+[inputs.w]
+shape = ["cin", "cout", 4]               # torch's ConvTranspose1d weight; stored rows (p, ot, kk, i)
+pack = "conv_transpose1d_tm_weights"     # pack.py
+
+[inputs.b]
+shape = ["cout"]
+
+[outputs.y]
+shape = ["t_out", "cout"]                # row j * ct_out + ot
+
+[abi]
+x       = "CR2"
+w       = "CR3"
+b       = "CR4"
+y       = "CR5"
+ctl     = "CR6"
+lbl     = "CR7"
+steps   = "CR8"
+xlim    = "CR9"
+par     = "CR10"
+wblock  = "CR11"
+ctl_out = "CR12"
+ylast   = "CR13"
+ds_qf   = "CR15"
+
+[golden]
+reference = "reference.py:reference"
+tolerance = { fp32 = "FP32_LONG" }       # up to 2 * cin = 2048 fp32 ACC.ADD terms a lane
+
+[cases.default]                          # DP3 Upsample1d 512 channels, T 8 -> 16
+cin = 512
+cout = 512
+t_in = 8
+generator = "gen.py:fan_in"
+
+[cases.dp3_1024]                         # Upsample1d 1024 channels, T 4 -> 8
+cin = 1024
+cout = 1024
+t_in = 4
+generator = "gen.py:fan_in"
+tier = "nightly"
+
+[cases.reduced]                          # the 1024 x T4 step pattern at a quarter of the channels
+cin = 256
+cout = 256
+t_in = 4
+generator = "gen.py:fan_in"
+
+[cases.one_step]                         # t_in = 1: each output parity has one tap in range
+cin = 200
+cout = 130
+t_in = 1
+generator = "gen.py:fan_in"
+
+[cases.channels]
+cin = [1, 129]
+cout = [1, 129]
+t_in = 3
+generator = "gen.py:fan_in"
+
+[cases.long]                             # many steps, a straddled input tile
+cin = 130
+cout = 64
+t_in = 17
+generator = "gen.py:fan_in"
+
+[benchmark]
+per = "t_in"
+points = [
+    { cin = 512,  cout = 512,  t_in = 8 },
+    { cin = 1024, cout = 1024, t_in = 4 },
+]

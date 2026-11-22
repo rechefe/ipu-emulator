@@ -26,10 +26,12 @@ KERNELS = {
     ],
     "conformance": ["vector_tour"],
     "convolutions": [
+        "conv1d_tm",
         "conv1x1",
         "conv3x3_relu",
         "conv3x3_relu_cin1",
         "conv_first_layer",
+        "conv_transpose1d_tm",
         "conv_universal_tpl",
         "conv_universal_wide384",
         "depthwise_conv_stride2_128",
