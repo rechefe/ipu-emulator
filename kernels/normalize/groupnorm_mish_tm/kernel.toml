@@ -1,0 +1,163 @@
+# groupnorm_mish_tm: GroupNorm + Mish (+ optional FiLM), the DP3 / Diffusion
+# Policy Conv1dBlock epilogue, in the DP3 UNet's TIME-MAJOR layout (channels
+# in the lanes), FP32. One binary for every shape and both film values: every
+# count is a CR half, film is a run-time branch.
+[kernel]
+op = "groupnorm_mish_tm"                 # x is [T, channels]; groupnorm_mish takes [channels, T]
+formats = ["fp32"]                       # ACTIVATE.EXACT softplus / tanh
+tables = "tables.py:tables"              # the XMEM tables: x's walks are tile-major
+
+[params]
+channels = { type = "int", min = 1, max = 4096 }   # C, in the lanes: 128 a tile
+T        = { type = "int", min = 1, max = 1024 }   # time steps, one row (per tile) each
+groups   = { type = "int", min = 1, max = 64 }     # G; channels % groups == 0 (cpg below)
+eps      = { type = "float", default = 9.999999747378752e-06 }   # 1e-5 as FP32 holds it (a CR constant must encode exactly)
+film     = { type = "bool", default = false }      # y = scale * mish(z) + bias
+
+[derived]
+cpg    = "channels / groups"             # channels per group: refused unless whole
+tiles  = "ceil(channels / 128)"
+dims_c = "halves(channels, cpg)"         # LOW channels, HIGH cpg
+dims_t = "halves(tiles, T)"              # LOW tiles, HIGH T
+ds_qf  = "halves(ds(128), case_qf)"      # LOW: every lane; HIGH: the case's QF (FP32 ignores it)
+
+[inputs.x]
+shape = ["T", "channels"]                # row t * tiles + j, lanes past channels zero
+range = [-3.0, 3.0]
+
+[inputs.gamma]
+shape = ["channels"]                     # tiles rows, lane c % 128
+range = [0.5, 1.5]
+
+[inputs.beta]
+shape = ["channels"]
+range = [-0.5, 0.5]
+
+# FiLM's rows are always passed (ignored without film): the program reads
+# their CRs in its film branch, and one binary needs them bound in every case.
+[inputs.scale]
+shape = ["channels"]
+range = [0.5, 1.5]
+
+[inputs.bias]
+shape = ["channels"]
+range = [-0.5, 0.5]
+
+[outputs.y]
+shape = ["T", "channels"]
+
+# Rings (0..3), per-group rows (4..9; row 4 is the 1/n the fill leaves), A and
+# B (tiles rows each), column sums of x and x^2 (tiles rows each).
+[scratch.buf]
+shape = ["10 + 4 * tiles", 128]
+fill = "groups / (channels * T)"
+
+# Segment lane masks (group x tile intersections, channel order): masks.py.
+[scratch.masks]
+shape = ["groups + tiles", 128]
+bytes = "masks.py:segment_masks"
+
+[abi]
+x      = "CR2"
+y      = "CR3"
+gamma  = "CR4"
+beta   = "CR5"
+scale  = "CR6"
+bias   = "CR7"
+buf    = "CR8"
+masks  = "CR9"
+dims_c = "CR10"
+dims_t = "CR11"
+film   = "CR12"
+eps    = "CR13"
+ds_qf  = "CR15"
+
+[golden]
+reference = "reference.py:reference"
+tolerance = { fp32 = "TRANSCENDENT" }    # softplus and tanh (libm) over a rsqrt chain
+
+[cases.default]                          # DP3 level 1: 512 channels, T 16
+channels = 512
+T = 16
+groups = 8
+film = true
+generator = "gen.py:offset_groups"
+
+[cases.dp3]                              # levels 2 and 3 (cpg 128, 256)
+channels = [1024, 2048]
+T = 4
+groups = 8
+film = [false, true]
+generator = "gen.py:offset_groups"
+
+[cases.dp3_t8]
+channels = 1024
+T = 8
+groups = 8
+film = [false, true]
+generator = "gen.py:offset_groups"
+
+[cases.small]                            # DP3's action dim: cpg 13, odd
+channels = 26
+T = 16
+groups = 2
+film = [false, true]
+
+[cases.one_step]
+channels = [64, 300]
+T = 1
+groups = [4]
+film = [false, true]
+
+[cases.edges]
+channels = [1, 129, 200]
+T = [2, 3, 33]
+groups = 1
+film = true
+
+[cases.odd_groups]                       # cpg 25 and 200: groups straddle the tiles
+channels = [200, 1600]
+T = 5
+groups = 8
+film = [false, true]
+generator = "gen.py:offset_groups"
+
+[cases.many_groups]
+channels = 128
+T = 16
+groups = [64, 32]                        # cpg 2, 4: the most groups (lanes g, 64 + g)
+film = true
+generator = "gen.py:offset_groups"
+
+[cases.constant]                         # groupnorm_mish's: n = cpg * T = 128
+channels = 32
+T = 16
+groups = 4
+film = [false, true]
+generator = "gen.py:constant_groups"     # var = 0: rsqrt(eps), z = beta
+
+[cases.widest]
+channels = 4096
+T = 4
+groups = 8
+film = [false, true]
+generator = "gen.py:offset_groups"
+
+[benchmark]
+per = "T"
+points = [
+    { channels = 512,  T = 16, groups = 8, film = false },
+    { channels = 512,  T = 16, groups = 8, film = true },
+    { channels = 1024, T = 8,  groups = 8, film = false },
+    { channels = 1024, T = 8,  groups = 8, film = true },
+    { channels = 2048, T = 4,  groups = 8, film = false },
+    { channels = 2048, T = 4,  groups = 8, film = true },
+    { channels = 4096, T = 4,  groups = 8, film = false },
+]
+
+[cases.long_t]                           # T past 16, cpg 100 straddling the tiles
+channels = 300
+T = 64
+groups = 3
+film = [false, true]
+generator = "gen.py:offset_groups"
