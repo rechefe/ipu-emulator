@@ -126,10 +126,10 @@ assert len(rows) == 5 and all(len(row) == 128 for row in rows)
 `ACTIVATE.EXACT` applies the exact Python activation (`apply_activation` in
 `src/ipu-emu/src/ipu_emu/activations.py`) to the active elements of the
 forwarded `R_ACC` and stores the row as 128 FP32 values at
-row `LR[table_offset]` of table `CR[table_id]`, inactive lanes 0. It has the 13 functions
+row `LR[table_offset]` of table `CR[table_id]`, inactive lanes 0. It has the 14 functions
 of the `ActivationFn` operand (`ACTIVATION_FN_NAMES`): `identity`, `relu`,
 `relu6`, `sigmoid`, `tanh`, `gelu`, `softplus`, `elu`, `exp2`, `reciprocal`,
-`rsqrt`, `silu` and `window`. Unlike `ACTIVATE.QUANTIZE`, `rsqrt` of an input
+`rsqrt`, `silu`, `window` and `mish` (`x · tanh(softplus(x))`). Unlike `ACTIVATE.QUANTIZE`, `rsqrt` of an input
 at or below 0 is 0, and `exp2` takes any input.
 
 It is in its own emulator-only slot, `AAQ_EXACT`, which runs after ACC.

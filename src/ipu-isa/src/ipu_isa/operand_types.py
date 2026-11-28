@@ -316,9 +316,9 @@ _SPEC: dict[str, dict[str, Any]] = {
         "token_class": "ActivationFnField",
         "field_suffix": "activation_fn_field",
         "sv_typedef": "activation_fn_field_t",
-        "summary": "ACTIVATE.EXACT activation function keyword (emulator-only, 13 functions).",
+        "summary": "ACTIVATE.EXACT activation function keyword (emulator-only, 14 functions).",
         "doc": "Keyword on the emulator-only **`ACTIVATE.EXACT`**: one of **identity**, **relu**, **relu6**, "
-        "**sigmoid**, **tanh**, **gelu**, **softplus**, **elu**, **exp2**, **reciprocal**, **rsqrt**, **silu**, **window** "
+        "**sigmoid**, **tanh**, **gelu**, **softplus**, **elu**, **exp2**, **reciprocal**, **rsqrt**, **silu**, **window**, **mish** "
         "(see ``ACTIVATION_FN_NAMES`` in ``ipu_isa.activations``). Emulator-only calibration (including α and the "
         "**window** bounds a, b) "
         "is described in the **`ACTIVATE.EXACT`** section of "

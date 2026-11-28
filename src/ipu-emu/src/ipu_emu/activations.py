@@ -8,7 +8,7 @@ Two sets of functions:
   exactly for now (ADR 0007); ``generic`` computes the function a test
   declares as loaded (:attr:`AaqOptions.generic`).
 * :func:`apply_activation` -- the emulator-only ``ACTIVATE.EXACT``'s
-  thirteen functions (``ActivationFn``). α for ``elu`` defaults to
+  fourteen functions (``ActivationFn``). α for ``elu`` defaults to
   ``DEFAULT_ELU_ALPHA`` below, and the ``window`` bounds ``[a, b)`` default to
   ``DEFAULT_WINDOW_A`` / ``DEFAULT_WINDOW_B``; override per run with an
   :class:`ActivationParams` given to the :class:`ipu_emu.ipu_state.IpuState`
@@ -38,6 +38,7 @@ from ipu_isa.activations import (
     ACTIVATION_EXP2,
     ACTIVATION_GELU,
     ACTIVATION_IDENTITY,
+    ACTIVATION_MISH,
     ACTIVATION_RECIPROCAL,
     ACTIVATION_RELU,
     ACTIVATION_RELU6,
@@ -136,7 +137,7 @@ def apply_activation(
     window_a: float | None = None,
     window_b: float | None = None,
 ) -> float:
-    """Apply activation ``fn_id`` (0–12) to scalar ``x``. Unknown ids → identity.
+    """Apply activation ``fn_id`` (0–13) to scalar ``x``. Unknown ids → identity.
 
     If ``elu_alpha`` / ``window_a`` / ``window_b`` are omitted, the values come
     from the module ``DEFAULT_ELU_ALPHA`` / ``DEFAULT_WINDOW_A`` /
@@ -179,6 +180,8 @@ def apply_activation(
     if k == ACTIVATION_WINDOW:
         # Rectangular window: 1 inside the half-open range [a, b), 0 elsewhere.
         return 1.0 if wa <= x < wb else 0.0
+    if k == ACTIVATION_MISH:
+        return x * math.tanh(_softplus(x))
     return x
 
 

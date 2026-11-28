@@ -1163,7 +1163,7 @@ INSTRUCTION_SPEC = {
                     "R_ACC is not modified."
                 ),
                 operands=[
-                    "activation_fn: one of identity, relu, relu6, sigmoid, tanh, gelu, softplus, elu, exp2, reciprocal, rsqrt, silu, window (see ACTIVATION_FN_NAMES)",
+                    "activation_fn: one of identity, relu, relu6, sigmoid, tanh, gelu, softplus, elu, exp2, reciprocal, rsqrt, silu, window, mish (see ACTIVATION_FN_NAMES)",
                     "ds: CR0.L–CR15.H, the DS half naming the active elements",
                     "table_id: CR0–CR15 holding the table ID (0–15) of the table that is written",
                     "table_offset: LR0–LR15 holding the row offset in the table",
@@ -1171,7 +1171,7 @@ INSTRUCTION_SPEC = {
                 operation=(
                     "row = row LR[table_offset] of table CR[table_id]\n"
                     "Memory[row] = activation(R_ACC[i]) as FP32 for active i, 0 for inactive i\n"
-                    "rsqrt(x) = 0 for x <= 0; window(x) = 1 for a <= x < b, else 0. α for elu and "
+                    "rsqrt(x) = 0 for x <= 0; window(x) = 1 for a <= x < b, else 0; mish(x) = x * tanh(softplus(x)). α for elu and "
                     "the window bounds are emulator settings (docs/content/reference/isa/activate-quantize.md)."
                 ),
                 example="ACTIVATE.EXACT relu CR15.L CR2 LR0;;",
