@@ -101,7 +101,8 @@ steps in the UNet and 512 to 2048 channels.
 | per point 64 to 128, 128 to 256 (the same) | `pointnet_layer` | its `y` is the next layer's `x`, resident |
 | `torch.max` over each frame's points | `maxpool_points` | channel-major in, features-in-lanes out |
 | `state_mlp` 24 to 64, ReLU, 64 to 64 | `gemv_act` (batch 2, `act_out` relu / none) | |
-| `final_projection` Linear 256 to 64 | `gemv_act` (batch 2) | the LayerNorm(64) after it has no kernel here (the chain test does it on the host) |
+| `final_projection` Linear 256 to 64 | `gemv_act` (batch 2) | its `y` feeds `layernorm_rows` in place |
+| `final_projection` LayerNorm(64) | `layernorm_rows` (batch 2, features 64) | features in the lanes, two-pass variance; 28 cycles |
 
 **Diffusion-step encoder and conditioning.**
 
@@ -655,9 +656,8 @@ Tolerance tiers: `FP32_LONG` for `pointnet_layer`, `EXACT` for `maxpool_points`.
 - **Small input widths.** `conv1d_tm` at `cin` 26 is 2.3 percent over its floor
   and `pointnet_layer` at `cin` 3 uses 35 percent of the lanes for MACs: the
   fixed words of a row weigh against few MACs.
-- **No layout kernel.** K for `gqa_scores`, the point-encoder to UNet crossing
-  and `final_projection`'s LayerNorm(64) (features in the lanes) have no kernel
-  here.
+- **No layout kernel.** K for `gqa_scores` and the point-encoder to UNet
+  crossing have no kernel here.
 - **FP32 only.** `ACTIVATE.EXACT` has no NX8 form, and `mish` is emulator-only;
   an INT8 or hardware variant needs `silu`, `softplus`, `tanh` and `mish`
   through the `ACTIVATE.QUANTIZE` LUT path (`generic`).
@@ -672,3 +672,26 @@ Tolerance tiers: `FP32_LONG` for `pointnet_layer`, `EXACT` for `maxpool_points`.
   group, up to about `3e-4` when the count is not a power of two. A two-pass
   variance does not reduce it (the mean's rounding is the error); both stay
   inside the `TRANSCENDENT` tier, and real DP3 groups are far from constant.
+
+## `layernorm_rows`
+
+LayerNorm over the features, with the features in the lanes: `x` and `y` are
+`["batch", "features"]` (`T = ceil(features / 128)` rows a sample, row
+`b * T + j`), the layout `gemv_act` writes, so its output feeds this kernel in
+place. `y = (x - mu) * rsqrt(var + eps) * gamma + beta`, optionally through
+`relu` (a run-time choice). The variance is two-pass, `mean((x - mu)^2)`, not
+`E[x^2] - mu^2`; `eps * features` seeds the reduction and `sqrt(features)` is
+folded into `gamma` once a call. Stores use only `ACTIVATE.QUANTIZE`
+functions.
+
+Cycles = `batch * (7T + 3) + T + 8` (one fewer at `T = 1`); the LOAD and MULT
+floors are both `7T + 2` a sample.
+
+| Shape | Use | Cycles | Per sample |
+|---|---|---|---|
+| batch 2, features 64 | DP3 `final_projection` | 28 | 14.0 (setup-bound) |
+| batch 1024, features 768 | SigLIP-style token-major LN-768 | 46,094 | 45.0 |
+| batch 16, features 4096 | | 3,672 | 229.5 |
+
+The chain test `kernels/normalize/test_layernorm_rows_chain.py` runs
+`gemv_act` into `layernorm_rows` against torch `Linear` + `LayerNorm`.
