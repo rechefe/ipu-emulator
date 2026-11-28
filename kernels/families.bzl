@@ -44,7 +44,7 @@ KERNELS = {
     ],
     "detect": ["channel_peak", "score_threshold"],
     "elementwise": ["residual_add", "residual_add_rows", "rope", "scale", "swiglu_gate"],
-    "linear": ["fully_connected"],
+    "linear": ["fully_connected", "gemv_act"],
     "matmul": [
         "matmul_small",
         "matmul_x128_2tg_c2",
