@@ -60,6 +60,7 @@ KERNELS = {
         "groupnorm_mish_tm",
         "l2_normalize_channels",
         "layernorm",
+        "layernorm_rows",
         "packed_layernorm",
         "rmsnorm",
     ],
@@ -107,4 +108,5 @@ KERNELS = {
 FAMILY_DEPS = {
     "attention": ["softmax"],
     "linear": ["pooling"],
+    "normalize": ["linear"],
 }
