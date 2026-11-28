@@ -2727,6 +2727,15 @@ class TestActivateExact:
     def test_sigmoid_is_exact(self):
         assert self._exact("sigmoid", [0.0], 1)[0] == 0.5
 
+    def test_mish_is_x_tanh_softplus(self):
+        """mish(x) = x * tanh(ln(1 + e^x)), finite at both tails (DP3's UNet activation)."""
+        xs = [-100.0, -3.0, -0.5, 0.0, 0.5, 3.0, 100.0]
+        stored = self._exact("mish", xs, len(xs))
+        for x, y in zip(xs, stored[: len(xs)], strict=True):
+            expected = x * math.tanh(math.log1p(math.exp(x)))
+            assert y == pytest.approx(expected, rel=1e-6, abs=1e-30)
+        assert stored[3] == 0.0 and stored[6] == 100.0
+
     def test_the_handler_refuses_nx8_mode(self):
         """load_program refuses the program in NX8 mode; a word written into IMEM
         directly still meets the handler's guard."""

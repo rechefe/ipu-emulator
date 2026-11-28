@@ -1,6 +1,6 @@
 """AAQ_EXACT slot handlers: the emulator-only ``ACTIVATE.EXACT`` (ADR 0007).
 
-``ACTIVATE.EXACT`` applies one of the thirteen exact Python activations
+``ACTIVATE.EXACT`` applies one of the fourteen exact Python activations
 (``ipu_emu.activations.apply_activation``, ``rsqrt(x <= 0) = 0``) to the active
 elements of the forwarded R_ACC (the DS half) and stores the row as 128 FP32
 values (512 bytes) at ``CR[table_id] + LR[table_offset]``; inactive lanes are

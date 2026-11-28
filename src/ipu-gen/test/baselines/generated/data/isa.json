@@ -185,12 +185,12 @@
           "example": "ACTIVATE.EXACT relu CR15.L CR2 LR0;;",
           "notes": null,
           "operands": [
-            "activation_fn: one of identity, relu, relu6, sigmoid, tanh, gelu, softplus, elu, exp2, reciprocal, rsqrt, silu, window (see ACTIVATION_FN_NAMES)",
+            "activation_fn: one of identity, relu, relu6, sigmoid, tanh, gelu, softplus, elu, exp2, reciprocal, rsqrt, silu, window, mish (see ACTIVATION_FN_NAMES)",
             "ds: CR0.L–CR15.H, the DS half naming the active elements",
             "table_id: CR0–CR15 holding the table ID (0–15) of the table that is written",
             "table_offset: LR0–LR15 holding the row offset in the table"
           ],
-          "operation": "row = row LR[table_offset] of table CR[table_id]\nMemory[row] = activation(R_ACC[i]) as FP32 for active i, 0 for inactive i\nrsqrt(x) = 0 for x <= 0; window(x) = 1 for a <= x < b, else 0. α for elu and the window bounds are emulator settings (docs/content/reference/isa/activate-quantize.md).",
+          "operation": "row = row LR[table_offset] of table CR[table_id]\nMemory[row] = activation(R_ACC[i]) as FP32 for active i, 0 for inactive i\nrsqrt(x) = 0 for x <= 0; window(x) = 1 for a <= x < b, else 0; mish(x) = x * tanh(softplus(x)). α for elu and the window bounds are emulator settings (docs/content/reference/isa/activate-quantize.md).",
           "summary": "Emulator-only. Apply the exact Python activation to the active elements of the forwarded R_ACC and store the row as 128 FP32 values (512 bytes) at XMEM row LR[table_offset] of table CR[table_id]; inactive lanes are written 0. Valid in FP32 mode only: a program that uses it is rejected when loaded into an NX8-mode IPU. R_ACC is not modified.",
           "syntax": "ACTIVATE.EXACT activation_fn ds table_id table_offset",
           "title": "Activate Exactly and Store FP32"
@@ -1623,7 +1623,7 @@
       ]
     },
     "ActivationFn": {
-      "description": "Keyword on the emulator-only **`ACTIVATE.EXACT`**: one of **identity**, **relu**, **relu6**, **sigmoid**, **tanh**, **gelu**, **softplus**, **elu**, **exp2**, **reciprocal**, **rsqrt**, **silu**, **window** (see ``ACTIVATION_FN_NAMES`` in ``ipu_isa.activations``). Emulator-only calibration (including α and the **window** bounds a, b) is described in the **`ACTIVATE.EXACT`** section of `docs/content/reference/isa/activate-quantize.md`.",
+      "description": "Keyword on the emulator-only **`ACTIVATE.EXACT`**: one of **identity**, **relu**, **relu6**, **sigmoid**, **tanh**, **gelu**, **softplus**, **elu**, **exp2**, **reciprocal**, **rsqrt**, **silu**, **window**, **mish** (see ``ACTIVATION_FN_NAMES`` in ``ipu_isa.activations``). Emulator-only calibration (including α and the **window** bounds a, b) is described in the **`ACTIVATE.EXACT`** section of `docs/content/reference/isa/activate-quantize.md`.",
       "kind": "enum",
       "values": [
         "identity",
@@ -1638,7 +1638,8 @@
         "reciprocal",
         "rsqrt",
         "silu",
-        "window"
+        "window",
+        "mish"
       ]
     },
     "AddbiImmediate": {

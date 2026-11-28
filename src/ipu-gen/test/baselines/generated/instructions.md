@@ -2545,7 +2545,7 @@ Emulator-only slot: `ACTIVATE.EXACT` applies the exact activation to the forward
 
 | Name | Type | Details |
 |------|------|---------|
-| `activation_fn` | [`ActivationFn`](operand-types.md#activationfn) | activation_fn: one of identity, relu, relu6, sigmoid, tanh, gelu, softplus, elu, exp2, reciprocal, rsqrt, silu, window (see ACTIVATION_FN_NAMES) |
+| `activation_fn` | [`ActivationFn`](operand-types.md#activationfn) | activation_fn: one of identity, relu, relu6, sigmoid, tanh, gelu, softplus, elu, exp2, reciprocal, rsqrt, silu, window, mish (see ACTIVATION_FN_NAMES) |
 | `ds` | [`HalfCrIdx`](operand-types.md#halfcridx) | ds: CR0.L–CR15.H, the DS half naming the active elements |
 | `table_id` | [`CrIdx`](operand-types.md#cridx) | table_id: CR0–CR15 holding the table ID (0–15) of the table that is written |
 | `table_offset` | [`LrIdx`](operand-types.md#lridx) | table_offset: LR0–LR15 holding the row offset in the table |
@@ -2556,7 +2556,7 @@ Emulator-only. Apply the exact Python activation to the active elements of the f
 **Pseudo code:**
 `row = row LR[table_offset] of table CR[table_id]
 Memory[row] = activation(R_ACC[i]) as FP32 for active i, 0 for inactive i
-rsqrt(x) = 0 for x <= 0; window(x) = 1 for a <= x < b, else 0. α for elu and the window bounds are emulator settings (docs/content/reference/isa/activate-quantize.md).`
+rsqrt(x) = 0 for x <= 0; window(x) = 1 for a <= x < b, else 0; mish(x) = x * tanh(softplus(x)). α for elu and the window bounds are emulator settings (docs/content/reference/isa/activate-quantize.md).`
 
 **Example of usage:**
 ```asm
