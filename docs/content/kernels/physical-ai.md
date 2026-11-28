@@ -1,37 +1,128 @@
 # Physical-AI kernels
 
-The first kernels written for robot-policy models: SmolVLA, OpenVLA, pi0
-(Llama-style transformers) and DP3 / Diffusion Policy (a temporal UNet). They
-are the pieces those models need between the GEMMs and that no earlier family
-covered.
+The kernels written for robot-policy models: SmolVLA, OpenVLA and pi0
+(Llama-style transformers) and DP3 / Diffusion Policy (a point-cloud encoder
+and a temporal UNet). They are the pieces those models need between the GEMMs
+and that no earlier family covered.
 
 | Kernel | Op | Family | Used by | What |
 |---|---|---|---|---|
 | `rmsnorm` | `rmsnorm` | `kernels/normalize` | SmolVLA, OpenVLA, pi0 | Llama-style RMSNorm over the channel axis |
 | `rope` | `rope` | `kernels/elementwise` | SmolVLA, OpenVLA, pi0 | half-split rotary position embedding with host cos / sin |
 | `swiglu_gate` | `swiglu_gate` | `kernels/elementwise` | SmolVLA, OpenVLA, pi0 | the `silu(gate) * up` of a SwiGLU MLP |
-| `groupnorm_mish` | `groupnorm_mish` | `kernels/normalize` | DP3 / Diffusion Policy | GroupNorm, Mish and an optional FiLM |
+| `gqa_scores` | `gqa_scores` | `kernels/attention` | SmolVLA | masked grouped-query attention scores, key-major, with the heads of a KV group packed in the lanes |
+| `gqa_attn_v` | `gqa_attn_v` | `kernels/attention` | SmolVLA | the probabilities times V, back to channel-major |
+| `conv1d_tm` | `conv1d` | `kernels/convolutions` | DP3 | time-major Conv1d: k5 blocks, the k3 stride-2 downsample, the 1x1 convs |
+| `conv_transpose1d_tm` | `conv_transpose1d` | `kernels/convolutions` | DP3 | time-major ConvTranspose1d(k4, stride 2, pad 1), the UNet's Upsample1d |
+| `groupnorm_mish_tm` | `groupnorm_mish_tm` | `kernels/normalize` | DP3 | time-major GroupNorm, Mish and an optional FiLM |
+| `groupnorm_mish` | `groupnorm_mish` | `kernels/normalize` | DP3 | the channel-major twin of `groupnorm_mish_tm` |
+| `gemv_act` | `linear_act` | `kernels/linear` | DP3 | batch-1 / small-batch linear with relu or mish before and after |
+| `pointnet_layer` | `linear_layernorm_relu` | `kernels/linear` | DP3 | a PointNet point layer: Linear, LayerNorm, ReLU |
+| `maxpool_points` | `maxpool_points` | `kernels/pooling` | DP3 | max over each frame's points, into the rows `gemv_act` reads |
 
-All four run in the **FP32 element format only**: they use `ACTIVATE.EXACT`
-(`rsqrt`, `silu`, `softplus`, `tanh`), the emulator-only FP32 store, and have no
-NX8 variant. Each is a folder under `kernels/<family>/<kernel>/` (its `.asm`,
+All of them run in the **FP32 element format only**: they use `ACTIVATE.EXACT`
+(`rsqrt`, `silu`, `mish`, `identity`), the emulator-only FP32 store, and have
+no NX8 variant. `mish` (id 13, `x * tanh(softplus(x))`) is one `ACTIVATE.EXACT`
+function; only the emulator has it, so the hardware `ACTIVATE.QUANTIZE`
+encoding and the generated SystemVerilog package did not change when it was
+added. Each kernel is a folder under `kernels/<family>/<kernel>/` (its `.asm`,
 with the design notes in its header, its `kernel.toml` and `reference.py`),
 run and tested as `//kernels/<family>/<kernel>`.
 
-They share three properties:
+They share these properties:
 
 - **One binary for every shape.** Counts (channels, tiles, heads, the rows to
-  walk, the group size) are CR values, so every case of a kernel renders the
-  same program. Nothing in the `.asm` branches on a shape in Jinja.
-- **Channel-major layout** for everything but GroupNorm's per-channel
-  parameters: one XMEM row per `(channel, 128-token tile)`, tokens in the
-  lanes, row `ch * tiles + tile` with `tiles = ceil(tokens / 128)`, zero
-  padding past `tokens`. This is the layout of `layernorm` and
-  `l2_normalize_channels` ([Normalization and shaping](normalization-and-shaping.md)),
-  so their outputs feed these kernels in place.
+  walk, the group size, the steps) are CR values, so every case of a kernel
+  renders the same program. Nothing in the `.asm` branches on a shape in
+  Jinja. Options that change the dataflow (`masked`, `film`, `pack_heads`, the
+  two activations of `gemv_act`) are run-time branches on a CR, not separate
+  programs.
+- **The layout follows the model, not the kernel** (see
+  [Layouts](#layouts)): channel-major for the transformers,
+  time-major for the DP3 UNet, features-in-lanes for its linears.
 - **The host owns anything that is not a tensor op.** Position ids, the
-  cos / sin they select, the FiLM vectors and the learned weights are inputs;
-  the kernels never see a position, a timestep or a `theta`.
+  cos / sin they select, the attention mask, the FiLM inputs, the sinusoidal
+  step embedding and the learned weights (packed once) are inputs; the kernels
+  never see a position, a timestep or a `theta`.
+
+## Layouts
+
+Every kernel here puts one axis in the 128 lanes. Which one decides how much
+of each row is useful, and which kernels can follow which.
+
+| Layout | Row holds | Chosen when | Kernels |
+|---|---|---|---|
+| **Channel-major** | one channel, 128 tokens (or queries, or points) in the lanes; row `ch * tiles + tile` | many tokens: a transformer prefix has 241 tokens, a point cloud 1024 points | `rmsnorm`, `rope`, `swiglu_gate`, `gqa_scores` (Q, O), `gqa_attn_v`, `groupnorm_mish`, `pointnet_layer`, `maxpool_points` (in) |
+| **Key-major** | one key (or one score row), the queries in the lanes | the softmax reduces down the rows: `softmax_columns` | scores and probabilities between `gqa_scores` and `gqa_attn_v`; the K input |
+| **Time-major** | one time step, 128 channels in the lanes; row `t * tiles + tile` | DP3's `T` is 4 to 16: tokens in the lanes would leave over 87 percent of every row idle | `conv1d_tm`, `conv_transpose1d_tm`, `groupnorm_mish_tm` |
+| **Features-in-lanes** | one batch row, 128 features in the lanes; row `b * ceil(features / 128) + tile` | batch 1 or 2: a linear with a handful of rows | `gemv_act` (in, out), `maxpool_points` (out) |
+
+Time-major and features-in-lanes are the same row shape (one row of a batch or
+a step holds 128 consecutive channels), so a `gemv_act` output at batch 1
+feeds the scale / bias inputs of `groupnorm_mish_tm`, and a `conv1d_tm`
+output feeds `groupnorm_mish_tm` and back, row for row, with no layout kernel
+between them. No kernel converts channel-major to time-major; a model that
+crosses between the two (DP3's point encoder into its UNet) crosses on the
+host.
+
+## SmolVLA: which kernel for which layer
+
+SmolVLA is a 15-query-head, 5-KV-head (group 3), `head_dim` 64 Llama-style
+stack: a VLM over a 241-token prefix and an action expert over 50 action
+tokens that attends to the prefix.
+
+| Layer | Kernel | Layout and note |
+|---|---|---|
+| input / post-attention RMSNorm | `rmsnorm` | `[channels, tokens]`, channel-major |
+| Q, K, V projections | the matmul family ([Linear layers](linear-layers.md)) | not in this page |
+| RoPE on Q and K | `rope` | channel-major in and out; `cos` / `sin` gathered by the host per position id |
+| `scale * Q K^T + mask` | `gqa_scores` | Q channel-major (as `rope` emits it), **K key-major** `[kv_heads, lk, head_dim]`, mask `[lk, lq]` |
+| softmax over the keys | `softmax_columns` (block width 65 or more) or `softmax_columns_packed` (up to 64) | key-major blocks, one call per block ([Softmax](softmax.md)) |
+| `P V` | `gqa_attn_v` | probabilities as `gqa_scores` wrote them, **V channel-major** `[kv_heads * head_dim, lk]`, O channel-major |
+| output projection, down / up / gate projections | the matmul family | not in this page |
+| `silu(gate) * up` | `swiglu_gate` | channel-major |
+| residual adds | `residual_add` ([Normalization and shaping](normalization-and-shaping.md)) | elementwise over rows |
+
+K is key-major and `rope` emits channel-major, so K needs a layout change
+between the two that no kernel here provides (a host transpose today). Q and
+V need none. The MobileViT attention kernels
+([Attention](attention.md)) are the fixed-shape ancestors of this pair.
+
+## DP3 / Diffusion Policy: which kernel for which layer
+
+DP3 runs at batch 1 (two observation frames in the encoder) with `T` = 4 to 16
+steps in the UNet and 512 to 2048 channels.
+
+**Point encoder (`PointNetEncoderXYZ`).**
+
+| Layer | Kernel | Note |
+|---|---|---|
+| per point Linear 3 to 64, LayerNorm, ReLU | `pointnet_layer` | channel-major, points in the lanes |
+| per point 64 to 128, 128 to 256 (the same) | `pointnet_layer` | its `y` is the next layer's `x`, resident |
+| `torch.max` over each frame's points | `maxpool_points` | channel-major in, features-in-lanes out |
+| `state_mlp` 24 to 64, ReLU, 64 to 64 | `gemv_act` (batch 2, `act_out` relu / none) | |
+| `final_projection` Linear 256 to 64 | `gemv_act` (batch 2) | the LayerNorm(64) after it has no kernel here (the chain test does it on the host) |
+
+**Diffusion-step encoder and conditioning.**
+
+| Layer | Kernel | Note |
+|---|---|---|
+| sinusoidal step embedding | host | |
+| Linear 128 to 512, Mish | `gemv_act`, `act_out` mish | |
+| Linear 512 to 128 | `gemv_act`, no activation | |
+| every FiLM cond encoder, `Mish(cond[384])` then Linear 384 to `2C` | `gemv_act`, `act_in` mish | all 12 concatenated into one call, see below |
+
+**Temporal UNet (`ConditionalResidualBlock1D`, Down / Upsample, final conv).**
+
+| Layer | Kernel | Note |
+|---|---|---|
+| `Conv1dBlock` Conv1d (k5, pad 2) | `conv1d_tm` | time-major |
+| GroupNorm(8), Mish, FiLM `scale * m + bias` | `groupnorm_mish_tm` | `film = true`; `scale`, `bias` are the cond encoder's output rows |
+| residual 1x1 conv | `conv1d_tm`, `k = 1` | |
+| residual add | `residual_add` (rows) | |
+| `Downsample1d` Conv1d(k3, stride 2, pad 1) | `conv1d_tm`, `k = 3 stride = 2 pad = 1` | `T` 16 to 8 to 4 |
+| `Upsample1d` ConvTranspose1d(k4, stride 2, pad 1) | `conv_transpose1d_tm` | `T` doubles |
+| final conv 512 to action dim (26), k1 | `conv1d_tm`, `k = 1` | |
 
 ## Picking one
 
@@ -41,7 +132,15 @@ Ask the registry; a query names the shape and the kernel's op:
 bazel run //kernels:query -- rmsnorm channels=960 tokens=241
 bazel run //kernels:query -- rope heads=15 head_dim=64 tokens=241
 bazel run //kernels:query -- swiglu_gate channels=2048 tokens=50
+bazel run //kernels:query -- gqa_scores heads=15 kv_heads=5 head_dim=64 lq=50 lk=291
+bazel run //kernels:query -- gqa_attn_v heads=15 kv_heads=5 head_dim=64 lq=50 lk=291
+bazel run //kernels:query -- conv1d cin=512 cout=512 t_in=16 k=5 pad=2
+bazel run //kernels:query -- conv_transpose1d cin=512 cout=512 t_in=8
+bazel run //kernels:query -- groupnorm_mish_tm channels=512 T=16 groups=8 film=true
 bazel run //kernels:query -- groupnorm_mish channels=512 T=16 groups=8 film=true
+bazel run //kernels:query -- linear_act batch=1 in_features=384 out_features=1024 act_in=2
+bazel run //kernels:query -- linear_layernorm_relu cin=64 cout=128 points=1024
+bazel run //kernels:query -- maxpool_points channels=256 frames=2 points=512
 ```
 
 A query outside a kernel's domain is refused before anything runs, with the
@@ -182,84 +281,394 @@ Using `sigmoid` instead would make `y` a three-way product (a fourth load), and
 folding `u` in before the activation is wrong (`silu(g * u)` is not
 `silu(g) * u`). Tolerance tier: `FP32_ORDER`.
 
-## `groupnorm_mish`
+## `gqa_scores` and `gqa_attn_v`
+
+```
+S[h, s, i] = scale * SUM_c Q[h, c, i] * K[h // group, s, c] + M[s, i]      (gqa_scores)
+O[h, c, i] = SUM_s P[h, s, i] * V[h // group, c, s]                        (gqa_attn_v)
+```
+
+SmolVLA's masked grouped-query attention: `heads` query heads over
+`kv_heads` KV heads, `group = heads / kv_heads` (3 in SmolVLA), `head_dim`,
+`lq` queries and `lk` keys all CR values, one binary for every shape.
+`P` is the softmax of `S` over `s`, computed by the unchanged
+[softmax kernels](softmax.md) between the two. Run as
+`//kernels/attention/gqa_scores` and `//kernels/attention/gqa_attn_v`;
+`kernels/attention/test_gqa_chain.py` runs the three steps on one chain against
+torch's eager attention (`masked_fill` with `finfo(float32).min`, softmax,
+`P @ V`) on the prefix, the expert's self-attention (50 queries over 241 prefix
+and 50 action keys) and its cross-attention (50 queries over the 241 prefix
+keys), plus `lq` 32 and 20 for the packed widths.
+
+Query: `gqa_scores heads=H kv_heads=G head_dim=D lq=Q lk=K`, optionally
+`scale=...` (default 0.125), `masked=false` and `pack_heads=0`; `gqa_attn_v`
+takes the same dimensions and `pack_heads`. `heads % kv_heads` must be 0.
+
+| Tensor | Shape | Layout |
+|---|---|---|
+| `q` (input of `gqa_scores`) | `[heads * head_dim, lq]` | **channel-major**, what `rope` emits: row `(h * head_dim + c) * tiles + t`, queries in the lanes |
+| `k` (input) | `[kv_heads, lk, head_dim]` | **key-major**: row `g * lk + s` holds key `s`'s channels in its first lanes |
+| `m` (input, when `masked`) | `[lk, lq]` | key-major additive bias, **host-precomputed**: 0 (attend) or -1e30 (masked) |
+| `s` (output of `gqa_scores`, input `p` of `gqa_attn_v`) | `[blocks, lk, width]` | key-major score / probability blocks, see below |
+| `v` (input of `gqa_attn_v`) | `[kv_heads * head_dim, lk]` | **channel-major**, keys in the lanes: row `(g * head_dim + c) * ktiles + kt` |
+| `o` (output) | `[heads * head_dim, lq]` | channel-major, zero padding lanes: what the output projection reads |
+
+**Why these layouts.** Scores are key-major (queries in the lanes) so that
+`softmax_columns` normalizes them down the rows, with no cross-lane reduction.
+K is key-major because the scalar operand of a MAC comes from R0 by element
+index: K's `head_dim` channels of one key must sit in one row. V is the
+opposite: its scalar is the key index, so a V row must hold many keys of one
+channel, which is the layout the V projection already produces. A key-major V
+would cost a V load per MAC and halve the MULT rate. Q is pre-multiplied by
+`scale` once per call (about `1 / lk` of the work), into the `qs` scratch.
+
+**Host contract.**
+
+- **Mask.** The mask is one `[lk, lq]` bias shared by all heads, built on the
+  host from lerobot-style attention masks: 0 where a query attends, -1e30 (a
+  finite value, so a fully masked query softmaxes to uniform, as torch's
+  `finfo.min` fill does) where it does not. `masked = false` is a run-time
+  branch that skips the mask rows and the seed word; `m` is then not passed.
+- **Head packing (`pack_heads`, default 1).** At small `lq` the heads of one
+  KV group multiply the same K scalars, so
+  `hpr = min(group, 128 // lq)` of them sit side by side in one lane row, head
+  `m` of the row in lanes `m * lq .. m * lq + lq - 1`. A group is
+  `units = ceil(group / hpr)` packed rows. The scores `s` and probabilities `p`
+  between the kernels are then **packed blocks** `[blocks, lk, width]` with
+  `blocks = kv_heads * units` and `width = hpr * lq`; head `g * group + k * hpr + m`
+  is slot `m` of block `g * units + k`. Q and O keep their one-head-a-row
+  layouts (the kernels shift the heads in and out through `R_CYCLIC`), so
+  packing is invisible to `rope` and the output projection. `hpr` is 1 when
+  `lq > 64` (the prefix), when `group = 1` or when `pack_heads = 0`, and the
+  kernel is then the unpacked one.
+- **Softmax per block.** Each block is exactly one column softmax:
+  `softmax_columns` (`width >= 65`) or `softmax_columns_packed` (`width <= 64`)
+  over `rows = lk`. The softmax is per lane, so a block of packed heads needs
+  no change. `blocks` and `width` come from the kernel's derived values.
+- **Empty slots.** An empty slot of a group's last unit (group 3, `hpr` 2: one
+  slot in four) and every lane at or past `width` hold finite values and are
+  never read back.
+
+**Cost.** Each output row of `gqa_scores` is `head_dim + 1` MULT words (the
+mask seed plus one MAC a channel; `head_dim` unmasked), and `gqa_attn_v`'s is
+`lk + ktiles + 1`, both one word above their LOAD floor and at the MULT floor
+(there is no multiply-add, so the mask costs a MULT). Packing divides the output
+rows by `hpr` at the same cost per row:
+
+```
+gqa_scores  ~ blocks * lk * tiles * (head_dim + 1) + 2 * kv_heads * lk * tiles + kv_heads * lk + heads * head_dim * tiles  [+ hpr * lk, the packed mask]
+gqa_attn_v  ~ blocks * head_dim * tiles * (lk + ktiles + 1) + 2 * blocks * tiles + kv_heads + 5  [+ heads * (head_dim + 3) + 6, the unpack]
+```
+
+| SmolVLA call (15 / 5 heads, `head_dim` 64) | `hpr` | `gqa_scores` | `gqa_attn_v` |
+|---|---|---|---|
+| prefix, `lq` 241, `lk` 241 | 1 | 477,925 | 468,579 |
+| expert self, `lq` 50, `lk` 291, unpacked | 1 | 289,080 | 283,269 |
+| expert self, `lq` 50, `lk` 291 | 2 | 195,131 | 189,839 |
+| expert cross, `lq` 50, `lk` 241 (formula, not run) | 2 | about 161,700 | about 157,200 |
+| `lq` 32, `lk` 241 unpacked | 1 | 239,580 | 234,309 |
+| `lq` 32, `lk` 241 | 3 | 83,672 | 79,104 |
+
+The prefix runs at 98.3 percent of the MULT floor and 99.6 percent of the LOAD
+floor. Packing at `lq` 50 is 1.49 times faster, at `lq` 32 about 2.9 times;
+it does not change the prefix (`lq` 241 has no free lanes). What stays idle at
+`lq` 50 is the 28 lanes past `width` (100 of 128 used) and the empty slot of
+each group's last unit. Tolerance tiers: `FP32_ORDER` for `gqa_scores` (a
+`head_dim`-term dot product plus 0 or -1e30), `FP32_LONG` for `gqa_attn_v` (an
+`lk`-term sum, up to 291 keys in the model).
+
+## `conv1d_tm` and `conv_transpose1d_tm`
+
+```
+y[t, o] = b[o] + SUM_{i, kk} w[o, i, kk] * x[t * stride + kk - pad, i]       (conv1d_tm; zero padding)
+```
+
+DP3's temporal-UNet convolutions in the **time-major** layout: one row per
+`(step, 128-channel tile)`, channels in the lanes. DP3 runs batch 1 with
+`T` = 4 to 16 steps, so tokens in the lanes would leave over 87 percent of
+every row idle. Run as `//kernels/convolutions/conv1d_tm` and
+`//kernels/convolutions/conv_transpose1d_tm`.
+
+Query: `conv1d cin=C cout=O t_in=T k=K stride=S pad=P` (`cin`, `cout` 1..4096,
+`t_in` 1..512, `k` 1..7, `stride` 1..4, `pad < k`). `conv_transpose1d` takes
+`cin`, `cout`, `t_in` only: kernel 4, stride 2, pad 1 are the op.
+
+| Tensor | Shape | Layout |
+|---|---|---|
+| `x` (input) | `[t_in, cin]` | row `t * ceil(cin / 128) + it`, zero past `cin` |
+| `w` (input) | torch's Conv1d `[cout, cin, k]` | **packed by the host once** (`conv1d_tm_weights`): row `(ot * k + kk) * cin + i` holds `w[ot * 128 + j, i, kk]` in lane `j` |
+| `b` (input) | `[cout]` | `ceil(cout / 128)` rows, lane `o % 128` |
+| `y` (output) | `[t_out, cout]` | row `t * ceil(cout / 128) + ot`, `t_out = (t_in + 2 * pad - k) // stride + 1`; lanes past `cout` are 0 |
+
+`conv_transpose1d_tm` takes torch's ConvTranspose1d weight `[cin, cout, 4]`
+(`conv_transpose1d_tm_weights`) and gives `t_out = 2 * t_in`. It splits the
+output by parity into two stride-1, 2-tap convolutions on the same engine
+(`y[2m] = b + W1 x[m] + W3 x[m-1]`, `y[2m+1] = b + W2 x[m] + W0 x[m+1]`); the
+zero-stuffed form would spend half its MULTs on zeros.
+
+**Mapping.** One output row accumulates in `R_ACC`, seeded with the bias row,
+then one `MULT.RC.VE` per (tap in range, input channel): a host-packed weight
+row (128 output channels) times the scalar `x[t', i]` read by element index.
+Edge taps are clipped by run-time bounds, so there is no padded copy and no
+wasted MULT. One binary serves DP3's k5 blocks, the k3 stride-2 downsample and
+the 1x1 residual and final convs.
+
+**Cost.** Both kernels are **LOAD-bound**: a weight row serves one output row
+only (there is one accumulator, so weights are not reused across `t`), so the
+floor is one weight row per MULT plus the x rows. They run within 0.03 to 0.3
+percent of it at `cin >= 128`, with MULT about 99 percent busy; small `cin`
+pays the per-step overhead (+2.3 percent at `cin` 26).
+
+| Shape (cin to cout, T) | Cycles | Source |
+|---|---|---|
+| 512 to 512, T16, k5 | 152,985 | measured |
+| 26 to 512, T16, k5 (first block) | 8,240 | measured |
+| 2048 to 2048, T4, k5 (mid blocks) | 462,549 | measured |
+| 512 to 512, T16, k3 stride 2 (downsample) | about 47,600 | cycle formula, not run |
+| 512 to 1024, T8, k1 (residual) | about 33,300 | cycle formula, not run |
+| `conv_transpose1d_tm` 512 to 512, T8 to 16 | about 62,200 | cycle formula, not run |
+
+Each kernel's header gives the exact formula, which its test checks. Tolerance
+tier: `FP32_LONG` for both (up to `k * cin` = 10,240 FP32 terms a lane for `conv1d_tm`).
+
+## `groupnorm_mish_tm` and `groupnorm_mish`
 
 ```
 mu_g, var_g = mean, biased variance over the cpg = channels / groups channels of group g and all T steps
 z[c, t]     = (x[c, t] - mu_g) * rsqrt(var_g + eps) * gamma[c] + beta[c]
-m           = z * tanh(softplus(z))                                     (Mish)
+m           = mish(z) = z * tanh(softplus(z))                           (one ACTIVATE.EXACT mish)
 y           = scale[c] * m + bias[c]    when film, else m               (scale, not 1 + scale)
 ```
 
-The `Conv1dBlock` epilogue of the DP3 / Diffusion Policy temporal UNet
-(GroupNorm, then Mish), plus the FiLM that the `ConditionalResidualBlock1D`
-applies afterwards. Run as `//kernels/normalize/groupnorm_mish`.
+The `Conv1dBlock` epilogue of the DP3 UNet (GroupNorm, then Mish), plus the
+FiLM that the `ConditionalResidualBlock1D` applies afterwards. Two kernels
+compute the same function in the two layouts: **`groupnorm_mish_tm`** (time-major,
+`x` is `[T, channels]`, the one that follows `conv1d_tm`) and
+**`groupnorm_mish`** (channel-major, `x` is `[channels, T]`). Run as
+`//kernels/normalize/groupnorm_mish_tm` and `//kernels/normalize/groupnorm_mish`.
 
-Query: `bazel run //kernels:query -- groupnorm_mish channels=C T=T groups=G film=true`.
+Query: `groupnorm_mish_tm channels=C T=T groups=G film=true` (and the same for
+`groupnorm_mish`).
 
-| Parameter | Domain |
-|---|---|
-| `channels` | 1..4096, a multiple of `groups` |
-| `T` | 1..128 (time steps, in the lanes) |
-| `groups` | 1..64 |
-| `eps` | float, default `1e-5` as FP32 holds it |
-| `film` | bool, default false; a run-time branch, the same binary |
-
-| Tensor | Shape | Layout |
+| Parameter | `groupnorm_mish_tm` | `groupnorm_mish` |
 |---|---|---|
-| `x` (input), `y` (output) | `[channels, T]` | **one channel per row**, row `c`, the `T` steps in lanes `0..T-1`, zero past `T` |
-| `gamma`, `beta` | `[channels]` | `ceil(channels / 128)` rows, channel `c` in lane `c % 128` of row `c // 128` |
-| `scale`, `bias` | `[channels]` | the FiLM vectors, same layout |
+| `channels` | 1..4096, a multiple of `groups` | 1..4096, a multiple of `groups` |
+| `T` | 1..1024 (rows) | 1..128 (in the lanes) |
+| `groups` | 1..64 | 1..64 |
+| `eps` | float, default `1e-5` as FP32 holds it | the same |
+| `film` | bool, default false; a run-time branch, the same binary | the same |
+
+| Tensor | `groupnorm_mish_tm` | `groupnorm_mish` |
+|---|---|---|
+| `x` (input), `y` (output) | `[T, channels]`, row `t * tiles + j`, channels in the lanes, zero past `channels` | `[channels, T]`, **one channel per row**, row `c`, steps in lanes `0..T-1`, zero past `T` |
+| `gamma`, `beta` | `[channels]`, `ceil(channels / 128)` rows, channel `c` in lane `c % 128` of row `c // 128` | the same |
+| `scale`, `bias` | the FiLM vectors, same layout | the same |
 
 `scale` and `bias` are **always passed**, and ignored when `film` is false: the
 film branch reads their CRs and one binary needs them bound in every case.
-Computing them (the conditioning MLP over the timestep embedding) is the
-host's, or an earlier kernel's, job.
+Computing them is `gemv_act`'s job (the cond encoder, below): its output rows
+for batch 1 are in exactly this layout, so a slice of them is passed as `scale`
+and `bias` in place (in DP3's split the first `C` outputs are the scale and the
+next `C` the bias).
 
-The group statistics use one AGG per channel row: the sum of `x` goes to lane
-`g` and the sum of `x^2` to lane `64 + g` of the accumulator (hence
-`groups <= 64`), then the per-group scalars are computed lane-wise over the `G`
-lanes and broadcast back to the channel rows by element index. Because the
-variance is `E[x^2] - mu^2` in FP32, a group whose spread is far below its mean
-loses about `1e-7 * mu^2 / var` of its variance; a constant group (`var = 0`)
-gives `rsqrt(eps)`, about 316, so the last-bit error of `mu` becomes about
-`3e-5` of `z`. Both stay inside the tier. Tolerance tier: `TRANSCENDENT`
-(`softplus` and `tanh` over an `rsqrt` chain).
+**Method.** Both kernels compute `z = x * A + B` with per-channel vectors
+`A = gamma * inv_g` and `B = beta - gamma * mu_g * inv_g`, built once per call,
+so the elementwise loop is pure vector times vector. The group statistics
+are one-pass sums of `x` and `x^2`: channel-major takes one AGG per channel row
+(`x` into lane `g`, `x^2` into lane `64 + g`, hence `groups <= 64`); time-major
+sums down the `T` rows, then AGG-sums each (group x tile) segment selected by
+host-generated lane masks (`masks.py`). The `mish` is one `ACTIVATE.EXACT`
+store; the earlier `softplus -> tanh -> multiply` chain through scratch rows is
+gone.
 
-**Cost.** MULT is the busy slot, measured at 11.2 cycles per channel row with
-FiLM and 10.1 without:
+**Cost.** The floor is MULT words per channel row: 4 plain (2 for the statistics,
+2 for `z`, with `mish` the store of the second) and 6 with FiLM (`m` goes
+through memory once, then `scale * m + bias` is two more products).
 
-| Shape (channels x T, groups 8) | With FiLM | Without |
+| Shape (channels x T, groups 8) | `groupnorm_mish_tm` plain / FiLM | `groupnorm_mish` plain / FiLM |
 |---|---|---|
-| 512 x 16 | 5749 | 5201 |
-| 2048 x 4 | 22897 | 20705 |
+| 512 x 16 | 377 / 512 | 2142 / 3182 |
+| 1024 x 8 | 397 / 536 | 4218 / 6298 |
+| 2048 x 4 | 469 / 616 | 8386 / 12546 |
+| 4096 x 4 | 869 / - | 16722 / - |
 
-That is about `11 * channels` (film) or `10 * channels` plus `2 * groups` and
-roughly 30 cycles a 128-channel block and about 25 overall. The slot floor of
-this dataflow is 11 MULT words a row with FiLM (2 for the statistics, 2
-normalize, 2 `z`, 2 for `scale * z`, 1 `tanh` pass, 2 output), and
-the run keeps MULT 98 percent busy; without FiLM it is 10 ACC words a row at
-89 percent MULT.
+(Before the native `mish` the same cases were 577 / 710 time-major and 5201 /
+5749 channel-major at 512 x 16: 1.5 times and 2.4 times faster plain.)
+Channel-major costs about 4 (plain) or 6 (FiLM) cycles a channel plus the
+per-segment and per-block words, and each of those rows holds one channel in
+only `T` lanes; time-major costs 5.9 to 7.3 (plain) or 8.0 to 9.6 (FiLM) cycles
+per row of its `T * tiles` rows, and is 5.7 times faster at 512 x 16: the
+right one for DP3.
+Time-major is least efficient at `T = 4`: the per-tile and per-segment words of
+the group walks (about 9 a tile and 7 a segment) are what dominate, and at
+2048 x 4 the MULT floor is 256 of 469 cycles plain (384 of 616 with FiLM). MULT
+is busy 97 to 99 percent in the channel-major run. Tolerance tier:
+`TRANSCENDENT` (`mish` over an `rsqrt` chain).
+
+## `gemv_act`
+
+```
+y[b, o] = act_out( bias[o] + SUM_i w[o, i] * act_in( x[b, i] ) )        act in { none, relu, mish }
+```
+
+The DP3 linears that are not convolutions: the diffusion step encoder
+(Linear 128 to 512 with Mish, Linear 512 to 128), the 12 FiLM cond encoders
+(`Mish(cond[384])`, Linear 384 to `2C`), the obs encoder's `state_mlp` and
+`final_projection` at batch 2. `act_in` and `act_out` are each chosen at run
+time through `CR7` (0 none, 1 relu, 2 mish), so one binary serves every shape
+and every activation pair. Run as `//kernels/linear/gemv_act`.
+
+Query: `linear_act batch=B in_features=I out_features=O act_in=A act_out=A`
+(`batch` 1..64, `in_features` 1..4096, `out_features` 1..32768).
+
+| Tensor | Shape | Layout |
+|---|---|---|
+| `x` (input) | `[batch, in]` | **features in the lanes**: row `b * ceil(in / 128) + it`, zero past `in` |
+| `w` (input) | torch's Linear `[out, in]` | **packed by the host once** (`gemv_weights`): row `ot * in + i` holds `w[ot * 128 + j, i]` in lane `j`; one spare row after it |
+| `b` (input) | `[out]` | `ceil(out / 128)` rows, lane `o % 128` |
+| `y` (output) | `[batch, out]` | row `b * ceil(out / 128) + ot`; lanes past `out` hold `act_out(0)` = 0 |
+
+**Concatenating the cond encoders.** All 12 FiLM cond encoders read the same
+`mish(cond)`, so `concat_linears(weights, biases)` in `kernels/linear/gemv_act/pack.py`
+stacks them into one weight `[sum out_k, 384]`, one call, and returns each
+linear's `(first_row, rows)` span inside a batch row of `y`. Every `out_k` must
+be a multiple of 128 (DP3's `2C` = 1024, 2048, 4096), so a consumer reads its
+slice of `y` in place as whole rows, with no copy. The 12-encoder call has
+`out` = 28,672.
+
+**Cost.** One accumulator means a weight row serves one `(b, output tile)`
+only, so batch above 1 cannot reuse it. The kernel is at the LOAD floor (one
+weight row per MAC), about 1 percent over the MULT floor at `in % 128 = 0`.
+Utilization (`batch * in * out / (cycles * 128)`) is high when `out` fills the
+lanes and low when it does not:
+
+| Layer | Cycles | Utilization |
+|---|---|---|
+| cond encoder 384 to 1024, Mish / none | 3,120 | 98.5% |
+| cond encoder 384 to 2048 | 6,224 | 98.7% |
+| cond encoder 384 to 4096 | 12,432 | 98.8% |
+| all 12 cond encoders, one call (384 to 28,672) | 86,928 | 99.0% |
+| step encoder 128 to 512, none / Mish | 532 | 96.2% |
+| step encoder 512 to 128 | 533 | 96.1% |
+| `state_mlp` 24 to 64, ReLU (batch 2) | 67 | 35.8% |
+| `state_mlp` 64 to 64 (batch 2) | 146 | 43.8% |
+| `final_projection` 256 to 64 (batch 2) | 536 | 47.8% |
+
+The batch-2 rows are a handful of cycles and lane-bound: `out` = 64 fills half
+the lanes. Tolerance tier: `FP32_LONG` (up to 4096 FP32 terms a lane, then `mish`); the
+cycle count is checked exactly by `test_gemv_act`.
+
+## `pointnet_layer` and `maxpool_points`
+
+```
+y[o, p] = relu( gamma[o] * (z[o, p] - mu[p]) * rsqrt(var[p] + eps) + beta[o] ),   z = W x + b      (pointnet_layer)
+y[f, c] = max over the points p of frame f of x[c, p]                                              (maxpool_points)
+```
+
+DP3's `PointNetEncoderXYZ`: three per-point layers (Linear, LayerNorm over the
+output channels, ReLU) of widths 3 to 64 to 128 to 256, then `torch.max` over
+the points of each frame. Run as `//kernels/linear/pointnet_layer` and
+`//kernels/pooling/maxpool_points`; `kernels/linear/test_pointnet_chain.py` runs the
+three layers and the pool on one chain, with each step's output resident as the
+next one's input, against the torch module in float64 (two frames, 512 and 100
+points).
+
+Query: `linear_layernorm_relu cin=I cout=O points=P` (`cin` 1..255, `cout`
+1..4096, `points` 1..65536) and `maxpool_points channels=C frames=F points=P`.
+
+| Tensor | Shape | Layout |
+|---|---|---|
+| `x` (input of the first layer) | `[cin, points]` | **channel-major**, points in the lanes, frame-major: row `i * tiles + t`; each frame starts on a 128-point tile |
+| `wb` (input) | `[cout, cin + 1]`, the weight with the bias as its last column | **packed by the host once** (`ln_centred_weights`): 2 rows per output channel, **centred over the outputs** |
+| `gb` (input) | `[2, cout]` | `[gamma; beta]`, one row per 64 channels (`gamma_beta_pairs`) |
+| `y` (output) | `[cout, points]` | row `o * tiles + t`; the next layer's `x` |
+| `y` of `maxpool_points` | `[frames, channels]` | **features-in-lanes**: row `f * ceil(channels / 128) + c // 128`, the `[batch, features]` input of `gemv_act` |
+
+**Centred weights.** LayerNorm removes the per-point mean, and that mean is
+linear in `x`, so the host centres `[W | b]` over the output channels before
+packing and the kernel computes `c = z - mu` directly. There is no mean pass
+and no `E[z^2] - mu^2` cancellation: the variance is the mean of `c^2`.
+`cin + 1 <= 256` (the weights live in `R0` and `R1`).
+
+**`maxpool_points`** sends each `(channel, frame)` tile through the multiplier
+(times 1.0) into `AGG.MAX`, which reduces a frame's valid lanes into one lane
+of a 128-channel block, so max is exact. The lanes past a frame's points (a
+frame starts on a tile) are never read, and may hold anything. A frame's
+points fill `ceil(points / 128)` tiles.
+
+**Cost.** `pointnet_layer` needs `cin + 5` MULT words per output row (the MACs,
+the bias, one square and three for the normalize); `x` is re-read once per
+output channel, which costs nothing because the LOAD slot has one load per MAC
+word to give. `maxpool_points` needs one word per `(channel, tile)`:
+`cycles = 3 + frames * (4 + 2 * blocks + channels * max(3, ftiles))`.
+
+| Step (2 frames x 512 points) | Cycles | At the floor | Useful MACs |
+|---|---|---|---|
+| layer 3 to 64 | 4,359 | floor 4,096 | 35.2% |
+| layer 64 to 128 | 71,135 | 99.3% | 92.1% |
+| layer 128 to 256 | 273,279 | 99.7% | 95.9% |
+| `maxpool_points` 256 channels | 2,067 | floor 2,048, 99.1% | |
+| the encoder | 350,840 | | 93.8% |
+
+The first layer is at its floor too, but the floor is 5 fixed words a row
+against 3 MACs.
+Tolerance tiers: `FP32_LONG` for `pointnet_layer`, `EXACT` for `maxpool_points`.
+
+## Chaining notes
+
+- **Hand-overs that need no kernel between them**: `rope` to `gqa_scores`
+  (Q); `gqa_attn_v` to the output projection (O, channel-major); `conv1d_tm`
+  to `groupnorm_mish_tm` and back; `gemv_act` (batch 1) to `groupnorm_mish_tm`'s
+  `scale` / `bias`; `pointnet_layer` to the next `pointnet_layer` and to
+  `maxpool_points`; `maxpool_points` to `gemv_act`.
+- **Hand-overs that go through the host today**: `rope` to K (key-major) of
+  `gqa_scores`; `gqa_scores` to the softmax and to `gqa_attn_v` (the softmax
+  kernels pin their regions to fixed rows, so a resident hand-over is refused;
+  `test_gqa_chain.py` reads the scores back and passes the probabilities in);
+  point-encoder to UNet (channel-major to time-major).
+- **Every weight is packed on the host once** (`conv1d_tm_weights`,
+  `conv_transpose1d_tm_weights`, `gemv_weights` / `concat_linears`,
+  `ln_centred_weights`, `gamma_beta_pairs`); the constants of RMSNorm, RoPE and
+  FiLM are likewise host inputs.
 
 ## Known limits and future work
 
-- **Lanes wasted at small token counts.** All four kernels put tokens in the
-  lanes. A decode step or a short action chunk (SmolVLA's 50 action tokens fill
-  50 of 128 lanes; `rmsnorm 720 x 50`, `rope ... tokens=50`) uses part of
-  every row, and the cycle counts above are per row, not per useful element.
-  `groupnorm_mish` is worse: it holds one channel per row with `T` steps in the
-  lanes, and DP3's `T` is 4 to 16, so 112 to 124 lanes of every row are idle.
-  Packing `128 / T` channels a row (as the MobileViT packed layout does, see
-  [Normalization and shaping](normalization-and-shaping.md)) is future work.
-- **Channel-major, not time-major.** `groupnorm_mish` takes `x` as
-  `[channels, T]` rows. The time-major DP3 chain is the next piece; until it
-  lands, a layout change between a time-major neighbour and this kernel is not
-  provided by any kernel here.
-- **FP32 only.** `ACTIVATE.EXACT` has no NX8 form; an INT8 variant needs
-  `silu`, `softplus` and `tanh` through the hardware `ACTIVATE.QUANTIZE`
-  LUT path (`generic`).
-- **Fixed bounds.** `rmsnorm` is limited to 4096 channels, `groupnorm_mish` to
-  4096 channels, 128 steps and 64 groups, and the kernels refuse a query
-  outside them rather than run. `groupnorm_mish` requires `channels % groups == 0`.
-- **Variance precision.** See the `groupnorm_mish` note above: `E[x^2] - mu^2`
-  is FP32, so a group with a large mean and a tiny spread loses precision.
+- **Softmax runs once per block, and the attention chain bounces through the
+  host.** At `lq` 50 SmolVLA's expert has 10 score blocks, the prefix 15 (one a
+  head), each its own softmax call; a batched or resident softmax is open.
+- **Lanes idle in attention.** With head packing the lane use at `lq` 50 is 100
+  of 128 (less the empty slot of each group's last unit); for `lq` between 65
+  and 128 there is no packing (`hpr` = 1, one head a row of `lq` lanes). The
+  prefix (`lq` 241) runs two tiles and wastes 15 lanes of the second.
+- **Lanes wasted at small token counts elsewhere.** `rmsnorm`, `rope` and
+  `swiglu_gate` put tokens in the lanes (`rmsnorm 720 x 50` uses 50 of 128
+  lanes a row), and their cycle counts are per row, not per useful element.
+  `groupnorm_mish` is worse (one channel per row with `T` steps in the lanes,
+  DP3's `T` of 4 to 16 leaving 112 to 124 lanes idle) and is the reason
+  `groupnorm_mish_tm` exists; use the channel-major one only inside a
+  channel-major chain.
+- **Time-major kernels are LOAD-bound with no weight reuse.** `conv1d_tm`,
+  `conv_transpose1d_tm` and `gemv_act` hold one accumulator, so a weight row
+  serves one output row; batch above 1 and `T` above 1 re-read the weights.
+  `gemv_act` at batch 2 with `out` = 64 reaches 36 to 48 percent of the lanes;
+  keeping the `ax` rows resident would save under 1 percent and was not taken.
+- **Small input widths.** `conv1d_tm` at `cin` 26 is 2.3 percent over its floor
+  and `pointnet_layer` at `cin` 3 uses 35 percent of the lanes for MACs: the
+  fixed words of a row weigh against few MACs.
+- **No layout kernel.** K for `gqa_scores`, the point-encoder to UNet crossing
+  and `final_projection`'s LayerNorm(64) (features in the lanes) have no kernel
+  here.
+- **FP32 only.** `ACTIVATE.EXACT` has no NX8 form, and `mish` is emulator-only;
+  an INT8 or hardware variant needs `silu`, `softplus`, `tanh` and `mish`
+  through the `ACTIVATE.QUANTIZE` LUT path (`generic`).
+- **Fixed bounds.** The kernels refuse a query outside them rather than run:
+  `rmsnorm` and both GroupNorms 4096 channels, `groupnorm_mish` 128 steps,
+  both GroupNorms 64 groups with `channels % groups == 0`, `conv1d_tm` `k` of
+  7 and `pad < k`, `pointnet_layer` `cin` of 255, `gemv_act` `in` of 4096.
+- **Variance precision.** Both GroupNorms use `E[x^2] - mu^2` in FP32, so a
+  group with a large mean and a tiny spread loses precision, and a constant
+  group (`var = 0`) gives `rsqrt(eps)`, about 316, which turns the last-bit
+  error of the rounded `mu` into `z`'s error: about `6e-5` at 128 elements a
+  group, up to about `3e-4` when the count is not a power of two. A two-pass
+  variance does not reduce it (the mean's rounding is the error); both stay
+  inside the `TRANSCENDENT` tier, and real DP3 groups are far from constant.
