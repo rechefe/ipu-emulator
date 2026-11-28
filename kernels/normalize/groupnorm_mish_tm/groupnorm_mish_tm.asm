@@ -7,7 +7,7 @@
         mu_g, var_g = mean and biased variance over group g's cpg = channels /
                       groups channels and all T steps (n = cpg * T elements)
         z[t, c] = (x[t, c] - mu_g) * rsqrt(var_g + eps) * gamma[c] + beta[c]
-        m       = z * tanh(softplus(z))
+        m       = mish(z) = z * tanh(softplus(z))    (one ACTIVATE.EXACT mish)
         y       = film ? scale[c] * m + bias[c] : m       (scale, not 1 + scale)
     z is computed as x * A + B with A = gamma * inv_g and B = beta - gamma *
     mu_g * inv_g, two lane vectors per 128-channel tile built once per call.
@@ -23,8 +23,8 @@
                only with film.
       masks    one row per segment (group x tile intersection, channel
                order), R_MASK slot 1 = its lanes, slot 0 = all ones (masks.py).
-      buf      scratch, filled with 1/n: rows 0..3 the pipeline's one-row
-               rings (softplus, z, tanh, m), 4 = 1/n, 5 = ones, 6 = group
+      buf      scratch, filled with 1/n: row 0 the film pipeline's one-row
+               m ring (1..3 unused), 4 = 1/n, 5 = ones, 6 = group
                sums, 7 = mu, 8 = inv, 9 = -mu * inv (lane g), then A (tiles
                rows), B (tiles rows) and the per-tile column sums of x and
                x^2 (2 * tiles rows).
@@ -41,42 +41,55 @@
       W2  A[j] = SUM over the tile's segments of gamma[j] * inv_g (mask 1).
       W3  B[j] = beta[j] + SUM gamma[j] * (-mu_g * inv_g).
           W1..W3 walk the segments in channel order with a group end and a
-          tile end: 2 words a segment (3 in W1) and 2..3 a tile, plus one
-          word for the partial last tile. The running sums are stored in
-          every segment word (free AAQ slot), so the last store is the tile's.
-      E   the elementwise pass, software-pipelined over rows; A (R0) and B
-          (R_CYCLIC slot 0) stay resident for a tile.
-          plain, II 5 (ACC-bound, MULT 4): x*A, +B -> softplus; hold word
-            (R_ACC = z stored for the product); sp*1 -> tanh; th*z -> y.
-          film, II 7 (ACC and LOAD bound): as plain, but th*z -> m, then
-            m*scale, +bias -> y one row later; scale, bias rows loaded per row.
-          Tile change: plain 1 extra word (B), film 2 (A and B). The rings
-          are one row each: every value is stored and reloaded inside 2 words.
+          tile end: 2 words a segment (3 in W1), 2 a tile in W1 and W3 and
+          1 in W2, plus one word for the last tile. The running sums are
+          stored in every segment word (free AAQ slot), so the last store
+          is the tile's.
+      E   the elementwise pass, software-pipelined over rows (tile-major);
+          A and B stay resident for a tile.
+          plain, 2 words a row and none a tile change: x * A, + B -> mish ->
+            y. Tiles alternate between two copies of the loop, one with A,
+            B in R0, slot 0 that prefetches the next tile's into R1, slot 2
+            and one the other way round; a tile's last row (its tail) loads
+            x[0, j + 1] instead of the next step's row.
+          film, 4 words a row + 1 a tile: row i's z -> mish -> m ring, row
+            i - 1's m * scale + bias -> y (R0 A, R1 scale, slots: 0 B, 1 x,
+            2 m, 3 bias). Each row reloads bias (for its y) and scale (for
+            the next); the tail loads A, B of tile j + 1 instead, in one
+            more word.
+          T = 1 takes a loop that is not pipelined, 6 words a row (11 with
+          film).
 
-    CYCLES (measured, kernel.toml [benchmark]; R = T * tiles rows; ~ 7 R
-      plain / 9 R film + ~14 a tile + ~80):
+    CYCLES (measured, kernel.toml [benchmark]; R = T * tiles rows; before
+      mish was one ACTIVATE: 577 / 710 / 609 / 746 / 705 / 850 / 1345):
                        plain        film
-      512  x T16       577  (9.0)   710 (11.1)   a row in brackets, R = 64
-      1024 x T8        609  (9.5)   746 (11.7)
-      2048 x T4        705 (11.0)   850 (13.3)
-      4096 x T4       1345 (10.5)                R = 128
-    SLOT FLOOR: the elementwise part has ACC floor 5 (plain) / 7 (film) a row:
-      z takes 2 ACC words, it must be stored besides its softplus and only
-      one AAQ store fits a word, so R_ACC holds z one more word; tanh and the
-      final product are one ACC word each, FiLM adds the scale and bias words.
-      The stats are 2 MULT words a row (x and x^2 are two products), so the
-      run's floor is 7 / 9 words a row; what is above it is per tile
-      (segment walks, tile change), which T = 4 amortises worst.
+      512  x T16       377  (5.9)   512  (8.0)   a row in brackets, R = 64
+      1024 x T8        397  (6.2)   536  (8.4)
+      2048 x T4        469  (7.3)   616  (9.6)
+      4096 x T4        869  (6.8)                R = 128
+    SLOT FLOOR, MULT words a row: plain 4 = the stats' 2 (SUM x and SUM
+      x^2 are two products) + 2 for z (x * A and the + B pass-through: there
+      is no vector add), mish being the second's store; film 6: m goes
+      through memory once (ACTIVATE stores, MULT reads registers only) and
+      scale * m + bias is two more products. LOAD (2 / 3) and AAQ (1 / 2)
+      are under it. P1 and E run at that floor; the rest is per tile and
+      per segment (W1..W3: ~9 words a tile + ~7 a segment, P3, setup ~45),
+      which T = 4 amortises worst (2048 x T4: 256 / 384 of the floor).
     PRECISION: E[x^2] - mu^2 and x * A + B are FP32. A constant group
       (var = 0, inv = rsqrt(eps) ~ 316) turns the last-bit error of mu into
-      z's error: inside TRANSCENDENT when n = cpg * T is a power of two (1/n
-      exact, the constant case), up to ~3e-4 otherwise (DP3 data is not
-      constant). Padding lanes (channels past C) get A = B = 0, so z = 0.
+      z's error: ~5e-5 at n = 128 (the constant case), up to ~ 3e-4 when n
+      is not a power of two (1/n inexact). A two-pass variance does not fix
+      it (with var exact the error is the same): the mean's rounding, times
+      316, is the error, and an exact mean needs a second pass over x with
+      x - mu formed through R_ACC and memory (+2 to 3 MULT words a row,
+      half the run again). DP3 data is not constant; padding lanes
+      (channels past C) get A = B = 0, so z = 0.
 
     ABI (CR0 = 0, CR1 = 1 hardwired): CR2 x, CR3 y, CR4 gamma, CR5 beta,
       CR6 scale, CR7 bias, CR8 buf, CR9 masks, CR10 = channels (.L) | cpg
-      (.H), CR11 = tiles (.L) | T (.H), CR12 film, CR13 eps, CR15 DS (.L) |
-      QF (.H). The program sets every LR it reads.
+      (.H), CR11 = tiles (.L) | T (.H), CR12 film, CR13 eps, CR14 =
+      channels - 128 (the tile walks' last-tile test), CR15 DS (.L) | QF
+      (.H). The program sets every LR it reads.
 ========================================================================== -#}
 {%- set DS = cr.ds_qf ~ ".L" %}
 {%- set QF = cr.ds_qf ~ ".H" %}
@@ -84,10 +97,10 @@
 {%- set CPG = cr.dims_c ~ ".H" %}    {#- channels per group -#}
 {%- set TL = cr.dims_t ~ ".L" %}     {#- tiles -#}
 {%- set TT = cr.dims_t ~ ".H" %}     {#- T -#}
-{%- set zero = "LR0" %}   {#- 0: ring row sp, R_CYCLIC slot 0, mask shift -#}
-{%- set one = "LR1" %}    {#- 1: ring row z -#}
-{%- set two = "LR2" %}    {#- 2: ring row tanh -#}
-{%- set three = "LR3" %}  {#- 3: ring row m -#}
+{%- set zero = "LR0" %}   {#- 0: the m ring row, R_CYCLIC slot 0, mask shift -#}
+{%- set one = "LR1" %}    {#- 1 -#}
+{%- set two = "LR2" %}    {#- 2 (builds five) -#}
+{%- set three = "LR3" %}  {#- 3 (builds five) -#}
 {%- set c128 = "LR4" %}
 {%- set c256 = "LR5" %}
 {%- set c384 = "LR6" %}
@@ -102,8 +115,8 @@
 {#- P3 -#}
 {%- set c64 = "LR7" %}{%- set r = "LR8" %}
 {#- E -#}
-{%- set xp = "LR7" %}{%- set xq = "LR8" %}{%- set t = "LR9" %}{%- set ns = "LR10" %}
-{%- set na = "LR11" %}{%- set nb = "LR12" %}{%- set jp = "LR13" %}{%- set yp = "LR14" %}
+{%- set xp = "LR7" %}{%- set yp = "LR8" %}{%- set t = "LR9" %}{%- set jn = "LR10" %}
+{%- set pa = "LR11" %}{%- set pb = "LR12" %}{%- set yq = "LR13" %}{%- set jp = "LR14" %}
 
 {#- ---- constants; te0 = min(128, channels) --------------------------------- -#}
     SET {{zero}} CR0 ; SET {{one}} CR1 ; SET {{c128}} CR0 ;;
@@ -221,12 +234,10 @@ w2_seg:
     BLT.S {{ge}} {{te}} w2_seg ;;
 w2_tile:
     INC {{j}} 1 ; INC {{jo}} 1 ; ADD {{te}} {{te}} {{c128}} ;
-    MULT.EE {{zero}} CR0 0 {{zero}} {{DS}} {{QF}} ; ACC.ADD.FIRST ;
-    BGE.S {{te}} {{CH}} w2_done ;;
     LD.MULT.CYCLIC {{j}} {{cr.gamma}} {{zero}} ;
-    BLT.S {{te}} {{CH}} w2_seg ;;
-    SET {{te}} {{CH}} ; B w2_seg ;;
-w2_done:
+    MULT.EE {{zero}} CR0 0 {{zero}} {{DS}} {{QF}} ; ACC.ADD.FIRST ;
+    BLT.S {{te}} {{cr.chm128}} w2_seg ;;                    {#- old end < channels - 128 -#}
+    SET {{te}} {{CH}} ; BGE.S {{CH}} {{ge}} w2_seg ;;        {#- the last tile, or done -#}
 
 {#- ---- W3: B[j] = beta[j] + SUM gamma[j] * nmi_g ----------------------------- -#}
     SET {{gh}} {{c128}} ; SET {{s}} CR0 ; SET {{te}} {{te0}} ;;
@@ -243,107 +254,110 @@ w3_seg:
     BLT.S {{ge}} {{te}} w3_seg ;;
 w3_tile:
     INC {{j}} 1 ; INC {{jo}} 1 ; ADD {{te}} {{te}} {{c128}} ;
-    BGE.S {{te}} {{CH}} w3_done ;;
     LD.MULT.CYCLIC {{j}} {{cr.beta}} {{c128}} ;;
     LD.MULT.CYCLIC {{j}} {{cr.gamma}} {{zero}} ;
     MULT.RC.VE {{c128}} CR1 0 {{zero}} {{DS}} {{QF}} ; ACC.ADD.FIRST ;
     BLT.S {{te}} {{CH}} w3_seg ;;
-    SET {{te}} {{CH}} ; B w3_seg ;;
-w3_done:
+    SET {{te}} {{CH}} ; BGE.S {{CH}} {{ge}} w3_seg ;;
 
-{#- ---- E: elementwise, tile-major rows k = (j, t); R0 = A[j], slot 0 = B[j] ---- -#}
-    SET {{xp}} CR0 ; SET {{xq}} CR0 ; SET {{t}} {{TT}} ;;
-    SET {{ns}} CR1 ; SET {{jp}} CR0 ; SET {{na}} CR0 ;;
-    INC {{na}} 10 ; SET {{nb}} {{TL}} ; SET {{yp}} CR0 ;;
-    INC {{nb}} 10 ; LD.MULT R0 {{na}} {{cr.buf}} ;;          {#- R0 = A[0] -#}
-    LD.MULT.CYCLIC {{nb}} {{cr.buf}} {{zero}} ;;             {#- slot 0 = B[0] -#}
+{#- ---- E: elementwise, tile-major rows (j outer, t inner) --------------------
+    A[j] = buf[10 + j], B[j] = buf[10 + tiles + j]; pa = A[j + 1]'s row, pb =
+    B[j]'s; jn = j; t counts the tile's rows down. -#}
+    SET {{pa}} CR0 ; SET {{pb}} {{TL}} ; SET {{xp}} CR0 ;;
+    INC {{pa}} 10 ; INC {{pb}} 10 ; SET {{t}} {{TT}} ;;
+    LD.MULT R0 {{pa}} {{cr.buf}} ;
+    SET {{yp}} CR0 ; SET {{jn}} CR0 ; SET {{jp}} CR0 ;;       {#- R0 = A[0] -#}
+    INC {{pa}} 1 ; LD.MULT.CYCLIC {{pb}} {{cr.buf}} {{zero}} ;
+    BEQ {{TT}} {{one}} e_t1 ;;                               {#- slot 0 = B[0] -#}
     LD.MULT.CYCLIC {{xp}} {{cr.x}} {{c128}} ;
-    BEQ {{cr.film}} CR0 p0 ;;                                {#- slot 1 = x row 0 -#}
+    BNE {{cr.film}} CR0 f_entry ;;                           {#- slot 1 = x row 0 -#}
 
-{#- film, 7 words a row: row k's z, softplus, tanh, th * z = m; row k - 1's
-    m * scale + bias -> y. Slot 1 streams x, sp, th; R1 streams m, z. -#}
-f0:
-    LD.MULT R1 {{three}} {{cr.buf}} ;
-    MULT.RC.VV {{c128}} R0 0 {{zero}} {{DS}} {{QF}} ; ACC.ADD.FIRST ;;
-    LD.MULT.CYCLIC {{jp}} {{cr.scale}} {{c256}} ;
-    MULT.RC.VE {{zero}} CR1 0 {{zero}} {{DS}} {{QF}} ; ACC.ADD ;
-    ACTIVATE.EXACT softplus {{DS}} {{cr.buf}} {{zero}} ;;
-    LD.MULT.CYCLIC {{zero}} {{cr.buf}} {{c128}} ;
-    ACTIVATE.EXACT identity {{DS}} {{cr.buf}} {{one}} ;;     {#- R_ACC still z -#}
-    LD.MULT.CYCLIC {{jp}} {{cr.bias}} {{c384}} ;
-    MULT.RC.VE {{c128}} CR1 0 {{zero}} {{DS}} {{QF}} ; ACC.ADD.FIRST ;
-    ACTIVATE.EXACT tanh {{DS}} {{cr.buf}} {{two}} ;;
-    SUB {{jp}} {{ns}} {{one}} ; LD.MULT.CYCLIC {{two}} {{cr.buf}} {{c128}} ;
-    MULT.RC.VV {{c256}} R1 0 {{zero}} {{DS}} {{QF}} ; ACC.ADD.FIRST ;
-    BEQ {{t}} {{one}} fl5 ;;
-    DEC {{t}} 1 ; LD.MULT R1 {{one}} {{cr.buf}} ;
-    MULT.RC.VE {{c384}} CR1 0 {{zero}} {{DS}} {{QF}} ; ACC.ADD ;
-    ACTIVATE.EXACT identity {{DS}} {{cr.y}} {{xq}} ;;
-    SET {{xq}} {{xp}} ; ADD {{xp}} {{xp}} {{TL}} ;
+{#- plain, 2 words a row, none a tile: z = x * A + B -> mish -> y. Tiles
+    alternate between two copies: X holds A in R0 and B in slot 0 and
+    prefetches the next tile's into R1 and slot 2, Y the other way round.
+    The last row of a tile (tail) loads x[0, j + 1] instead of the next step. -#}
+{%- macro plain_copy(ra, rb, ra_next, rb_next, a, b, ta, tb, branch) %}
+{{a}}:
+    SET {{yp}} {{xp}} ; ADD {{xp}} {{xp}} {{TL}} ; DEC {{t}} 1 ;
     LD.MULT.CYCLIC {{xp}} {{cr.x}} {{c128}} ;
-    MULT.RC.VV {{c128}} R1 0 {{zero}} {{DS}} {{QF}} ; ACC.ADD.FIRST ;
-    ACTIVATE.EXACT identity {{DS}} {{cr.buf}} {{three}} ;
-    B f0 ;;
-fl5:
-    SET {{t}} {{TT}} ; INC {{na}} 1 ; INC {{nb}} 1 ;
-    LD.MULT R1 {{one}} {{cr.buf}} ;
-    MULT.RC.VE {{c384}} CR1 0 {{zero}} {{DS}} {{QF}} ; ACC.ADD ;
-    ACTIVATE.EXACT identity {{DS}} {{cr.y}} {{xq}} ;
-    BEQ {{ns}} {{TL}} fe6 ;;
-    SET {{xq}} {{xp}} ; SET {{xp}} {{ns}} ; INC {{ns}} 1 ;
+    MULT.RC.VV {{c128}} {{ra}} 0 {{zero}} {{DS}} {{QF}} ; ACC.ADD.FIRST ;;
+    LD.MULT {{ra_next}} {{pa}} {{cr.buf}} ;                    {#- A[j + 1] -#}
+    MULT.RC.VE {{rb}} CR1 0 {{zero}} {{DS}} {{QF}} ; ACC.ADD ;
+    ACTIVATE.EXACT mish {{DS}} {{cr.y}} {{yp}} ;
+    BNE {{t}} {{one}} {{a}} ;;
+{{ta}}:
+    SET {{yp}} {{xp}} ; ADD {{xp}} {{jn}} CR1 ; INC {{jn}} 1 ;
     LD.MULT.CYCLIC {{xp}} {{cr.x}} {{c128}} ;                 {#- x[0, j + 1] -#}
-    MULT.RC.VV {{c128}} R1 0 {{zero}} {{DS}} {{QF}} ; ACC.ADD.FIRST ;
-    ACTIVATE.EXACT identity {{DS}} {{cr.buf}} {{three}} ;;
-    LD.MULT R0 {{na}} {{cr.buf}} ;;                          {#- A[j + 1] -#}
-    LD.MULT.CYCLIC {{nb}} {{cr.buf}} {{zero}} ; B f0 ;;      {#- B[j + 1] -#}
-fe6:
-    SET {{xq}} {{xp}} ;
-    MULT.RC.VV {{c128}} R1 0 {{zero}} {{DS}} {{QF}} ; ACC.ADD.FIRST ;
-    ACTIVATE.EXACT identity {{DS}} {{cr.buf}} {{three}} ;;
-    LD.MULT R1 {{three}} {{cr.buf}} ;;
-    LD.MULT.CYCLIC {{jp}} {{cr.scale}} {{c256}} ;;
+    MULT.RC.VV {{c128}} {{ra}} 0 {{zero}} {{DS}} {{QF}} ; ACC.ADD.FIRST ;;
+    SET {{t}} {{TT}} ; INC {{pa}} 1 ; INC {{pb}} 1 ;
+    LD.MULT.CYCLIC {{pb}} {{cr.buf}} {{rb_next}} ;            {#- B[j + 1] -#}
+    MULT.RC.VE {{rb}} CR1 0 {{zero}} {{DS}} {{QF}} ; ACC.ADD ;
+    ACTIVATE.EXACT mish {{DS}} {{cr.y}} {{yp}} ;
+    {{branch}} ;;
+{%- endmacro %}
+{{- plain_copy("R0", zero, "R1", c256, "px_a", "px_b", "px_ta", "px_tb", "BGE.S " ~ jn ~ " " ~ TL ~ " p_done") }}
+{{- plain_copy("R1", c256, "R0", zero, "py_a", "py_b", "py_ta", "py_tb", "BLT.S " ~ jn ~ " " ~ TL ~ " px_a") }}
+p_done:
+    HALT ;;
+
+{#- film, 4 words a row, 1 a tile: row i's z = x * A + B -> mish -> ring;
+    row i - 1's m * scale + bias -> y. R0 = A, R1 = scale, slot 0 = B,
+    1 = x, 2 = m, 3 = bias; jp = row i - 1's tile (bias), jn = row i's
+    (scale). The tail (a tile's last row) loads A and B of tile j + 1 in the
+    scale load's place (R1 is still right: T >= 2) and one more word. -#}
+f_entry:
+    LD.MULT R1 {{jn}} {{cr.scale}} ;;                         {#- scale[0] -#}
+    LD.MULT.CYCLIC {{xp}} {{cr.x}} {{c256}} ;;               {#- slot 2: a finite m[-1] -#}
+f_a:
+    SET {{yq}} {{yp}} ; SET {{yp}} {{xp}} ; ADD {{xp}} {{xp}} {{TL}} ;
+    LD.MULT.CYCLIC {{xp}} {{cr.x}} {{c128}} ;
+    MULT.RC.VV {{c128}} R0 0 {{zero}} {{DS}} {{QF}} ; ACC.ADD.FIRST ;;
+    DEC {{t}} 1 ; LD.MULT.CYCLIC {{jp}} {{cr.bias}} {{c384}} ;
+    MULT.RC.VE {{zero}} CR1 0 {{zero}} {{DS}} {{QF}} ; ACC.ADD ;
+    ACTIVATE.EXACT mish {{DS}} {{cr.buf}} {{zero}} ;;
+    LD.MULT.CYCLIC {{zero}} {{cr.buf}} {{c256}} ;
+    MULT.RC.VV {{c256}} R1 0 {{zero}} {{DS}} {{QF}} ; ACC.ADD.FIRST ;;
+    SET {{jp}} {{jn}} ; LD.MULT R1 {{jn}} {{cr.scale}} ;
+    MULT.RC.VE {{c384}} CR1 0 {{zero}} {{DS}} {{QF}} ; ACC.ADD ;
+    ACTIVATE.EXACT identity {{DS}} {{cr.y}} {{yq}} ;
+    BNE {{t}} {{one}} f_a ;;
+    SET {{yq}} {{yp}} ; SET {{yp}} {{xp}} ; ADD {{xp}} {{jn}} CR1 ;
+    LD.MULT.CYCLIC {{xp}} {{cr.x}} {{c128}} ;                 {#- x[0, j + 1] -#}
+    MULT.RC.VV {{c128}} R0 0 {{zero}} {{DS}} {{QF}} ; ACC.ADD.FIRST ;;
     LD.MULT.CYCLIC {{jp}} {{cr.bias}} {{c384}} ;
+    MULT.RC.VE {{zero}} CR1 0 {{zero}} {{DS}} {{QF}} ; ACC.ADD ;
+    ACTIVATE.EXACT mish {{DS}} {{cr.buf}} {{zero}} ;;
+    LD.MULT.CYCLIC {{zero}} {{cr.buf}} {{c256}} ;
+    MULT.RC.VV {{c256}} R1 0 {{zero}} {{DS}} {{QF}} ; ACC.ADD.FIRST ;;
+    SET {{jp}} {{jn}} ; INC {{jn}} 1 ; LD.MULT R0 {{pa}} {{cr.buf}} ;      {#- A[j + 1] -#}
+    MULT.RC.VE {{c384}} CR1 0 {{zero}} {{DS}} {{QF}} ; ACC.ADD ;
+    ACTIVATE.EXACT identity {{DS}} {{cr.y}} {{yq}} ;;
+    INC {{pa}} 1 ; INC {{pb}} 1 ; SET {{t}} {{TT}} ;
+    LD.MULT.CYCLIC {{pb}} {{cr.buf}} {{zero}} ;               {#- B[j + 1] -#}
+    BLT.S {{jn}} {{TL}} f_a ;;
     MULT.RC.VV {{c256}} R1 0 {{zero}} {{DS}} {{QF}} ; ACC.ADD.FIRST ;;
     MULT.RC.VE {{c384}} CR1 0 {{zero}} {{DS}} {{QF}} ; ACC.ADD ;
-    ACTIVATE.EXACT identity {{DS}} {{cr.y}} {{xq}} ; HALT ;;
+    ACTIVATE.EXACT identity {{DS}} {{cr.y}} {{yp}} ; HALT ;;
 
-{#- plain, 5 words a row: row k's z, softplus, tanh; row k - 1's th * z -> y.
-    Slots: 1 = x, 2 = sp, 3 = th; R1 = z. -#}
-p0:
-    SET {{yp}} {{xq}} ; LD.MULT R1 {{one}} {{cr.buf}} ;
+{#- T = 1: one row a tile, not pipelined (6 words a row, 11 with film);
+    film reloads m from y and overwrites it. -#}
+e_t1:
+    DEC {{pa}} 1 ;;                                          {#- pa = A[0] -#}
+s_loop:
+    LD.MULT R0 {{pa}} {{cr.buf}} ;;
+    LD.MULT.CYCLIC {{jn}} {{cr.x}} {{c128}} ;;
+    LD.MULT.CYCLIC {{pb}} {{cr.buf}} {{zero}} ;
     MULT.RC.VV {{c128}} R0 0 {{zero}} {{DS}} {{QF}} ; ACC.ADD.FIRST ;;
-    LD.MULT.CYCLIC {{two}} {{cr.buf}} {{c384}} ;
     MULT.RC.VE {{zero}} CR1 0 {{zero}} {{DS}} {{QF}} ; ACC.ADD ;
-    ACTIVATE.EXACT softplus {{DS}} {{cr.buf}} {{zero}} ;
-    BEQ {{t}} {{one}} pl2 ;;
-    LD.MULT.CYCLIC {{zero}} {{cr.buf}} {{c256}} ;
-    ACTIVATE.EXACT identity {{DS}} {{cr.buf}} {{one}} ;;     {#- R_ACC still z -#}
-    DEC {{t}} 1 ; SET {{xq}} {{xp}} ; ADD {{xp}} {{xp}} {{TL}} ;
-    LD.MULT.CYCLIC {{xp}} {{cr.x}} {{c128}} ;
-    MULT.RC.VE {{c256}} CR1 0 {{zero}} {{DS}} {{QF}} ; ACC.ADD.FIRST ;
-    ACTIVATE.EXACT tanh {{DS}} {{cr.buf}} {{two}} ;;
-    MULT.RC.VV {{c384}} R1 0 {{zero}} {{DS}} {{QF}} ; ACC.ADD.FIRST ;
-    ACTIVATE.EXACT identity {{DS}} {{cr.y}} {{yp}} ; B p0 ;;
-pl2:
-    INC {{na}} 1 ; INC {{nb}} 1 ;
-    LD.MULT.CYCLIC {{zero}} {{cr.buf}} {{c256}} ;
-    ACTIVATE.EXACT identity {{DS}} {{cr.buf}} {{one}} ;
-    BEQ {{ns}} {{TL}} pe3 ;;
-    SET {{t}} {{TT}} ; SET {{xq}} {{xp}} ; SET {{xp}} {{ns}} ;
-    LD.MULT.CYCLIC {{xp}} {{cr.x}} {{c128}} ;                 {#- x[0, j + 1] -#}
-    MULT.RC.VE {{c256}} CR1 0 {{zero}} {{DS}} {{QF}} ; ACC.ADD.FIRST ;
-    ACTIVATE.EXACT tanh {{DS}} {{cr.buf}} {{two}} ;;
-    INC {{ns}} 1 ; LD.MULT R0 {{na}} {{cr.buf}} ;            {#- A[j + 1] -#}
-    MULT.RC.VV {{c384}} R1 0 {{zero}} {{DS}} {{QF}} ; ACC.ADD.FIRST ;
-    ACTIVATE.EXACT identity {{DS}} {{cr.y}} {{yp}} ;;
-    LD.MULT.CYCLIC {{nb}} {{cr.buf}} {{zero}} ; B p0 ;;      {#- B[j + 1] -#}
-pe3:
-    SET {{xq}} {{xp}} ;
-    MULT.RC.VE {{c256}} CR1 0 {{zero}} {{DS}} {{QF}} ; ACC.ADD.FIRST ;
-    ACTIVATE.EXACT tanh {{DS}} {{cr.buf}} {{two}} ;;
-    LD.MULT.CYCLIC {{one}} {{cr.buf}} {{c256}} ;             {#- slot 2 = z[k] -#}
-    MULT.RC.VV {{c384}} R1 0 {{zero}} {{DS}} {{QF}} ; ACC.ADD.FIRST ;
-    ACTIVATE.EXACT identity {{DS}} {{cr.y}} {{yp}} ;;
-    LD.MULT R1 {{two}} {{cr.buf}} ;;                         {#- R1 = tanh[k] -#}
-    MULT.RC.VV {{c256}} R1 0 {{zero}} {{DS}} {{QF}} ; ACC.ADD.FIRST ;
-    ACTIVATE.EXACT identity {{DS}} {{cr.y}} {{xq}} ; HALT ;;
+    ACTIVATE.EXACT mish {{DS}} {{cr.y}} {{jn}} ;
+    BEQ {{cr.film}} CR0 s_next ;;
+    LD.MULT R1 {{jn}} {{cr.scale}} ;;
+    LD.MULT.CYCLIC {{jn}} {{cr.y}} {{c256}} ;;
+    LD.MULT.CYCLIC {{jn}} {{cr.bias}} {{c384}} ;
+    MULT.RC.VV {{c256}} R1 0 {{zero}} {{DS}} {{QF}} ; ACC.ADD.FIRST ;;
+    MULT.RC.VE {{c384}} CR1 0 {{zero}} {{DS}} {{QF}} ; ACC.ADD ;
+    ACTIVATE.EXACT identity {{DS}} {{cr.y}} {{jn}} ;;
+s_next:
+    INC {{jn}} 1 ; INC {{pa}} 1 ; INC {{pb}} 1 ;;
+    BLT.S {{jn}} {{TL}} s_loop ;;
+    HALT ;;
