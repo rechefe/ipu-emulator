@@ -2736,6 +2736,16 @@ class TestActivateExact:
             assert y == pytest.approx(expected, rel=1e-6, abs=1e-30)
         assert stored[3] == 0.0 and stored[6] == 100.0
 
+    def test_gelu_tanh_is_the_tanh_approximation(self):
+        """gelu_tanh(x) = 0.5 x (1 + tanh(sqrt(2/pi)(x + 0.044715 x^3))), finite at both tails (SigLIP)."""
+        xs = [-1e30, -100.0, -3.0, -0.5, 0.0, 0.5, 3.0, 100.0, 1e30]
+        stored = self._exact("gelu_tanh", xs, len(xs))
+        c = math.sqrt(2.0 / math.pi)
+        for x, y in zip(xs, stored[: len(xs)], strict=True):
+            expected = 0.5 * x * (1.0 + math.tanh(c * (x + 0.044715 * x * x * x)))
+            assert y == pytest.approx(expected, rel=1e-6, abs=1e-30)
+        assert stored[4] == 0.0 and stored[7] == 100.0
+
     def test_the_handler_refuses_nx8_mode(self):
         """load_program refuses the program in NX8 mode; a word written into IMEM
         directly still meets the handler's guard."""
