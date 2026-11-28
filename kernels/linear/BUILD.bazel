@@ -1,6 +1,13 @@
-# The linear family (E07-21): fully_connected, a folder kernel. pack.py,
-# beside it, holds the weights' transpose (data, loaded by path).
+# The linear family (E07-21): folder kernels fully_connected, gemv_act
+# (DP3's batch-1 linears) and pointnet_layer (DP3's per-point Linear +
+# LayerNorm + ReLU). pack.py, beside them, holds fully_connected's weight
+# transpose (data, loaded by path). The family test test_pointnet_chain.py
+# runs pointnet_layer into the pooling family's maxpool_points (FAMILY_DEPS),
+# so :tests routes through the whole tree.
 
 load("//kernels:defs.bzl", "ipu_kernel_family")
 
-ipu_kernel_family()
+ipu_kernel_family(
+    tests_size = "large",
+    tests_tree = True,
+)
