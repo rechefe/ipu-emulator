@@ -1,0 +1,83 @@
+# maxpool_points: y[f, c] = max over frame f's points of x[c, .], channel-major
+# in, channels in the lanes out, FP32 (DP3 PointNetEncoderXYZ's torch.max over
+# the points). One binary for every shape (maxpool_points.asm).
+[kernel]
+op = "maxpool_points"
+formats = ["fp32"]
+tables = "tables.py:tables"              # x's walk: S, M.., L per (channel, frame)
+
+[params]
+channels = { type = "int", min = 1, max = 4096 }
+frames   = { type = "int", min = 1, max = 64 }       # batch: DP3 observation frames
+points   = { type = "int", min = 1, max = 16384 }    # per frame; each frame starts on a tile
+
+[derived]
+ftiles = "ceil(points / 128)"            # tiles of one frame
+tiles  = "frames * ftiles"               # tiles of one channel (x's row stride)
+lanes  = "frames * ftiles * 128"         # x's lanes, a frame's padding included
+s_inc  = "min(1, max(0, ftiles - 2))"    # S -> M_0: tile 1, or tile 0 again
+m_inc  = "min(1, ftiles - 1)"            # M -> next: + 1, or tile 0 again
+mcount = "max(1, ftiles - 2)"            # M words a (channel, frame)
+jump   = "tiles - ftiles + 1"            # L: tile ftiles - 1 -> next channel's tile 0
+dsp    = "halves(ds(min(points, 128)), ds(points - 128 * (ftiles - 1)))"
+clast  = "channels - 1"
+clm    = "channels - 129"
+ds_qf  = "halves(ds(128), case_qf)"
+
+[inputs.x]
+shape = ["channels", "lanes"]            # row c * tiles + t; lanes past a frame's points: any value
+
+[outputs.y]
+shape = ["frames", "channels"]           # row f * ceil(channels / 128) + c // 128
+
+[abi]
+x      = "CR2"
+y      = "CR3"
+s_inc  = "CR4"
+m_inc  = "CR5"
+mcount = "CR6"
+jump   = "CR7"
+dsp    = "CR8"
+clast  = "CR9"
+clm    = "CR10"
+ftiles = "CR11"
+frames = "CR12"
+ds_qf  = "CR15"
+
+[golden]
+reference = "reference.py:reference"
+tolerance = { fp32 = "EXACT" }           # max and x 1.0 are exact
+
+[cases.default]                          # DP3: 2 frames x 512 points, 256 features
+channels = 256
+frames = 2
+points = 512
+
+[cases.points]                           # one point, a straddled tile, partial tiles
+channels = 70
+frames = 2
+points = [1, 2, 127, 128, 129, 300]
+
+[cases.channels]                         # one, a block, a straddled block
+channels = [1, 128, 129]
+frames = 3
+points = 200
+
+[cases.one_frame]
+channels = 40
+frames = 1
+points = 640
+
+[cases.negative]                         # every value < 0: padding read as 0 would win
+channels = 33
+frames = 2
+points = 300
+generator = "gen.py:negative"
+
+[benchmark]
+per = "channels"
+points = [
+    { channels = 256, frames = 2, points = 512 },
+    { channels = 256, frames = 2, points = 1024 },
+    { channels = 1024, frames = 2, points = 512 },
+]
