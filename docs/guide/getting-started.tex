@@ -436,7 +436,7 @@ The AAQ stage stores its own result; no register holds it in between
   the 128 FP32 values (512 bytes). Invalid elements are written as 0.
 \item \texttt{ACTIVATE.EXACT activation\_fn ds table\_id table\_offset} is
   emulator-only and runs in the FP32 mode only: it applies the exact Python
-  activation (14 functions, \texttt{sigmoid}, \texttt{gelu} and \texttt{silu}
+  activation (15 functions, \texttt{sigmoid}, \texttt{gelu} and \texttt{silu}
   among them) and stores 512 bytes. The emulator and the harness refuse it in
   NX8, and \texttt{ipu-as assemble --target hardware} rejects it.
 \item \texttt{LD.LUT lut\_addr table\_id table\_offset} loads one 1024-bit LUT

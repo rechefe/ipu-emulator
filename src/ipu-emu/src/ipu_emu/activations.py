@@ -8,7 +8,7 @@ Two sets of functions:
   exactly for now (ADR 0007); ``generic`` computes the function a test
   declares as loaded (:attr:`AaqOptions.generic`).
 * :func:`apply_activation` -- the emulator-only ``ACTIVATE.EXACT``'s
-  fourteen functions (``ActivationFn``). α for ``elu`` defaults to
+  fifteen functions (``ActivationFn``). α for ``elu`` defaults to
   ``DEFAULT_ELU_ALPHA`` below, and the ``window`` bounds ``[a, b)`` default to
   ``DEFAULT_WINDOW_A`` / ``DEFAULT_WINDOW_B``; override per run with an
   :class:`ActivationParams` given to the :class:`ipu_emu.ipu_state.IpuState`
@@ -37,6 +37,7 @@ from ipu_isa.activations import (
     ACTIVATION_ELU,
     ACTIVATION_EXP2,
     ACTIVATION_GELU,
+    ACTIVATION_GELU_TANH,
     ACTIVATION_IDENTITY,
     ACTIVATION_MISH,
     ACTIVATION_RECIPROCAL,
@@ -129,6 +130,10 @@ def _softplus(x: float) -> float:
     return math.log1p(math.exp(x))
 
 
+#: sqrt(2 / pi), the scale inside the tanh-approximate GELU.
+_GELU_TANH_C = math.sqrt(2.0 / math.pi)
+
+
 def apply_activation(
     fn_id: int,
     x: float,
@@ -137,7 +142,7 @@ def apply_activation(
     window_a: float | None = None,
     window_b: float | None = None,
 ) -> float:
-    """Apply activation ``fn_id`` (0–13) to scalar ``x``. Unknown ids → identity.
+    """Apply activation ``fn_id`` (0–14) to scalar ``x``. Unknown ids → identity.
 
     If ``elu_alpha`` / ``window_a`` / ``window_b`` are omitted, the values come
     from the module ``DEFAULT_ELU_ALPHA`` / ``DEFAULT_WINDOW_A`` /
@@ -182,6 +187,9 @@ def apply_activation(
         return 1.0 if wa <= x < wb else 0.0
     if k == ACTIVATION_MISH:
         return x * math.tanh(_softplus(x))
+    if k == ACTIVATION_GELU_TANH:
+        # torch F.gelu(approximate="tanh"); x*x*x saturates to inf instead of raising.
+        return 0.5 * x * (1.0 + math.tanh(_GELU_TANH_C * (x + 0.044715 * (x * x * x))))
     return x
 
 
