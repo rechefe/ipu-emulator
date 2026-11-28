@@ -9,12 +9,15 @@ than ``jump_back``, and ``jump_back`` is the smallest value covering every
 repetition's reach below its highest row.
 
   x      P1: row 0, then per tile j: j + tiles * (1 .. T - 1), j, j + tiles *
-         (1 .. T - 1), j + 1 (T = 1: rows 0 .. tiles - 1). E: the rows in
-         tile-major order (j outer, t inner).
-  y      E: row 0 (the pipeline's first, discarded store, rewritten later),
-         then every row in tile-major order.
-  gamma  W2 and W3 read rows 0 .. tiles - 1 each: 2 repetitions.
-  beta   W3: once.  scale, bias (film only): forward, one row per tile.
+         (1 .. T - 1), j + 1 (T = 1: rows 0 .. tiles - 1). E: row 0, then
+         per tile j + tiles * (1 .. T - 1) and j + 1, each row prefetching
+         the next (the last tile's j + 1 = x[1, 0]); T = 1: 0 .. tiles - 1.
+  y      E: every row in tile-major order, after (film) row 0 (the
+         pipeline's first, discarded store, rewritten later); T = 1 with
+         film reads each row back after storing it.
+  gamma  W2 and W3 read rows 0 .. tiles each (the last tile change loads
+         one row past): 2 repetitions.
+  beta   W3: rows 0 .. tiles, once.  scale, bias (film only): forward, one row per tile.
   masks  W1, W2, W3 each read rows 0 .. segments.  buf: live all run.
 """
 
@@ -41,8 +44,11 @@ def _x_rows(tiles, steps):
         for j in range(tiles):
             walk = [j + tiles * t for t in range(1, steps)]
             rows += walk + [j] + walk + [j + 1]
-    rows += [t * tiles + j for j in range(tiles) for t in range(steps)]
-    return rows
+        rows += [0]
+        for j in range(tiles):  # E: each row prefetches the next, the last x[0, j + 1]
+            rows += [j + tiles * t for t in range(1, steps)] + [j + 1]
+        return rows
+    return rows + list(range(tiles))
 
 
 def _y_rows(tiles, steps):
@@ -81,8 +87,8 @@ def tables(plan):
     out = {
         "x": _declare(_x_rows(tiles, steps)),
         "y": _declare(_y_rows(tiles, steps)),
-        "gamma": _declare(list(range(tiles)) * 2),
-        "beta": {},
+        "gamma": _declare(list(range(tiles + 1)) * 2) | {"overhead_rows": 1},
+        "beta": {"overhead_rows": 1},
         "buf": {"whole_run": True},
         "masks": _declare(list(range(segments + 1)) * 3),
     }
