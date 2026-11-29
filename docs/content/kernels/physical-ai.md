@@ -16,7 +16,7 @@ repo).
 
 | Model | One run is | Our cycles | SOL | Utilization |
 |---|---|---|---|---|
-| SmolVLA | one action chunk: 3 SigLIP images, the connector, the 16-layer VLM prefix (241 tokens), the 16-layer action expert over 10 flow steps (50 tokens) | 3,320.2 M | 3,240.1 M | **97.6%** |
+| SmolVLA | one action chunk: 3 SigLIP images, the connector, the 16-layer VLM prefix (241 tokens), the 16-layer action expert over 10 flow steps (50 tokens) | 3,299.2 M | 3,240.1 M | **98.2%** |
 | DP3 | one inference: the point encoder once and 10 UNet denoising steps | 71.3 M | 92.1 M (standard MAC count) | 129.1% of the standard count, **98.9%** of the real-tap SOL |
 
 DP3 exceeds 100 percent of its standard SOL because DP3's convolutions are
@@ -32,26 +32,26 @@ Cycles and SOL in millions; the rows are grouped by stage.
 |---|---|---|---|---|
 | SigLIP patch embed (`gemm_tm`) | 14.3 | 14.2 | 99.1% | 0.4% |
 | SigLIP LayerNorms, 2 a layer + post (`layernorm_rows`) | 3.5 | - | - | 0.1% |
-| SigLIP q (token-major) and k, v (`cm_out`) | 531.9 | 509.6 | 95.8% | 16.0% |
-| SigLIP attention, 12 MHA of 1024 x 1024 | 471.6 | 453.0 | 96.0% | 14.2% |
+| SigLIP q (token-major) and k, v (`cm_out`, bias folded) | 514.3 | 509.6 | 99.1% | 15.6% |
+| SigLIP attention, 12 MHA of 1024 x 1024 | 468.1 | 453.0 | 96.8% | 14.2% |
 | SigLIP out_proj + residual | 171.7 | 169.9 | 98.9% | 5.2% |
-| SigLIP fc1 (`gelu_tanh`) + fc2 + residual | 1,371.0 | 1,359.0 | 99.1% | 41.3% |
+| SigLIP fc1 (`gelu_tanh`) + fc2 + residual | 1,371.0 | 1,359.0 | 99.1% | 41.6% |
 | Connector 12288 to 960 | 5.9 | 5.9 | 99.2% | 0.2% |
 | VLM q (token-major) and k, v (`cm_out`) | 48.1 | 46.3 | 96.3% | 1.4% |
-| VLM attention, 15 / 5 heads, 241 x 241 | 15.7 | 13.9 | 89.0% | 0.5% |
+| VLM attention, 15 / 5 heads, 241 x 241 | 15.5 | 13.9 | 89.7% | 0.5% |
 | VLM o_proj + residual | 28.2 | 27.8 | 98.5% | 0.8% |
 | VLM gate / up + gated down + residual | 224.2 | 222.1 | 99.0% | 6.8% |
 | VLM RMSNorms (folded) and RoPE | 0.2 | - | - | 0.0% |
 | Expert cross-attention k / v, hoisted (`cm_out`) | 3.7 | 3.1 | 82.4% | 0.1% |
 | Expert q (token-major) | 43.8 | 43.2 | 98.6% | 1.3% |
-| Expert self-attention k / v (`cm_out`) | 15.7 | 14.4 | 91.6% | 0.5% |
-| Expert self-attention, 50 x 291 | 24.3 | 17.5 | 72.0% | 0.7% |
-| Expert cross-attention, 50 x 241 | 16.2 | 14.5 | 89.1% | 0.5% |
+| Expert self-attention k / v (`cm_out`, KV-cache append) | 16.2 | 14.4 | 89.0% | 0.5% |
+| Expert self-attention, 50 x 291 | 24.1 | 17.5 | 72.5% | 0.7% |
+| Expert cross-attention, 50 x 241 | 16.1 | 14.5 | 89.7% | 0.5% |
 | Expert o_proj + residual | 44.0 | 43.2 | 98.3% | 1.3% |
 | Expert gate / up + gated down + residual | 279.3 | 276.5 | 99.0% | 8.4% |
 | Expert RMSNorms (folded), final norm and RoPE | 0.4 | - | - | 0.0% |
 | Expert step I/O (action in / out, time MLP) | 6.4 | 6.3 | 97.9% | 0.2% |
-| **Total per action chunk** | **3,320.2** | **3,240.1** | **97.6%** | |
+| **Total per action chunk** | **3,299.2** | **3,240.1** | **98.2%** | |
 
 SigLIP is 77 percent of the cycles (three cameras of 1024 tokens), the
 action expert 13 percent, the VLM prefix 10 percent. Every projection runs at
@@ -60,17 +60,18 @@ partly-empty output tiles of the K / V projections.
 
 **Assumptions behind these numbers.**
 
-- **SigLIP K / V cost is scaled, not measured.** The `cm_out` mode of
-  `gemm_tm` was measured at the VLM's k / v shapes; SigLIP's K and V cost is
-  the token-major cost scaled by the cm / tm ratio measured on the VLM (about
-  5 percent more). The SigLIP q / k / v row inherits that scaling.
+- **SigLIP K / V run through `cm_out` with their biases folded away**
+  (`gemm_tm/pack.py`'s `fold_kv_bias`: K's bias cancels in the softmax, V's
+  moves into out_proj's bias). At 1024 tokens `cm_out` costs the same as the
+  token-major path (4,761,659 cycles a projection, from the pinned formula; a
+  full-size run exceeds the harness's 1,000,000-cycle case limit).
 - **The cross-attention K / V projections are hoisted** out of the 10-step
   loop: they depend only on the prefix, so the host computes them once per
   chunk. That is a host scheduling decision, and it saves 28 M cycles.
 - **Host-side steps are not counted**: the embedding gathers, SigLIP's patch
-  im2col, the connector's pixel shuffle, the sinusoidal timestep embedding, and
-  the KV-cache concatenation for the expert's self-attention (see
-  [Known limits](#known-limits-and-future-work)).
+  im2col, the connector's pixel shuffle and the sinusoidal timestep
+  embedding. The expert's self-attention K / V are appended to the KV cache by
+  `gemm_tm` itself (`cache_write`, below), and that cost is counted.
 - The cycle counts are the pinned formulas of each kernel, evaluated at the
   full-size shapes; the default test tier runs small cases and the full
   shapes sit in the nightly tier and each kernel's `[benchmark]`.
@@ -206,7 +207,7 @@ layout is paid once.
 | `rope_tm` | `rope_tm` | `kernels/elementwise` | half-split RoPE on token-major rows, `rotate_half` as a lane shift; q and k in place in a fused `[q, k, v]` row |
 | `layernorm_rows` | `layernorm_rows` | `kernels/normalize` | SigLIP's LayerNorm ([below](#layernorm_rows)) |
 | `attn_scores_tm` | `attn_scores_tm` | `kernels/attention` | scores with the keys in the lanes, mask added, scale left to the softmax |
-| `attn_softmax_tm` | `attn_softmax_tm` | `kernels/attention` | softmax over the keys, `scale * log2(e)` folded into the `exp2` |
+| `attn_softmax_tm` | `attn_softmax_tm` | `kernels/attention` | softmax over the keys, `scale * log2(e)` folded into the `exp2`; emits the numerators and `1 / sum`, and `attn_v_tm` applies the `1 / sum` in its re-pack |
 | `attn_v_tm` | `attn_v_tm` | `kernels/attention` | `P V` as lane dot products, O back token-major for `o_proj` |
 
 Per-layer map:
@@ -248,10 +249,10 @@ Kernel notes:
 
   | Call | Cycles | Utilization | Channel-major `gqa_*` |
   |---|---|---|---|
-  | SigLIP MHA 1024 x 1024 | 13.10 M | 96.0% | |
-  | VLM prefix 241 x 241 | 0.98 M | 89.0% | |
-  | expert self 50 x 291 | 0.30 M | 72.0% | 56.7% |
-  | expert cross 50 x 241 | 0.20 M | 89.1% | 56.7% |
+  | SigLIP MHA 1024 x 1024 | 13.00 M | 96.8% | |
+  | VLM prefix 241 x 241 | 0.97 M | 89.7% | |
+  | expert self 50 x 291 | 0.30 M | 72.5% | 56.7% |
+  | expert cross 50 x 241 | 0.20 M | 89.7% | 56.7% |
 
   Lane use in the scores is `lk / (128 * ceil(lk / 128))`: 94 percent at 241
   keys, 76 percent at 291, 100 percent at 1024, whatever `lq` is.
@@ -262,7 +263,7 @@ The earlier kernels (`rmsnorm`, `rope`, `swiglu_gate`, `gqa_scores`,
 `gqa_attn_v`, documented below) put the tokens in the lanes. They stay as the
 alternative mapping, and are the better choice when the token count fills the
 lanes and the chain stays channel-major: at `lq = lk = 241` the channel-major
-attention runs at 91 to 93 percent, against 89 percent for the token-major
+attention runs at 91 to 93 percent, against 90 percent for the token-major
 chain with its softmax. At 50 tokens they are the worse choice (`rmsnorm`
 720 x 50 uses 50 of 128 lanes; attention is 56.7 percent against 72 to 89
 percent), and they have no projection kernel to chain with, so a
@@ -863,28 +864,31 @@ Tolerance tiers: `FP32_LONG` for `pointnet_layer`, `EXACT` for `maxpool_points`.
   fixed words of a row weigh against few MACs.
 - **No layout kernel.** K for `gqa_scores` and the point-encoder to UNet
   crossing have no kernel here.
-- **Expert self-attention K / V cache concatenation is not built.** The
-  expert's even layers attend over the 241 prefix keys plus their own 50, and
-  the 50 new keys must land in the cache's K^T rows after the prefix. That
-  needs a `gemm_tm` `cm_out` row offset and stride, or a 3-tile cache region
-  the kernel writes into; today the host concatenates (and the whole-model
-  numbers do not count it).
+- **KV-cache append.** The expert's even layers attend over the 241 prefix
+  keys plus their own 50. `gemm_tm`'s `cm_out` writes the 50 new keys straight
+  into key positions 241..290 of the 291-key cache region (`cache_keys`,
+  `key_offset`, `cache_write`; any offset, not tile-aligned; the prefix keys
+  are stored back bit-unchanged through a per-key-tile mask): 101,145 cycles
+  for 720 to 320 at 50 tokens, 2.9 percent over a plain `cm_out`
+  (`gemm_tm/test_kv_cache.py`). No chain test runs it into the attention
+  kernels yet.
 - **Expert self-attention is capped at 76 percent lanes.** 291 keys fill 3
   key tiles of 128 lanes (`291 / 384`); `attn_scores_tm` runs at 72 percent
   there, the lowest row of the SmolVLA table.
 - **The token-major attention kernels require `head_dim` 64** (a `choices =
   [64]` parameter), which holds for SmolVLA and SigLIP. `heads` is at most 32,
   `lq` at most 2048 and `lk` at most 4096.
-- **Partially masked rows.** A fully masked row softmaxes to uniform, as
-  torch's `finfo.min` fill does, but a partially masked row whose real
-  (unmasked) scores are all below about -87 is not guaranteed to match
-  torch's eager attention (reported by the kernel's author; the cause is not
-  yet pinned down by a test). Real SmolVLA scores are far above that; keep it
-  in mind for synthetic inputs.
+- **Very negative scores.** A fully masked row softmaxes to uniform, as
+  torch's `finfo.min` fill does. The max is taken over the real lanes only, so
+  rows of very negative real scores next to masked keys are exact up to FP32
+  rounding of `c * s - c * max` (about 6e-5 relative at |s| = 1e4; the
+  softmax's `very_negative` case checks it against torch).
 - **Next optimisation targets, by absolute cycle gap to SOL** (per action
-  chunk): SigLIP q / k / v about 22 M cycles (the `cm_out` K and V), SigLIP
-  attention about 19 M, SigLIP MLP about 12 M, expert self-attention about
-  7 M.
+  chunk): SigLIP attention about 15 M (the softmax's 4 words a row-tile; a
+  max or sum fusion into the neighbouring kernels does not fit the ISA, since
+  AGG reduces only the MULT result), SigLIP MLP about 12 M, expert
+  self-attention about 7 M (291 keys fill 76 percent of 3 key tiles), SigLIP
+  q / k / v about 5 M.
 - **FP32 only.** `ACTIVATE.EXACT` has no NX8 form, and `mish` is emulator-only;
   an INT8 or hardware variant needs `silu`, `softplus`, `tanh` and `mish`
   through the `ACTIVATE.QUANTIZE` LUT path (`generic`).
