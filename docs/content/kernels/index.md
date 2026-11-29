@@ -19,7 +19,7 @@ add more.
 | [Normalization and shaping](normalization-and-shaping.md) | LayerNorm, residual add, and spatial unfold / fold / concat kernels |
 | [Attention](attention.md) | The two non-interchangeable QKᵀ / attn·V mappings and their twelve kernels |
 | [MobileViT-S](mobilevit.md) | Kernels per MobileViT-S transformer layer, and chaining rules |
-| [Physical AI](physical-ai.md) | Which kernel runs each SmolVLA and DP3 layer: RMSNorm, RoPE, SwiGLU, grouped-query attention, time-major Conv1d and GroupNorm + Mish, small-batch linears and the PointNet encoder |
+| [Physical AI](physical-ai.md) | Whole-model mappings and speed-of-light utilization for SmolVLA (token-major GEMM, RMSNorm, RoPE and attention) and DP3, and which kernel runs each layer: time-major Conv1d and GroupNorm + Mish, small-batch linears, the PointNet encoder, plus the channel-major RMSNorm, RoPE, SwiGLU and grouped-query attention |
 | [Kernel coverage](../explanation/kernel-coverage.md) | How a computation resolves to a kernel, and every registered kernel (generated) |
 | [Write a kernel](../how-to/write-a-kernel.md) | How to contribute a kernel |
 

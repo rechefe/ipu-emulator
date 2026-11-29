@@ -5,6 +5,100 @@ The kernels written for robot-policy models: SmolVLA, OpenVLA and pi0
 and a temporal UNet). They are the pieces those models need between the GEMMs
 and that no earlier family covered.
 
+## Whole-model mapping
+
+Speed of light (SOL) here is the model's multiply-accumulates divided by 128,
+the MACs one MULT word does a cycle. Utilization is SOL over the cycles of our
+mapping, the cycles being each kernel's pinned cycle formula evaluated at the
+model's shapes (not an end-to-end emulator run). The derivations are
+`smolvla_model.py` and `dp3_sol.py` (kept with the session notes, not in the
+repo).
+
+| Model | One run is | Our cycles | SOL | Utilization |
+|---|---|---|---|---|
+| SmolVLA | one action chunk: 3 SigLIP images, the connector, the 16-layer VLM prefix (241 tokens), the 16-layer action expert over 10 flow steps (50 tokens) | 3,320.2 M | 3,240.1 M | **97.6%** |
+| DP3 | one inference: the point encoder once and 10 UNet denoising steps | 71.3 M | 92.1 M (standard MAC count) | 129.1% of the standard count, **98.9%** of the real-tap SOL |
+
+DP3 exceeds 100 percent of its standard SOL because DP3's convolutions are
+counted over the zero-padded input, and the time-major kernels clip the
+padding taps instead of multiplying them (no wasted MULT). The honest
+comparison is against the MACs that touch real data, the "real-tap SOL".
+
+### SmolVLA, one action chunk
+
+Cycles and SOL in millions; the rows are grouped by stage.
+
+| Stage (kernels) | Cycles | SOL | Utilization | Share |
+|---|---|---|---|---|
+| SigLIP patch embed (`gemm_tm`) | 14.3 | 14.2 | 99.1% | 0.4% |
+| SigLIP LayerNorms, 2 a layer + post (`layernorm_rows`) | 3.5 | - | - | 0.1% |
+| SigLIP q (token-major) and k, v (`cm_out`) | 531.9 | 509.6 | 95.8% | 16.0% |
+| SigLIP attention, 12 MHA of 1024 x 1024 | 471.6 | 453.0 | 96.0% | 14.2% |
+| SigLIP out_proj + residual | 171.7 | 169.9 | 98.9% | 5.2% |
+| SigLIP fc1 (`gelu_tanh`) + fc2 + residual | 1,371.0 | 1,359.0 | 99.1% | 41.3% |
+| Connector 12288 to 960 | 5.9 | 5.9 | 99.2% | 0.2% |
+| VLM q (token-major) and k, v (`cm_out`) | 48.1 | 46.3 | 96.3% | 1.4% |
+| VLM attention, 15 / 5 heads, 241 x 241 | 15.7 | 13.9 | 89.0% | 0.5% |
+| VLM o_proj + residual | 28.2 | 27.8 | 98.5% | 0.8% |
+| VLM gate / up + gated down + residual | 224.2 | 222.1 | 99.0% | 6.8% |
+| VLM RMSNorms (folded) and RoPE | 0.2 | - | - | 0.0% |
+| Expert cross-attention k / v, hoisted (`cm_out`) | 3.7 | 3.1 | 82.4% | 0.1% |
+| Expert q (token-major) | 43.8 | 43.2 | 98.6% | 1.3% |
+| Expert self-attention k / v (`cm_out`) | 15.7 | 14.4 | 91.6% | 0.5% |
+| Expert self-attention, 50 x 291 | 24.3 | 17.5 | 72.0% | 0.7% |
+| Expert cross-attention, 50 x 241 | 16.2 | 14.5 | 89.1% | 0.5% |
+| Expert o_proj + residual | 44.0 | 43.2 | 98.3% | 1.3% |
+| Expert gate / up + gated down + residual | 279.3 | 276.5 | 99.0% | 8.4% |
+| Expert RMSNorms (folded), final norm and RoPE | 0.4 | - | - | 0.0% |
+| Expert step I/O (action in / out, time MLP) | 6.4 | 6.3 | 97.9% | 0.2% |
+| **Total per action chunk** | **3,320.2** | **3,240.1** | **97.6%** | |
+
+SigLIP is 77 percent of the cycles (three cameras of 1024 tokens), the
+action expert 13 percent, the VLM prefix 10 percent. Every projection runs at
+95.8 to 99.2 percent; what is left is attention (72 to 96 percent) and the
+partly-empty output tiles of the K / V projections.
+
+**Assumptions behind these numbers.**
+
+- **SigLIP K / V cost is scaled, not measured.** The `cm_out` mode of
+  `gemm_tm` was measured at the VLM's k / v shapes; SigLIP's K and V cost is
+  the token-major cost scaled by the cm / tm ratio measured on the VLM (about
+  5 percent more). The SigLIP q / k / v row inherits that scaling.
+- **The cross-attention K / V projections are hoisted** out of the 10-step
+  loop: they depend only on the prefix, so the host computes them once per
+  chunk. That is a host scheduling decision, and it saves 28 M cycles.
+- **Host-side steps are not counted**: the embedding gathers, SigLIP's patch
+  im2col, the connector's pixel shuffle, the sinusoidal timestep embedding, and
+  the KV-cache concatenation for the expert's self-attention (see
+  [Known limits](#known-limits-and-future-work)).
+- The cycle counts are the pinned formulas of each kernel, evaluated at the
+  full-size shapes; the default test tier runs small cases and the full
+  shapes sit in the nightly tier and each kernel's `[benchmark]`.
+
+### DP3, one inference
+
+| Part | MACs | SOL cycles | Our cycles | SOL / ours | Real-tap SOL / ours |
+|---|---|---|---|---|---|
+| Timestep MLP | 131 K | 1,024 | 1,063 | 96.3% | 96.3% |
+| UNet Conv1d | 1,138 M | 8,891,776 | 6,819,768 | 130.4% | 99.1% |
+| UNet GroupNorm, Mish, FiLM | 0 | 0 | 10,401 | - | - |
+| FiLM cond encoders (Mish + Linear) | 11.0 M | 86,016 | 87,104 | 98.8% | 98.8% |
+| UNet ConvTranspose1d | 25.2 M | 196,608 | 178,000 | 110.5% | 98.9% |
+| **One UNet step** | 1,174 M | 9,175,424 | 7,096,336 | 129.3% | 98.9% |
+| Obs encoder (once) | 42.2 M | 329,560 | 351,589 | 93.7% | |
+| **Inference (10 steps + encoder)** | 11,787 M | 92,083,800 | 71,314,949 | 129.1% | 98.9% |
+
+The GroupNorm + Mish (+ FiLM) cost is 10,401 cycles a step, 0.15 percent of
+the step. The only shapes it takes from an estimate are `(512, 8)` and
+`(1024, 4)` (channels, T), which had no measured point and use the nearest
+measured one.
+
+Not counted: the DP3 residual adds and the skip concatenations (host or
+`residual_add`, small next to the convolutions), and the sinusoidal step
+embedding.
+
+## Kernels
+
 | Kernel | Op | Family | Used by | What |
 |---|---|---|---|---|
 | `rmsnorm` | `rmsnorm` | `kernels/normalize` | SmolVLA, OpenVLA, pi0 | Llama-style RMSNorm over the channel axis |
@@ -19,6 +113,11 @@ and that no earlier family covered.
 | `gemv_act` | `linear_act` | `kernels/linear` | DP3 | batch-1 / small-batch linear with relu or mish before and after |
 | `pointnet_layer` | `linear_layernorm_relu` | `kernels/linear` | DP3 | a PointNet point layer: Linear, LayerNorm, ReLU |
 | `maxpool_points` | `maxpool_points` | `kernels/pooling` | DP3 | max over each frame's points, into the rows `gemv_act` reads |
+| `layernorm_rows` | `layernorm_rows` | `kernels/normalize` | SmolVLA (SigLIP), DP3 | LayerNorm with the features in the lanes |
+| `gemm_tm` | `linear_tm` | `kernels/linear` | SmolVLA | token-major projection GEMM with fused seeds, activations, gated SwiGLU input and channel-major K / V output |
+| `rmsnorm_rows` | `rmsnorm_rows` | `kernels/normalize` | SmolVLA | token-major RMSNorm, weight foldable into the next GEMM |
+| `rope_tm` | `rope_tm` | `kernels/elementwise` | SmolVLA | token-major half-split RoPE, in place in a fused q, k, v row |
+| `attn_scores_tm`, `attn_softmax_tm`, `attn_v_tm` | same | `kernels/attention` | SmolVLA | token-major attention (keys in the lanes) |
 
 All of them run in the **FP32 element format only**: they use `ACTIVATE.EXACT`
 (`rsqrt`, `silu`, `mish`, `identity`), the emulator-only FP32 store, and have
@@ -38,8 +137,9 @@ They share these properties:
   two activations of `gemv_act`) are run-time branches on a CR, not separate
   programs.
 - **The layout follows the model, not the kernel** (see
-  [Layouts](#layouts)): channel-major for the transformers,
-  time-major for the DP3 UNet, features-in-lanes for its linears.
+  [Layouts](#layouts)): features-in-lanes (token-major) for SmolVLA, with
+  channel-major K / V for attention (the older channel-major kernels are the
+  alternative), time-major for the DP3 UNet, features-in-lanes for its linears.
 - **The host owns anything that is not a tensor op.** Position ids, the
   cos / sin they select, the attention mask, the FiLM inputs, the sinusoidal
   step embedding and the learned weights (packed once) are inputs; the kernels
@@ -52,10 +152,10 @@ of each row is useful, and which kernels can follow which.
 
 | Layout | Row holds | Chosen when | Kernels |
 |---|---|---|---|
-| **Channel-major** | one channel, 128 tokens (or queries, or points) in the lanes; row `ch * tiles + tile` | many tokens: a transformer prefix has 241 tokens, a point cloud 1024 points | `rmsnorm`, `rope`, `swiglu_gate`, `gqa_scores` (Q, O), `gqa_attn_v`, `groupnorm_mish`, `pointnet_layer`, `maxpool_points` (in) |
+| **Channel-major** | one channel, 128 tokens (or queries, or points) in the lanes; row `ch * tiles + tile` | many tokens: a transformer prefix has 241 tokens, a point cloud 1024 points | `rmsnorm`, `rope`, `swiglu_gate`, `gqa_scores` (Q, O), `gqa_attn_v`, `groupnorm_mish`, `pointnet_layer`, `maxpool_points` (in), K^T / V^T of the token-major attention (keys in the lanes) |
 | **Key-major** | one key (or one score row), the queries in the lanes | the softmax reduces down the rows: `softmax_columns` | scores and probabilities between `gqa_scores` and `gqa_attn_v`; the K input |
 | **Time-major** | one time step, 128 channels in the lanes; row `t * tiles + tile` | DP3's `T` is 4 to 16: tokens in the lanes would leave over 87 percent of every row idle | `conv1d_tm`, `conv_transpose1d_tm`, `groupnorm_mish_tm` |
-| **Features-in-lanes** | one batch row, 128 features in the lanes; row `b * ceil(features / 128) + tile` | batch 1 or 2: a linear with a handful of rows | `gemv_act` (in, out), `maxpool_points` (out) |
+| **Features-in-lanes** | one batch row or token, 128 features in the lanes; row `b * ceil(features / 128) + tile` | batch 1 or 2, or a transformer whose features fill the lanes at any token count (SmolVLA token-major) | `gemv_act` (in, out), `maxpool_points` (out), `layernorm_rows`, `gemm_tm`, `rmsnorm_rows`, `rope_tm`, `attn_scores_tm` (Q), `attn_v_tm` (O) |
 
 Time-major and features-in-lanes are the same row shape (one row of a batch or
 a step holds 128 consecutive channels), so a `gemv_act` output at batch 1
@@ -69,7 +169,105 @@ host.
 
 SmolVLA is a 15-query-head, 5-KV-head (group 3), `head_dim` 64 Llama-style
 stack: a VLM over a 241-token prefix and an action expert over 50 action
-tokens that attends to the prefix.
+tokens that attends to the prefix, behind a SigLIP vision tower (12 layers,
+hidden 768, 12 heads, 1024 tokens a camera, LayerNorm and GELU-tanh).
+
+There are two mappings. The **token-major** one (features in the lanes) maps
+the whole model and is what [Whole-model mapping](#whole-model-mapping)
+measures. The **channel-major** one (tokens in the lanes, the older kernels)
+is kept as the alternative; see [When channel-major is better](#when-channel-major-is-better).
+
+### Why token-major
+
+A GEMM with the output features in the lanes fills them whatever the token
+count: 960 outputs use 94 percent of the lanes, 720 use 94 percent, and 2048,
+2560, 768 and 3072 use 100 percent. Tokens in the lanes fill them by the token
+count, so the action expert's 50 tokens use 39 percent. The projections are
+about 85 percent of the model's MACs and SigLIP attention another 14 percent,
+so the layout is chosen for them. Every activation between kernels is
+therefore `["tokens", "features"]`: row `t * T + j` holds features
+`128 j .. 128 j + 127` of token `t`, `T = ceil(features / 128)`, zero past
+`features`. That is the layout of `gemv_act` and `layernorm_rows`, so those
+chain with the new kernels without conversion.
+
+The exception is attention's K and V: they are **channel-major with the keys
+in the lanes** (`["kv_heads * head_dim", "keys"]`), written directly by
+`gemm_tm`'s `cm_out` mode, so the scores stream K^T rows against the Q
+scalars and `P V` runs as lane dot products. The prefix K and V are produced
+once per chunk and reused by 16 x 10 expert layer calls, so their costlier
+layout is paid once.
+
+### Token-major kernels
+
+| Kernel | Op | Family | What |
+|---|---|---|---|
+| `gemm_tm` | `linear_tm` | `kernels/linear` | every SmolVLA linear: `y = act_out(seed + W a)`; seed none / bias / residual / both; `act_out` none / silu / gelu_tanh / relu; `gated` reads `silu(g) * u`; `cm_out` writes K / V channel-major |
+| `rmsnorm_rows` | `rmsnorm_rows` | `kernels/normalize` | RMSNorm over the features in the lanes; `weight = false` leaves the weight to the next GEMM |
+| `rope_tm` | `rope_tm` | `kernels/elementwise` | half-split RoPE on token-major rows, `rotate_half` as a lane shift; q and k in place in a fused `[q, k, v]` row |
+| `layernorm_rows` | `layernorm_rows` | `kernels/normalize` | SigLIP's LayerNorm ([below](#layernorm_rows)) |
+| `attn_scores_tm` | `attn_scores_tm` | `kernels/attention` | scores with the keys in the lanes, mask added, scale left to the softmax |
+| `attn_softmax_tm` | `attn_softmax_tm` | `kernels/attention` | softmax over the keys, `scale * log2(e)` folded into the `exp2` |
+| `attn_v_tm` | `attn_v_tm` | `kernels/attention` | `P V` as lane dot products, O back token-major for `o_proj` |
+
+Per-layer map:
+
+| Layer | Kernel | Note |
+|---|---|---|
+| SigLIP patch embedding | `gemm_tm`, bias | host im2col of the 16 x 16 patches: Conv2d 16 stride 16 is a 1024 x 768 GEMM |
+| SigLIP LayerNorms | `layernorm_rows` | features 768 |
+| SigLIP q, k, v | `gemm_tm`, bias; q token-major, k and v `cm_out` | SigLIP has no RoPE, so K needs no rotation |
+| SigLIP attention | `attn_scores_tm` (`masked = false`), `attn_softmax_tm`, `attn_v_tm` | plain MHA, 12 heads, 1024 keys |
+| SigLIP out_proj, fc2 | `gemm_tm`, bias + residual seed | the residual add is the accumulator seed |
+| SigLIP fc1 | `gemm_tm`, bias, `act_out = gelu_tanh` | `ACTIVATE.EXACT` `gelu_tanh` (id 14) |
+| connector 12288 to 960 | `gemm_tm` | the pixel shuffle is host-side |
+| VLM and expert input / post-attention RMSNorm | `rmsnorm_rows`, `weight = false` | the host folds `diag(w)` into the next GEMM's weights: 2 words a token tile instead of 3 |
+| fused q, k, v projection | `gemm_tm` on a packed `[q, k, v]` weight | the buffer feeds `rope_tm` and `attn_scores_tm` |
+| RoPE on q and k | `rope_tm`, in place in the fused qkv buffer | `cos` / `sin` gathered by the host per position id |
+| RoPE on K^T | channel-major `rope` (`kernels/elementwise/rope`) | K reaches attention channel-major from `cm_out`, so it is rotated there |
+| `Q K^T`, softmax, `P V` | `attn_scores_tm`, `attn_softmax_tm`, `attn_v_tm` | resident hand-overs in XMEM; GQA, MHA and masks are CRs; chained by `kernels/attention/test_attn_tm_chain.py` |
+| output projection | `gemm_tm`, residual seed | |
+| gate / up projection | `gemm_tm` on the fused gate / up weight | writes `gu` in the alternating g / u tile layout the gated down_proj reads |
+| down projection | `gemm_tm`, `gated = true`, residual seed | SwiGLU `silu(g) * u` is folded into its input pass (3 words a row); no `swiglu_gate` call |
+| expert cross-attention K / V | `gemm_tm`, `cm_out`, once per chunk | hoisted out of the step loop |
+| suffix time MLP, action in / out | `gemm_tm`, `act_out = silu` | |
+| residual adds | fused into the preceding `gemm_tm` | no `residual_add` call |
+
+Kernel notes:
+
+- `gemm_tm` is at the LOAD floor on every token-major tile. A part-empty last
+  output tile (960, 720, 320 or 32 outputs) switches to an AGG dot-product
+  tile (`agg_last`, chosen by cost) whose lanes are input features; that took
+  the VLM k / v from 82.6 to 97.6 percent and a 720 to 32 projection from
+  24.8 to 89.5 percent. All SmolVLA projections for one chunk are 2.765 G
+  cycles against 2.739 G of MACs / 128, 99.0 percent. The cycle formulas
+  (token-major and `cm_out`) are in the `.asm` header, pinned by `test_gemm_tm`.
+- `rmsnorm_rows` at 960 x 241 takes 5,816 cycles with the weight and 3,872
+  folded (floors 5,804 and 3,860). `rope_tm` rotating q and k of the fused
+  row for 241 tokens takes 7,234 cycles (floor 7,230, `3 * rows * tokens + 4`).
+- The attention chain at full size, softmax included (SOL = MACs / 128):
+
+  | Call | Cycles | Utilization | Channel-major `gqa_*` |
+  |---|---|---|---|
+  | SigLIP MHA 1024 x 1024 | 13.10 M | 96.0% | |
+  | VLM prefix 241 x 241 | 0.98 M | 89.0% | |
+  | expert self 50 x 291 | 0.30 M | 72.0% | 56.7% |
+  | expert cross 50 x 241 | 0.20 M | 89.1% | 56.7% |
+
+  Lane use in the scores is `lk / (128 * ceil(lk / 128))`: 94 percent at 241
+  keys, 76 percent at 291, 100 percent at 1024, whatever `lq` is.
+
+### When channel-major is better
+
+The earlier kernels (`rmsnorm`, `rope`, `swiglu_gate`, `gqa_scores`,
+`gqa_attn_v`, documented below) put the tokens in the lanes. They stay as the
+alternative mapping, and are the better choice when the token count fills the
+lanes and the chain stays channel-major: at `lq = lk = 241` the channel-major
+attention runs at 91 to 93 percent, against 89 percent for the token-major
+chain with its softmax. At 50 tokens they are the worse choice (`rmsnorm`
+720 x 50 uses 50 of 128 lanes; attention is 56.7 percent against 72 to 89
+percent), and they have no projection kernel to chain with, so a
+channel-major chain takes its GEMMs from the matmul family
+([Linear layers](linear-layers.md)).
 
 | Layer | Kernel | Layout and note |
 |---|---|---|
@@ -617,7 +815,12 @@ Tolerance tiers: `FP32_LONG` for `pointnet_layer`, `EXACT` for `maxpool_points`.
 
 ## Chaining notes
 
-- **Hand-overs that need no kernel between them**: `rope` to `gqa_scores`
+- **Hand-overs that need no kernel between them** (token-major SmolVLA):
+  `gemm_tm` fused q, k, v to `rope_tm` (in place) and to `attn_scores_tm`
+  (q slice); `gemm_tm` `cm_out` to `attn_scores_tm` / `attn_v_tm` (K^T, V^T);
+  `attn_scores_tm` to `attn_softmax_tm` to `attn_v_tm` (resident); `attn_v_tm`
+  to the `o_proj` `gemm_tm`; the gate / up `gemm_tm` to the gated down_proj
+  `gemm_tm`; `gemv_act` to `layernorm_rows`. Channel-major: `rope` to `gqa_scores`
   (Q); `gqa_attn_v` to the output projection (O, channel-major); `conv1d_tm`
   to `groupnorm_mish_tm` and back; `gemv_act` (batch 1) to `groupnorm_mish_tm`'s
   `scale` / `bias`; `pointnet_layer` to the next `pointnet_layer` and to
@@ -627,15 +830,17 @@ Tolerance tiers: `FP32_LONG` for `pointnet_layer`, `EXACT` for `maxpool_points`.
   kernels pin their regions to fixed rows, so a resident hand-over is refused;
   `test_gqa_chain.py` reads the scores back and passes the probabilities in);
   point-encoder to UNet (channel-major to time-major).
-- **Every weight is packed on the host once** (`conv1d_tm_weights`,
+- **Every weight is packed on the host once** (`gemm_weights` and
+  `concat_gate_up` for `gemm_tm`, with `diag(w)` of each RMSNorm folded in,
+  `conv1d_tm_weights`,
   `conv_transpose1d_tm_weights`, `gemv_weights` / `concat_linears`,
   `ln_centred_weights`, `gamma_beta_pairs`); the constants of RMSNorm, RoPE and
   FiLM are likewise host inputs.
 
 ## Known limits and future work
 
-- **Softmax runs once per block, and the attention chain bounces through the
-  host.** At `lq` 50 SmolVLA's expert has 10 score blocks, the prefix 15 (one a
+- **Softmax runs once per block, and the channel-major attention chain bounces
+  through the host.** At `lq` 50 SmolVLA's expert has 10 score blocks, the prefix 15 (one a
   head), each its own softmax call; a batched or resident softmax is open.
 - **Lanes idle in attention.** With head packing the lane use at `lq` 50 is 100
   of 128 (less the empty slot of each group's last unit); for `lq` between 65
@@ -658,6 +863,28 @@ Tolerance tiers: `FP32_LONG` for `pointnet_layer`, `EXACT` for `maxpool_points`.
   fixed words of a row weigh against few MACs.
 - **No layout kernel.** K for `gqa_scores` and the point-encoder to UNet
   crossing have no kernel here.
+- **Expert self-attention K / V cache concatenation is not built.** The
+  expert's even layers attend over the 241 prefix keys plus their own 50, and
+  the 50 new keys must land in the cache's K^T rows after the prefix. That
+  needs a `gemm_tm` `cm_out` row offset and stride, or a 3-tile cache region
+  the kernel writes into; today the host concatenates (and the whole-model
+  numbers do not count it).
+- **Expert self-attention is capped at 76 percent lanes.** 291 keys fill 3
+  key tiles of 128 lanes (`291 / 384`); `attn_scores_tm` runs at 72 percent
+  there, the lowest row of the SmolVLA table.
+- **The token-major attention kernels require `head_dim` 64** (a `choices =
+  [64]` parameter), which holds for SmolVLA and SigLIP. `heads` is at most 32,
+  `lq` at most 2048 and `lk` at most 4096.
+- **Partially masked rows.** A fully masked row softmaxes to uniform, as
+  torch's `finfo.min` fill does, but a partially masked row whose real
+  (unmasked) scores are all below about -87 does not match torch's eager
+  attention (the finite `-1e30` mask bias is not flushed out of the sum
+  relative to such scores). Real SmolVLA scores are far above that; keep it
+  in mind for synthetic inputs.
+- **Next optimisation targets, by absolute cycle gap to SOL** (per action
+  chunk): SigLIP q / k / v about 22 M cycles (the `cm_out` K and V), SigLIP
+  attention about 19 M, SigLIP MLP about 12 M, expert self-attention about
+  7 M.
 - **FP32 only.** `ACTIVATE.EXACT` has no NX8 form, and `mish` is emulator-only;
   an INT8 or hardware variant needs `silu`, `softplus`, `tanh` and `mish`
   through the `ACTIVATE.QUANTIZE` LUT path (`generic`).
