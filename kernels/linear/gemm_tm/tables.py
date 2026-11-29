@@ -14,6 +14,10 @@ accepts for it (as kernels/linear/pointnet_layer/tables.py does):
   r    the next tile's row at every TE / TS1 / AS1, R2 the token's first
   y    written in order, the AGG row once per input tile
   gu   rows 0 .. 2 R + 1 (the last two a prefetch past it)
+  cm   per window key tile: kmask row kt; per output the weight rows, the
+       window's a rows (stride ct_in), yc's row written per input tile, and
+       the next output's seed row (bias row, or yc's own row with
+       cache_write; the last one past the region)
 """
 
 LANES = 128
@@ -125,26 +129,47 @@ def _tm(p, d, acc):
     acc["w"].append(0)  # the last R1
 
 
+def window_tiles(p, d):
+    """Per key tile the window touches: (kt, first a row, tokens, first lane)."""
+    tokens, k0, ct_in = p["tokens"], p["key_offset"], d["ct_in"]
+    s, kt0 = k0 % LANES, k0 // LANES
+    tiles, t = [], 0
+    for w in range(d["n_kw"]):
+        lane = s if w == 0 else 0
+        nt = min(LANES - lane, tokens - t)
+        tiles.append((kt0 + w, t * ct_in, nt, lane))
+        t += nt
+    return tiles
+
+
 def _cm(p, d, acc):
-    tokens, out = p["tokens"], p["out_features"]
-    ct_in, n_tt = d["ct_in"], d["n_tt"]
-    for tt in range(n_tt):
-        tb = tt * LANES * ct_in
-        nt = min(LANES, tokens - LANES * tt)
-        acc["x"].append(tb)  # cm_tile
+    out, ct_in, kts = p["out_features"], d["ct_in"], d["kt_all"]
+    seed = "b" if p["has_bias"] else ("w" if p["cache_write"] else "n")
+    for kt, tb, nt, _lane in window_tiles(p, d):
+        acc["kmask"].append(kt)  # H1
+        if seed == "n":
+            acc["x"].append(tb)  # H3
+        elif seed == "b":
+            acc["b"].append(0)
+        else:
+            acc["y"].append(kt)
+        acc["x"].append(tb)  # C1
         for o in range(out):
-            acc["x"].append(tb)  # C1
             for it in range(ct_in):
                 acc["w"].append(o * ct_in + it)
                 acc["x"] += [tb + j * ct_in + it for j in range(1, nt)]
                 acc["x"].append(tb + it + 1)  # ML
-                acc["y"].append(o * n_tt + tt)
-        acc["x"].append(tb)  # the last C1'
+                acc["y"].append(o * kts + kt)
+            if seed == "b":
+                acc["b"].append(o + 1)  # C0
+            elif seed == "w":
+                acc["y"].append((o + 1) * kts + kt)
+            acc["x"].append(tb)  # C1'
 
 
 def tables(plan):
     p, d = plan.params, plan.derived
-    acc = {"x": [], "w": [], "b": [], "r": [], "y": [], "gu": []}
+    acc = {"x": [], "w": [], "b": [], "r": [], "y": [], "gu": [], "kmask": []}
     rows_a = p["tokens"] * d["ct_in"]
     if p["gated"]:
         _gated(rows_a, acc)
@@ -156,9 +181,11 @@ def tables(plan):
         "r": p["tokens"] * d["ct_out"],
         "y": p["tokens"] * d["ct_out"],
         "gu": 2 * rows_a,
+        "kmask": d["kt_all"],
     }
     if p["cm_out"]:
-        sizes["y"] = p["out_features"] * d["n_tt"]
+        sizes["y"] = p["out_features"] * d["kt_all"]
+        sizes["b"] = p["out_features"]
     w_rows = (
         p["out_features"] * d["ct_in"]
         if p["cm_out"]
@@ -174,6 +201,11 @@ def tables(plan):
         "w": "w",
         "b": "b" if p["has_bias"] else "no_b",
         "r": "r" if p["has_residual"] else "no_r",
+        "kmask": "kmask",
         "gu": "gu" if p["gated"] else "no_gu",
     }
+    if p["cm_out"]:
+        del acc["r"]
+    else:
+        del acc["kmask"]
     return {names[k]: smallest(acc[k], sizes[k]) for k in acc}

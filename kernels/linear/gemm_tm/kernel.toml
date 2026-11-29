@@ -16,7 +16,10 @@ has_bias     = { type = "bool", default = false }        # SigLIP and the suffix
 has_residual = { type = "bool", default = false }        # o_proj / down_proj / out_proj / fc2 + the residual add
 act_out      = { type = "int", choices = [0, 1, 2, 3], default = 0 }   # 0 none, 1 silu, 2 gelu_tanh, 3 relu
 gated        = { type = "bool", default = false }        # a = silu(g) * u from gu (SwiGLU down_proj)
-cm_out       = { type = "bool", default = false }        # yc ["out", "tokens"]: no seed, no act_out
+cm_out       = { type = "bool", default = false }        # yc ["out", "cache_keys"]: keys in lanes; seed bias only, no act_out
+cache_keys   = { type = "int", min = 0, max = 65536, default = 0 }      # cm: keys of yc (0: tokens); T = ceil(/ 128) key tiles
+key_offset   = { type = "int", min = 0, max = 65535, default = 0 }      # cm: the key of token 0 (KV-cache append: 241)
+cache_write  = { type = "bool", default = false }        # cm: keep yc's keys outside the window (read-modify-write)
 agg_last     = { type = "int", choices = [-1, 0, 1], default = -1 }    # last output tile by AGG: -1 by cost
 
 [derived]
@@ -33,10 +36,23 @@ split    = "halves((n_ve + 65535) % 65536, agg)"
 ylast    = "tokens * ct_out - 1"
 plast    = "tokens * ct_in - 1"                      # gated pass: the last a row
 ax_rows  = "tokens * ct_in + 1"                      # + the silu(g) row
-n_tt     = "ceil(tokens / 128)"
-cm_bounds = "halves((tokens - 128 * (n_tt - 1) + 65533) % 65536, n_tt)"
-cm_stride = "128 * ct_in"
-cm_neg   = "-1 - (out_features - 1) * n_tt"          # negative: selects cm
+lk       = "cache_keys + tokens * max(0, 1 - cache_keys)"   # cm: yc's keys
+kt_all   = "ceil(lk / 128)"                          # cm: key tiles T of yc
+k_lane   = "key_offset % 128"                        # cm: the window's first lane
+n_kw     = "ceil((k_lane + tokens) / 128)"           # cm: key tiles the window touches
+nb_first = "k_lane + min(128 - k_lane, tokens) - 3"  # cm: lane bound of the first / last window tile
+nb_last  = "k_lane + tokens - 128 * (n_kw - 1) - 3"
+cm_ct    = "halves(ct_in, kt_all)"
+cm_bounds = "halves((nb_first + 65536) % 65536, (nb_last + 65536) % 65536)"
+cm_tiles = "halves(128 * ct_in, n_kw)"
+cm_neg   = "-1 - (out_features - 1) * kt_all"        # negative: selects cm
+cm_ds    = "halves(ds(128), (128 - k_lane) * ct_in)" # .H: the second window tile's first a row
+cm_sel_n = "halves(0, (k_lane + 65535) % 65536)"     # .L seed (0 zero, 1 bias, 2 cache), .H first lane - 1
+cm_sel_b = "halves(1, (k_lane + 65535) % 65536)"
+cm_sel_w = "halves(2, (k_lane + 65535) % 65536)"
+cm_modes0 = "halves(key_offset // 128, 0)"           # .L the first window tile, .H gated
+cm_modes1 = "halves(key_offset // 128, 1)"
+kmask_rows = "kt_all * min(1, lk + 1 - key_offset - tokens)"   # 0 (refused) when the window overruns yc
 ds_all   = "ds(128)"
 seeds00  = "halves(0, 0)"
 seeds10  = "halves(1, 0)"
@@ -59,19 +75,20 @@ shape = ["out_features", "in_features"]  # torch's Linear weight
 pack = "gemm_weights"                    # pack.py: VE rows (ot, i), AGG rows (it, o); cm: (o, it)
 
 [inputs.b]
-shape = ["out_features"]                 # ceil(out / 128) rows, lane o % 128
+shape = ["out_features"]                 # ceil(out / 128) rows, lane o % 128; cm: one row a channel, broadcast
+pack = "gemm_bias"
 when = "has_bias"
 
 [inputs.r]
 shape = ["tokens", "out_features"]       # y's layout
-when = "has_residual"
+when = "has_residual and not cm_out"     # (cm_out with a residual is refused: CR13 unbound)
 
 [outputs.y]
 shape = ["tokens", "out_features"]       # row t * ct_out + ot, zero past out
 when = "not cm_out"
 
 [outputs.yc]
-shape = ["out_features", "tokens"]       # row o * n_tt + tt, tokens in lanes
+shape = ["out_features", "lk"]           # row o * T + kt, keys in lanes (attn_scores_tm / attn_v_tm's K^T / V^T)
 when = "cm_out"
 
 [scratch.ax]
@@ -86,11 +103,16 @@ when = "not has_bias"
 
 [scratch.no_r]
 shape = [1, 128]
-when = "not has_residual"
+when = "not has_residual and not cm_out"
 
 [scratch.no_gu]
 shape = [1, 128]
 when = "not gated"
+
+[scratch.kmask]                          # cm: R_MASK image per key tile (slot 0 all, 1 outside, 2 the window)
+shape = ["kmask_rows", 128]
+bytes = "pack.py:key_masks"
+when = "cm_out"
 
 [abi]
 x       = { register = "CR2", when = "not gated" }
@@ -98,28 +120,36 @@ ax      = { register = "CR2", when = "gated" }
 w       = "CR3"
 b       = { register = "CR4", when = "has_bias" }
 no_b    = { register = "CR4", when = "not has_bias" }
-r       = { register = "CR5", when = "has_residual" }
-no_r    = { register = "CR5", when = "not has_residual" }
+r       = { register = "CR5", when = "has_residual and not cm_out" }
+no_r    = { register = "CR5", when = "not has_residual and not cm_out" }
+kmask   = { register = "CR5", when = "cm_out" }
 y       = { register = "CR6", when = "not cm_out" }
 yc      = { register = "CR6", when = "cm_out" }
 gu      = { register = "CR7", when = "gated" }
 no_gu   = { register = "CR7", when = "not gated" }
 plast   = { register = "CR8", when = "gated" }
 no_plast = { register = "CR8", when = "not gated" }
-ct_pair = "CR9"
+ct_pair = { register = "CR9", when = "not cm_out" }
+cm_ct   = { register = "CR9", when = "cm_out" }
 bounds  = { register = "CR10", when = "not cm_out" }
 cm_bounds = { register = "CR10", when = "cm_out" }
 split   = { register = "CR11", when = "not cm_out" }
-cm_stride = { register = "CR11", when = "cm_out" }
+cm_tiles = { register = "CR11", when = "cm_out" }
 ylast   = { register = "CR12", when = "not cm_out" }
 cm_neg  = { register = "CR12", when = "cm_out" }
-seeds00 = { register = "CR13", when = "not has_bias and not has_residual" }
-seeds10 = { register = "CR13", when = "has_bias and not has_residual" }
-seeds01 = { register = "CR13", when = "not has_bias and has_residual" }
-seeds11 = { register = "CR13", when = "has_bias and has_residual" }
-modes0  = { register = "CR14", when = "not gated" }
-modes1  = { register = "CR14", when = "gated" }
-ds_all  = "CR15"
+seeds00 = { register = "CR13", when = "not cm_out and not cache_write and not has_bias and not has_residual" }
+seeds10 = { register = "CR13", when = "not cm_out and not cache_write and has_bias and not has_residual" }
+seeds01 = { register = "CR13", when = "not cm_out and not cache_write and not has_bias and has_residual" }
+seeds11 = { register = "CR13", when = "not cm_out and not cache_write and has_bias and has_residual" }
+cm_sel_n = { register = "CR13", when = "cm_out and not has_residual and not has_bias and not cache_write" }
+cm_sel_b = { register = "CR13", when = "cm_out and not has_residual and has_bias and not cache_write" }
+cm_sel_w = { register = "CR13", when = "cm_out and not has_residual and not has_bias and cache_write" }
+modes0  = { register = "CR14", when = "not cm_out and not gated" }
+modes1  = { register = "CR14", when = "not cm_out and gated" }
+cm_modes0 = { register = "CR14", when = "cm_out and not gated" }
+cm_modes1 = { register = "CR14", when = "cm_out and gated" }
+ds_all  = { register = "CR15", when = "not cm_out" }
+cm_ds   = { register = "CR15", when = "cm_out" }
 
 [golden]
 reference = "reference.py:reference"
@@ -274,6 +304,35 @@ out_features = 3
 cm_out = true
 generator = "gen.py:fan_in"
 
+[cases.cm_window]                        # keys into a window of a larger yc: straddled / inside / tile-aligned
+tokens = [1, 50, 130]
+in_features = 200
+out_features = 3
+cm_out = true
+cache_keys = 300
+key_offset = [0, 113, 128, 170]
+generator = "gen.py:fan_in"
+
+[cases.cm_cache_write]                   # the KV-cache append: expert keys 241 .. 290 of lk = 291
+tokens = 50
+in_features = 160
+out_features = 4
+cm_out = true
+cache_write = true
+cache_keys = 291
+key_offset = 241
+generator = "gen.py:fan_in"
+
+[cases.cm_bias]                          # SigLIP-style K / V with bias, 1 / 3 key tiles, a window
+tokens = [3, 300]
+in_features = 130
+out_features = 3
+cm_out = true
+has_bias = true
+key_offset = [0, 5]
+cache_keys = 310
+generator = "gen.py:fan_in"
+
 [cases.cm_kv]                            # VLM k / v 960 -> 320 channel-major at 2 tokens; gated input too
 tokens = 2
 in_features = 960
@@ -304,6 +363,9 @@ out_features = 320
 cm_out = true
 generator = "gen.py:fan_in"
 tier = "nightly"
+
+# SigLIP k / v 768 -> 768 + bias cm_out at 1024 tokens is ~4.77M cycles, past
+# the harness's 1M-cycle run limit: test_gemm_tm's pinned formula gives it.
 
 [benchmark]
 per = "tokens"

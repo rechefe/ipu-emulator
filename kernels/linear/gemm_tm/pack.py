@@ -104,6 +104,60 @@ def _dims(shape: tuple[int, ...]) -> tuple[int, int]:
 gemm_weights = GemmWeights()
 
 
+class GemmBias:
+    """``b [out]``: ceil(out / 128) rows, lane o % 128; with ``cm_out`` one
+    row a channel, b[o] in every lane (the seed of that channel's K^T rows)."""
+
+    def rows(self, shape: tuple[int, ...], plan: Any) -> int:
+        (out,) = (int(d) for d in shape)
+        return out if plan.params["cm_out"] else _tiles(out)
+
+    def to_rows(self, a: Array, plan: Any) -> Array:
+        a = np.asarray(a, dtype=np.float64)
+        if plan.params["cm_out"]:
+            return np.repeat(a[:, None], LANES, axis=1)
+        padded = np.zeros(_tiles(a.shape[0]) * LANES)
+        padded[: a.shape[0]] = a
+        return padded.reshape(-1, LANES)
+
+    def from_rows(self, rows: Array, plan: Any, shape: tuple[int, ...]) -> Array:
+        (out,) = (int(d) for d in shape)
+        rows = np.asarray(rows)
+        return rows[:, 0] if plan.params["cm_out"] else rows.reshape(-1)[:out]
+
+
+gemm_bias = GemmBias()
+
+
+def window_lanes(key_offset: int, tokens: int, kt: int) -> np.ndarray:
+    """The lanes of key tile ``kt`` that keys ``key_offset .. + tokens - 1`` fill."""
+    keys = np.arange(key_offset, key_offset + tokens)
+    return keys[keys // LANES == kt] % LANES
+
+
+def _slot(lanes: np.ndarray) -> bytes:
+    bits = 0
+    for lane in lanes:
+        bits |= 1 << int(lane)
+    return bits.to_bytes(LANES // 8, "little")
+
+
+def key_masks(plan: Any) -> bytes:
+    """``kmask`` (cm_out), one 512-byte row per key tile: the R_MASK image,
+    slot 0 every lane (the MACs), slot 1 the lanes outside the key window
+    (the cache seed keeps them), slot 2 the window (the bias seed), the rest
+    every lane (bit i = lane i)."""
+    p, d = plan.params, plan.derived
+    every = np.arange(LANES)
+    out = b""
+    for kt in range(d["kmask_rows"]):
+        window = window_lanes(p["key_offset"], p["tokens"], kt)
+        outside = np.setdiff1d(every, window)
+        row = _slot(every) + _slot(outside) + _slot(window) + _slot(every) * 5
+        out += row.ljust(512, bytes(1))
+    return out
+
+
 def concat_linears(
     weights: Sequence[Array], biases: Sequence[Array] | None = None, align: int = 1
 ) -> tuple[Array, Array | None, list[tuple[int, int]]]:
@@ -177,3 +231,12 @@ def split_gu(gu: Array, inter: int) -> tuple[Array, Array]:
     g = tiles[:, :, 0].reshape(gu.shape[0], -1)[:, :inter]
     u = tiles[:, :, 1].reshape(gu.shape[0], -1)[:, :inter]
     return g, u
+
+
+def fold_kv_bias(b_v: Array, w_o: Array, b_o: Array) -> Array:
+    """out_proj's bias with V's bias folded in, so k_proj / v_proj run without
+    one (SigLIP): softmax rows sum to 1, so P (V + 1 b_v) = P V + 1 b_v and
+    out_proj(. + b_v) = out_proj(.) + w_o b_v; K's bias adds q . b_k to a
+    whole score row, which softmax cancels (exactly, up to rounding). Returns
+    ``b_o + w_o @ b_v`` (``w_o [hidden, heads * head_dim]``, torch's layout)."""
+    return np.asarray(b_o, np.float64) + np.asarray(w_o, np.float64) @ np.asarray(b_v, np.float64)
