@@ -112,13 +112,39 @@ def scores(plan, rng):
     return {"s": _f32(to_pairs(s))}
 
 
+def negative_scores(plan, rng):
+    """Scores far below zero (-1e4 + N(0, spread)) on the attended keys, NEG on
+    the masked ones: the true max is a real score, so nothing underflows."""
+    p = plan.params
+    heads, lq, lk = p["heads"], p["lq"], p["lk"]
+    s = -1e4 + rng.normal(0.0, p["spread"], size=(heads, lq, lk))
+    keep = allowed(p["mask_kind"], lq, lk, rng)
+    s = np.where(keep[None], s, _gqa_gen().NEG)
+    return {"s": _f32(to_pairs(s))}
+
+
+def rv_rows(total: np.ndarray) -> np.ndarray:
+    """``[heads, 2 np]`` row sums -> attn_softmax_tm's rv rows ``[heads * nbh,
+    128]``: row ``h * nbh + q // 64``, lane ``2 (q % 64) + m`` = 1 / sum."""
+    heads, n2 = total.shape
+    npq = n2 // 2
+    nbh = -(-npq // 64)
+    rv = np.zeros((heads, nbh * 64, 2))
+    rv[:, :npq] = 1.0 / total.reshape(heads, npq, 2)
+    return rv.reshape(heads * nbh, LANES)
+
+
 def pv(plan, rng):
-    """attn_v_tm's inputs: softmax-like P (pair-interleaved, rows sum to 1,
-    phantom query uniform) and V (key-tiled)."""
+    """attn_v_tm's inputs: softmax numerators e in (0, 1] (pair-interleaved,
+    the phantom query included), their rv rows, V (channel-major)."""
     p = plan.params
     heads, kv, lq, lk = p["heads"], p["kv_heads"], p["lq"], p["lk"]
-    w = rng.exponential(1.0, size=(heads, 2 * (-(-lq // 2)), lk))
-    w /= w.sum(axis=-1, keepdims=True)
+    n2 = 2 * (-(-lq // 2))
+    w = rng.uniform(0.01, 1.0, size=(heads, n2, lk))
     v = rng.uniform(-1.0, 1.0, size=(lk, kv * HEAD_DIM))
-    rows = to_pairs(w[:, : 2 * (-(-lq // 2))])
-    return {"p": _f32(rows), "v": _f32(to_cm(v))}
+    w = _f32(w)
+    return {
+        "e": _f32(to_pairs(w)),
+        "rv": _f32(rv_rows(w.sum(axis=-1))),
+        "v": _f32(to_cm(v)),
+    }
