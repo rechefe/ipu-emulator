@@ -1,0 +1,179 @@
+"""gemm_tm's XMEM tables (``[kernel] tables``), per case.
+
+A hook, not ``[tables]``: the walks depend on the VE / AGG split, the seeds
+and the layout, so the hook replays the program's row order (gemm_tm.asm)
+per region and declares the smallest split ``ipu_harness.table_trace``
+accepts for it (as kernels/linear/pointnet_layer/tables.py does):
+
+  w    per token rows 0 .. n_ve in + ct_in r (the last a prefetch past it),
+       then R1's row 0 again (tokens + 1 walks); cm: per token tile, 0 ..
+  x    per output tile the token's ct_in rows (TS / TE row 0, the reloads),
+       the AGG tile's last reload one row past them; gated: ax, after the
+       gated pass's writes (row k, then the silu row R twice, per k)
+  b    per token rows 0 .. n_ve (R2 row 0, TE the next tile's)
+  r    the next tile's row at every TE / TS1 / AS1, R2 the token's first
+  y    written in order, the AGG row once per input tile
+  gu   rows 0 .. 2 R + 1 (the last two a prefetch past it)
+"""
+
+LANES = 128
+
+
+def _tiles(n):
+    return -(-n // LANES)
+
+
+def split(rows, jump_back):
+    """(repetitions, largest reach) as ipu_harness.table_trace.split counts them."""
+    reps, reach = 1, 0
+    previous = high = rows[0]
+    for row in rows:
+        if previous - row > jump_back:
+            reps, high = reps + 1, row
+        previous = row
+        high = max(high, row)
+        reach = max(reach, high - row)
+    return reps, reach
+
+
+def smallest(rows, size):
+    """The smallest declaration of one region of ``size`` rows read as ``rows``."""
+    if not rows:
+        return {}
+    jump_back = 0
+    while True:
+        reps, reach = split(rows, jump_back)
+        if reach <= jump_back:
+            break
+        jump_back = reach
+    decl = {}
+    if reps > 1:
+        decl["repetitions"] = reps
+    if jump_back:
+        decl["jump_back"] = jump_back
+    if max(rows) >= size:
+        decl["overhead_rows"] = max(rows) - size + 1
+    return decl
+
+
+def _gated(rows_a, acc):
+    """The gated pass: gu reads, ax writes and the silu row."""
+    srow = rows_a
+    acc["gu"] += [0, 1]
+    acc["x"] += [srow, srow]
+    for k in range(rows_a):
+        acc["gu"] += [2 * (k + 1), 2 * (k + 1) + 1]
+        acc["x"] += [k, srow, srow]
+
+
+def _ve_tile(ot, xb, ct_in, seeds, ptrs, acc):
+    """One VE tile: TS1 / TS, the reloads, TE (store, the next seed)."""
+    hb, hr = seeds
+    if hb and hr:
+        acc["r"].append(ptrs["rp"])  # TS1
+    if hb or hr:
+        acc["x"].append(xb)  # TS
+    acc["x"] += [xb + j for j in range(1, ct_in)]
+    ptrs["yp"] += 1
+    ptrs["rp"] += 1
+    acc["y"].append(ptrs["yp"])
+    if hb:
+        acc["b"].append(ot + 1)
+    elif hr:
+        acc["r"].append(ptrs["rp"])
+    else:
+        acc["x"].append(xb)
+
+
+def _agg_tile(xb, ct_in, seeds, agg, ptrs, acc):
+    """AS (runs without an AGG tile too), then the AGG tile's reload words."""
+    hb, hr = seeds
+    if hb and hr:
+        acc["r"].append(ptrs["rp"])
+    elif hb or hr:
+        acc["x"].append(xb)
+    if not agg:
+        return
+    if hb and hr:
+        acc["x"].append(xb)  # AS2
+    ptrs["yp"] += 1
+    for j in range(1, ct_in + 1):
+        acc["x"].append(xb + j)
+        acc["y"].append(ptrs["yp"])
+
+
+def _tm(p, d, acc):
+    inp, ct_in, agg = p["in_features"], d["ct_in"], d["agg"]
+    n_ve = d["ct_out"] - agg
+    r = p["out_features"] - LANES * n_ve
+    seeds = hb, hr = p["has_bias"], p["has_residual"]
+    walk = n_ve * inp + agg * ct_in * r  # rows 0 .. walk (the last a prefetch)
+    ptrs = {"yp": -1, "rp": 0}
+    for t in range(p["tokens"]):
+        xb = t * ct_in
+        acc["w"] += list(range(walk + 1))  # R1 row 0, then one row a MAC word
+        if not (hb or hr):
+            acc["x"].append(xb)  # R2
+        if hb:
+            acc["b"].append(0)
+        elif hr:
+            acc["r"].append(ptrs["yp"] + 1)
+        ptrs["rp"] = ptrs["yp"] + 1
+        for ot in range(n_ve):
+            _ve_tile(ot, xb, ct_in, seeds, ptrs, acc)
+        _agg_tile(xb, ct_in, seeds, agg, ptrs, acc)
+    acc["w"].append(0)  # the last R1
+
+
+def _cm(p, d, acc):
+    tokens, out = p["tokens"], p["out_features"]
+    ct_in, n_tt = d["ct_in"], d["n_tt"]
+    for tt in range(n_tt):
+        tb = tt * LANES * ct_in
+        nt = min(LANES, tokens - LANES * tt)
+        acc["x"].append(tb)  # cm_tile
+        for o in range(out):
+            acc["x"].append(tb)  # C1
+            for it in range(ct_in):
+                acc["w"].append(o * ct_in + it)
+                acc["x"] += [tb + j * ct_in + it for j in range(1, nt)]
+                acc["x"].append(tb + it + 1)  # ML
+                acc["y"].append(o * n_tt + tt)
+        acc["x"].append(tb)  # the last C1'
+
+
+def tables(plan):
+    p, d = plan.params, plan.derived
+    acc = {"x": [], "w": [], "b": [], "r": [], "y": [], "gu": []}
+    rows_a = p["tokens"] * d["ct_in"]
+    if p["gated"]:
+        _gated(rows_a, acc)
+    (_cm if p["cm_out"] else _tm)(p, d, acc)
+    sizes = {
+        "x": rows_a,
+        "w": None,
+        "b": d["ct_out"],
+        "r": p["tokens"] * d["ct_out"],
+        "y": p["tokens"] * d["ct_out"],
+        "gu": 2 * rows_a,
+    }
+    if p["cm_out"]:
+        sizes["y"] = p["out_features"] * d["n_tt"]
+    w_rows = (
+        p["out_features"] * d["ct_in"]
+        if p["cm_out"]
+        else (d["ct_out"] - d["agg"]) * p["in_features"]
+        + d["agg"] * d["ct_in"] * (p["out_features"] - LANES * (d["ct_out"] - d["agg"]))
+    )
+    sizes["w"] = w_rows
+    if p["gated"]:
+        sizes["x"] = rows_a + 1  # ax holds the silu row
+    names = {
+        "x": "ax" if p["gated"] else "x",
+        "y": "yc" if p["cm_out"] else "y",
+        "w": "w",
+        "b": "b" if p["has_bias"] else "no_b",
+        "r": "r" if p["has_residual"] else "no_r",
+        "gu": "gu" if p["gated"] else "no_gu",
+    }
+    return {names[k]: smallest(acc[k], sizes[k]) for k in acc}

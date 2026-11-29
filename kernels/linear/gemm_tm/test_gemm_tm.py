@@ -1,0 +1,423 @@
+"""gemm_tm outputs a broken kernel could not produce, its cycle model, the
+one-binary rule, the VE / AGG split and the host packing helpers.
+
+The golden comparison alone would pass a kernel whose output matches a
+reference that is trivial on the data; the guard fails an output that is
+constant, the seed alone, missing the activation, the residual, the gate or a
+part of the sum (the first / the last input feature). The cycle test pins
+every case's count to the header's formula, so a pipeline regression (a bubble
+per MAC, a lost prefetch) fails even when the values are right; the table test
+holds every SmolVLA linear at its real token count to a utilisation floor.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from ipu_harness.assembly import AssemblyCache, assemble
+from ipu_harness.cases import inputs_for
+from ipu_harness.params import plan_case
+from ipu_isa.formats import ElementFormat
+
+FP32 = ElementFormat.FP32
+LANES = 128
+
+
+def _load(name):
+    spec = importlib.util.spec_from_file_location(
+        f"gemm_tm_{name}", Path(__file__).with_name(f"{name}.py")
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+pack = _load("pack")
+
+
+def _tiles(n):
+    return -(-n // LANES)
+
+
+def _silu(v):
+    return v / (1.0 + np.exp(-v))
+
+
+def _gelu_tanh(v):
+    return 0.5 * v * (1.0 + np.tanh(np.sqrt(2.0 / np.pi) * (v + 0.044715 * v**3)))
+
+
+ACTS = {0: lambda v: v, 1: _silu, 2: _gelu_tanh, 3: lambda v: np.maximum(v, 0.0)}
+
+
+# --- the cycle model ----------------------------------------------------------------------
+
+
+def agg_of(inp, out, agg_last=-1):
+    """The kernel's derived agg: the last output tile by AGG when that is cheaper."""
+    if agg_last >= 0:
+        return agg_last
+    r = out - LANES * (_tiles(out) - 1)
+    return int(inp + 1 - _tiles(inp) * r > 0)
+
+
+def expected_cycles(p):
+    """The header's count (gemm_tm.asm, CYCLES)."""
+    tokens, inp, out = p["tokens"], p["in_features"], p["out_features"]
+    ct_in, ct_out = _tiles(inp), _tiles(out)
+    rows = tokens * ct_in
+    pre = 3 * (rows + 1) if p["gated"] else 0
+    if p["cm_out"]:
+        n_tt = _tiles(tokens)
+        body = 0
+        for tt in range(n_tt):
+            nt = min(LANES, tokens - LANES * tt)
+            body += 4 + out + out * ct_in * (nt + 1)
+        return 9 + pre + body
+    agg = agg_of(inp, out, p["agg_last"])
+    n_ve = ct_out - agg
+    r = out - LANES * n_ve
+    s = int(p["has_bias"]) + int(p["has_residual"])
+    aw = 2 if s == 2 else 1
+    token = 2 + n_ve * (inp + ct_in + s) + (aw + ct_in * (r + 1) if agg else 1)
+    return 9 + pre + p["act_out"] + tokens * token
+
+
+def floor_cycles(p):
+    """MACs / 128: the speed of light."""
+    return p["tokens"] * p["in_features"] * p["out_features"] / LANES
+
+
+def _params(**kw):
+    base = dict(has_bias=False, has_residual=False, act_out=0, gated=False, cm_out=False)
+    base["agg_last"] = -1
+    base.update(kw)
+    return base
+
+
+#: Every SmolVLA linear (LAYERS.md) at its real token count: (name, calls per
+#: action chunk, params). Prefix linears run once a chunk (SigLIP and the
+#: connector x 3 cameras), the expert's 10 times (one per flow step), the
+#: cross-attn K/V projections hoisted out of the step loop (once a chunk).
+SMOLVLA = [
+    (
+        "SigLIP q/k/v_proj 768->768 +b",
+        3 * 12 * 3,
+        _params(tokens=1024, in_features=768, out_features=768, has_bias=True),
+    ),
+    (
+        "SigLIP out_proj 768->768 +b+res",
+        3 * 12,
+        _params(tokens=1024, in_features=768, out_features=768, has_bias=True, has_residual=True),
+    ),
+    (
+        "SigLIP fc1 768->3072 +b gelu_tanh",
+        3 * 12,
+        _params(tokens=1024, in_features=768, out_features=3072, has_bias=True, act_out=2),
+    ),
+    (
+        "SigLIP fc2 3072->768 +b+res",
+        3 * 12,
+        _params(tokens=1024, in_features=3072, out_features=768, has_bias=True, has_residual=True),
+    ),
+    ("connector 12288->960", 3, _params(tokens=64, in_features=12288, out_features=960)),
+    ("VLM q_proj 960->960", 16, _params(tokens=241, in_features=960, out_features=960)),
+    ("VLM k/v_proj 960->320", 32, _params(tokens=241, in_features=960, out_features=320)),
+    ("VLM q|k|v fused 960->1600", 16, _params(tokens=241, in_features=960, out_features=1600)),
+    (
+        "VLM o_proj 960->960 +res",
+        16,
+        _params(tokens=241, in_features=960, out_features=960, has_residual=True),
+    ),
+    ("VLM gate|up fused 960->5120", 16, _params(tokens=241, in_features=960, out_features=5120)),
+    (
+        "VLM down_proj 2560->960 gated +res",
+        16,
+        _params(tokens=241, in_features=2560, out_features=960, gated=True, has_residual=True),
+    ),
+    (
+        "state_proj 32->960 +b",
+        1,
+        _params(tokens=1, in_features=32, out_features=960, has_bias=True),
+    ),
+    (
+        "action_in_proj 32->720 +b",
+        10,
+        _params(tokens=50, in_features=32, out_features=720, has_bias=True),
+    ),
+    (
+        "action_time_mlp_in 1440->720 +b silu",
+        10,
+        _params(tokens=50, in_features=1440, out_features=720, has_bias=True, act_out=1),
+    ),
+    (
+        "action_time_mlp_out 720->720 +b",
+        10,
+        _params(tokens=50, in_features=720, out_features=720, has_bias=True),
+    ),
+    ("expert q_proj 720->960", 160, _params(tokens=50, in_features=720, out_features=960)),
+    ("expert self k/v_proj 720->320", 160, _params(tokens=50, in_features=720, out_features=320)),
+    (
+        "expert self q|k|v fused 720->1600",
+        80,
+        _params(tokens=50, in_features=720, out_features=1600),
+    ),
+    (
+        "expert cross k/v_proj 320->320 (hoisted)",
+        16,
+        _params(tokens=241, in_features=320, out_features=320),
+    ),
+    (
+        "expert o_proj 960->720 +res",
+        160,
+        _params(tokens=50, in_features=960, out_features=720, has_residual=True),
+    ),
+    ("expert gate|up fused 720->4096", 160, _params(tokens=50, in_features=720, out_features=4096)),
+    (
+        "expert down_proj 2048->720 gated +res",
+        160,
+        _params(tokens=50, in_features=2048, out_features=720, gated=True, has_residual=True),
+    ),
+    (
+        "action_out_proj 720->32 +b",
+        10,
+        _params(tokens=50, in_features=720, out_features=32, has_bias=True),
+    ),
+    (
+        "VLM k/v_proj 960->320 cm_out",
+        32,
+        _params(tokens=241, in_features=960, out_features=320, cm_out=True),
+    ),
+    (
+        "expert self k/v 720->320 cm_out",
+        160,
+        _params(tokens=50, in_features=720, out_features=320, cm_out=True),
+    ),
+    (
+        "expert cross k/v 320->320 cm_out",
+        16,
+        _params(tokens=241, in_features=320, out_features=320, cm_out=True),
+    ),
+]
+
+
+def smolvla_table():
+    """(name, cycles, floor, utilisation) per SmolVLA linear, from the pinned formula."""
+    rows = []
+    for name, _calls, p in SMOLVLA:
+        cycles, floor = expected_cycles(p), floor_cycles(p)
+        rows.append((name, cycles, floor, floor / cycles))
+    return rows
+
+
+# --- tests --------------------------------------------------------------------------------
+
+
+def _plan(kernel, case):
+    return plan_case(kernel, case.values, FP32, case=case.decl)
+
+
+def test_cycles_follow_the_header_formula(kernel, cases, run_case):
+    for case in cases:
+        result = run_case(case, FP32)
+        assert result.passed, result.describe()
+        want = expected_cycles(_plan(kernel, case).params)
+        assert result.cycles == want, (case.name, result.cycles, want)
+
+
+def test_every_case_renders_one_program(kernel, cases):
+    cache = AssemblyCache()
+    for case in cases:
+        assemble(_plan(kernel, case), cache)
+    assert cache.assembled == 1, f"{cache.assembled} distinct programs over {len(cases)} cases"
+
+
+def test_the_derived_split_matches_the_cost_model(kernel, cases):
+    """agg = 1 exactly when an AGG last tile beats a VE one (the formula picks)."""
+    for case in cases:
+        plan = _plan(kernel, case)
+        p = plan.params
+        assert plan.derived["agg"] == agg_of(p["in_features"], p["out_features"], p["agg_last"])
+        if p["agg_last"] == -1 and not p["cm_out"]:
+            other = dict(p, agg_last=1 - plan.derived["agg"])
+            assert expected_cycles(p) <= expected_cycles(other), case.name
+
+
+def test_every_smolvla_linear_runs_near_the_speed_of_light():
+    """Utilisation = MACs / (128 cycles) at the real token counts: >= 97% for
+    the token-major projections but the two narrow ones (320 in: the input
+    padding of 320 = 2.5 tiles bounds its AGG tile; 32 out: AGG only, 720 in
+    = 5.6 tiles) and the 32-in ones (one input tile, a seed and a TE a tile)."""
+    floors = {"cm_out": 0.82, "cross k/v_proj 320": 0.94, "->32 ": 0.89, " 32->": 0.84}
+    for name, cycles, floor, util in smolvla_table():
+        need = next((v for k, v in floors.items() if k in name), 0.97)
+        assert util >= need, (name, cycles, floor, util)
+
+
+def check_not_degenerate(actual, want, alternatives):
+    """Raise AssertionError unless ``actual`` is ``want`` and none of the
+    plausible wrong results."""
+    if not actual.std() > 0.02:
+        raise AssertionError("output is (near) constant -- degenerate result")
+    near = {"rtol": 1e-4, "atol": 1e-4}
+    for label, other in alternatives.items():
+        if np.allclose(actual, other, **near):
+            raise AssertionError(f"output matches the wrong result: {label}")
+    np.testing.assert_allclose(actual, want, **near)
+
+
+def _model(ins, p):
+    """float64 gemm_tm: (y, dict of wrong results)."""
+    w = np.asarray(ins["w"], np.float64)
+    inp = p["in_features"]
+    if p["gated"]:
+        g, u = pack.split_gu(ins["gu"], inp)
+        a, wrong_a = _silu(g) * u, {"no gate": u, "gate only": _silu(g)}
+    else:
+        a, wrong_a = np.asarray(ins["x"], np.float64), {}
+    b = np.asarray(ins["b"], np.float64) if p["has_bias"] else 0.0
+    r = np.asarray(ins["r"], np.float64) if p["has_residual"] else 0.0
+    act = ACTS[p["act_out"]]
+
+    def y(a_=a, w_=w, b_=b, r_=r, act_=act):
+        return act_(a_ @ w_.T + b_ + r_)
+
+    wrong = {"seed only": act(np.broadcast_to(b + r, (a.shape[0], w.shape[0])))}
+    if p["act_out"]:
+        wrong["no act_out"] = y(act_=ACTS[0])
+    if p["has_residual"]:
+        wrong["no residual"] = y(r_=0.0)
+    if p["has_bias"]:
+        wrong["no bias"] = y(b_=0.0)
+    for label, other in wrong_a.items():
+        wrong[label] = y(a_=other)
+    for label, keep in (
+        ("no last feature", slice(0, inp - 1)),
+        ("no first feature", slice(1, inp)),
+    ):
+        part = np.zeros_like(w)
+        part[:, keep] = w[:, keep]
+        wrong[label] = y(w_=part)
+    return y(), wrong
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "default",
+        "vlm_down",
+        "time_mlp_in",
+        "siglip_fc1",
+        "siglip_fc2",
+        "seeds_acts[has_bias=true,has_residual=true,act_out=1]",
+        "gated_small[has_bias=true,has_residual=false]",
+        "suffix[in_features=720,out_features=32]",
+    ],
+)
+def test_the_output_is_not_degenerate(kernel, cases, run_case, name):
+    (case,) = [c for c in cases if c.name == name]
+    plan = _plan(kernel, case)
+    result = run_case(case, FP32)
+    assert result.passed, result.describe()
+    want, wrong = _model(inputs_for(case, plan).tensors, plan.params)
+    check_not_degenerate(np.asarray(result.outputs["y"]), want, wrong)
+
+
+def test_the_guard_fails_on_degenerate_outputs(kernel, cases):
+    (case,) = [c for c in cases if c.name == "vlm_down"]
+    plan = _plan(kernel, case)
+    want, wrong = _model(inputs_for(case, plan).tensors, plan.params)
+    check_not_degenerate(want, want, wrong)
+    for bad in [np.full_like(want, 0.3), *wrong.values()]:
+        with pytest.raises(AssertionError):
+            check_not_degenerate(bad, want, wrong)
+
+
+def test_both_paths_run_every_seed_and_activation(kernel, cases):
+    """seeds_acts (VE + AGG) and seeds_ve (VE only) cover the 16 bodies on
+    both sides of the split (each golden-checked by its generated test)."""
+    seen = set()
+    for case in cases:
+        p = _plan(kernel, case).params
+        seen.add(
+            (
+                p["has_bias"],
+                p["has_residual"],
+                p["act_out"],
+                agg_of(p["in_features"], p["out_features"], p["agg_last"]),
+            )
+        )
+    for hb in (False, True):
+        for hr in (False, True):
+            assert all((hb, hr, a, 1) in seen for a in range(4)), (hb, hr)
+            assert all((hb, hr, a, 0) in seen for a in (0, 3)), (hb, hr)
+
+
+def test_the_channel_major_output_is_y_transposed(kernel, cases, run_case):
+    (case,) = [c for c in cases if c.name == "cm_kv"]
+    plan = _plan(kernel, case)
+    result = run_case(case, FP32)
+    assert result.passed, result.describe()
+    want, wrong = _model(inputs_for(case, plan).tensors, plan.params)
+    check_not_degenerate(np.asarray(result.outputs["yc"]).T, want, wrong)
+
+
+def test_the_weight_pack_round_trips():
+    class Plan:
+        def __init__(self, cm, agg):
+            self.params, self.derived = {"cm_out": cm}, {"agg": agg}
+
+    rng = np.random.default_rng(0)
+    for out, inp in ((1, 2), (129, 3), (160, 129), (320, 960), (32, 720)):
+        w = rng.standard_normal((out, inp))
+        for plan in (Plan(False, 0), Plan(False, 1), Plan(True, 0)):
+            rows = pack.gemm_weights.to_rows(w, plan)
+            assert rows.shape == (pack.gemm_weights.rows(w.shape, plan), LANES)
+            np.testing.assert_array_equal(pack.gemm_weights.from_rows(rows, plan, w.shape), w)
+        n_ve, r = pack.split(out, inp, 1)
+        o, i = out - 1, inp - 1  # the AGG tile: row n_ve * in + it * r + o', lane i % 128
+        assert (
+            pack.gemm_weights.to_rows(w, Plan(False, 1))[
+                n_ve * inp + (i // LANES) * r + o - LANES * n_ve, i % LANES
+            ]
+            == w[o, i]
+        )
+
+
+def test_concat_linears_slices_are_the_separate_linears():
+    """q | k | v as one call: every head of each linear is one half row of the
+    fused y (head_slots), equal to the separate linear's head."""
+    rng = np.random.default_rng(1)
+    inp, outs, hd = 960, (960, 320, 320), 64
+    ws = [rng.uniform(-0.03, 0.03, (o, inp)) for o in outs]
+    x = rng.uniform(-2, 2, (3, inp))
+    for align, total in ((1, 1600), (128, 1728)):
+        w, b, spans = pack.concat_linears(ws, align=align)
+        assert w.shape == (total, inp) and b is None
+        ct = _tiles(total)
+        y = np.zeros((3, ct * LANES))
+        y[:, :total] = x @ w.T
+        rows = y.reshape(3, ct, LANES)  # y's row block per token
+        for wk, span in zip(ws, spans, strict=True):
+            ref = x @ wk.T
+            for h, (row, lane) in enumerate(pack.head_slots(span, hd, ct)):
+                np.testing.assert_allclose(
+                    rows[:, row, lane : lane + hd], ref[:, h * hd : (h + 1) * hd]
+                )
+    assert pack.concat_linears(ws)[2] == [(0, 960), (960, 320), (1280, 320)]
+
+
+def test_concat_gate_up_writes_the_gated_layout():
+    rng = np.random.default_rng(2)
+    inp, inter = 96, 200
+    wg, wu = rng.standard_normal((inter, inp)), rng.standard_normal((inter, inp))
+    x = rng.standard_normal((4, inp))
+    gu = x @ pack.concat_gate_up(wg, wu).T  # the gate/up GEMM's y, [tokens, 256 ct]
+    g, u = pack.split_gu(gu, inter)
+    np.testing.assert_allclose(g, x @ wg.T)
+    np.testing.assert_allclose(u, x @ wu.T)
+    assert np.all(gu.reshape(4, 2, 2, LANES)[:, 1, :, inter - LANES :] == 0)  # lanes past inter
