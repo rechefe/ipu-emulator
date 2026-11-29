@@ -1,0 +1,151 @@
+# attn_scores_tm: token-major attention scores with the keys in the lanes,
+# FP32. s[h, i, keys] = SUM_c q[i, 64 h + c] k^T[(h // group, c), keys] +
+# m[i, keys] (scale applied by attn_softmax_tm). One binary for every shape,
+# masked or not (attn_scores_tm.asm has the layouts and the cycle count).
+[kernel]
+op = "attn_scores_tm"
+formats = ["fp32"]                       # ACTIVATE.EXACT identity stores
+tables = "tables.py:tables"
+
+[params]
+heads     = { type = "int", min = 1, max = 32 }      # query heads (SmolVLA 15, SigLIP 12)
+kv_heads  = { type = "int", min = 1, max = 32 }      # heads % kv_heads == 0
+head_dim  = { type = "int", choices = [64], default = 64 }
+lq        = { type = "int", min = 1, max = 2048 }    # queries (tokens of q)
+lk        = { type = "int", min = 1, max = 4096 }    # keys, in the lanes
+q_tiles   = { type = "int", min = 0, max = 64, default = 0 }   # q row tiles a token (0: ceil(heads / 2)); a fused [q|k|v] row: its tiles
+masked    = { type = "bool", default = true }
+mask_kind = { type = "str", choices = ["prefix", "self", "cross", "random"], default = "random" }   # generator only
+
+[derived]
+group   = "heads / kv_heads"                         # refused unless whole
+ktiles  = "ceil(lk / 128)"
+np      = "ceil(lq / 2)"
+tq      = "max(q_tiles, ceil(heads / 2))"
+tt      = "halves(2 * np, ktiles - 1)"
+cb      = "halves(60, 124)"                          # c-loop bounds, first / second head of a pair
+tql     = "halves(tq, lq)"
+hstride = "2 * np * ktiles"                          # s rows of one head
+k64t    = "halves(64 * ktiles, ktiles)"                # K^T rows of one KV head | the channel stride
+mg      = "halves(2 * ktiles, group)"
+qrew    = "lq * tq - 1"
+jn      = "halves(heads // 2, ceil(heads / 2))"
+ds_qf   = "halves(ds(128), case_qf)"
+
+[inputs.q]
+shape = ["lq", "128 * tq"]                           # row i * tq + j: heads 2 j, 2 j + 1
+
+[inputs.k]
+shape = ["kv_heads * head_dim", "lk"]                # row (64 g + c) * ktiles + kt, keys in the lanes (gemm_tm cm_out)
+
+[inputs.m]
+shape = ["lq", "lk"]                                 # row i * ktiles + kt: 0 or -1e30
+when = "masked"
+
+[outputs.s]
+shape = ["heads * np * ktiles * 2", 128]             # row ((h * np + p) * ktiles + kt) * 2 + m, query 2 p + m
+
+[scratch.no_mask]                                    # CR4's stand-in when not masked (never read)
+shape = [1, 128]
+when = "not masked"
+
+[abi]
+q       = "CR2"
+k       = "CR3"
+m       = { register = "CR4", when = "masked" }
+no_mask = { register = "CR4", when = "not masked" }
+s       = "CR5"
+tt      = "CR6"
+cb      = "CR7"
+tql     = "CR8"
+hstride = "CR9"
+k64t    = "CR10"
+mg      = "CR11"
+qrew    = "CR12"
+jn      = "CR13"
+masked  = "CR14"
+ds_qf   = "CR15"
+
+[golden]
+reference = "reference.py:reference"
+tolerance = { fp32 = "FP32_LONG" }       # a 64-term fp32 dot product of O(1) terms, unscaled (|s| ~ 8): ~1e-5 absolute
+
+[cases.default]                          # SmolVLA prefix, one KV group: 241 x 241, padding + state token
+heads = 3
+kv_heads = 1
+lq = 241
+lk = 241
+mask_kind = "prefix"
+generator = "gen.py:qkm"
+
+[cases.expert_self]                      # expert self-attention: 50 queries, 241 prefix + 50 action keys
+heads = 6
+kv_heads = 2
+lq = 50
+lk = 291
+mask_kind = "self"
+generator = "gen.py:qkm"
+
+[cases.expert_cross]
+heads = 3
+kv_heads = 1
+lq = 50
+lk = 241
+mask_kind = "cross"
+generator = "gen.py:qkm"
+
+[cases.siglip]                           # SigLIP: plain MHA, no mask, 1024 keys (fewer queries)
+heads = 2
+kv_heads = 2
+lq = 6
+lk = 1024
+masked = false
+generator = "gen.py:qkm"
+
+[cases.groups]                           # group 1..5 incl. pairs straddling KV groups, odd heads
+heads = [1, 2, 3, 4, 5, 6, 15]
+kv_heads = 1
+lq = 5
+lk = 130
+masked = [true, false]
+generator = "gen.py:qkm"
+
+[cases.gqa]                              # 15 / 5: pairs crossing KV groups, a lone last head
+heads = 15
+kv_heads = 5
+lq = 3
+lk = 100
+generator = "gen.py:qkm"
+
+[cases.gqa_g2]                           # 6 / 3: group 2, every pair inside a group
+heads = 6
+kv_heads = 3
+lq = 4
+lk = 100
+generator = "gen.py:qkm"
+
+[cases.shapes]                           # lq odd / even / 1, one to three key tiles, q_tiles of a fused row
+heads = 3
+kv_heads = 3
+lq = [1, 2, 7]
+lk = [1, 128, 129, 300]
+q_tiles = [0, 5]
+generator = "gen.py:qkm"
+
+[cases.smolvla_prefix]                   # the full call
+heads = 15
+kv_heads = 5
+lq = 241
+lk = 241
+mask_kind = "prefix"
+generator = "gen.py:qkm"
+tier = "nightly"
+
+[benchmark]
+per = "heads"
+points = [
+    { heads = 12, kv_heads = 12, lq = 1024, lk = 1024, masked = false },
+    { heads = 15, kv_heads = 5, lq = 241, lk = 241, mask_kind = "prefix" },
+    { heads = 15, kv_heads = 5, lq = 50, lk = 291, mask_kind = "self" },
+    { heads = 15, kv_heads = 5, lq = 50, lk = 241, mask_kind = "cross" },
+]
