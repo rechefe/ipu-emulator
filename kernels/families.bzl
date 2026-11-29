@@ -43,7 +43,7 @@ KERNELS = {
         "pointwise_conv_tpl",
     ],
     "detect": ["channel_peak", "score_threshold"],
-    "elementwise": ["residual_add", "residual_add_rows", "rope", "scale", "swiglu_gate"],
+    "elementwise": ["residual_add", "residual_add_rows", "rope", "rope_tm", "scale", "swiglu_gate"],
     "linear": ["fully_connected", "gemv_act", "pointnet_layer"],
     "matmul": [
         "matmul_small",
@@ -63,6 +63,7 @@ KERNELS = {
         "layernorm_rows",
         "packed_layernorm",
         "rmsnorm",
+        "rmsnorm_rows",
     ],
     "pooling": [
         "maxpool2d_nms",

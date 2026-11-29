@@ -1,0 +1,125 @@
+# rope_tm: half-split rotary position embedding on token-major x (heads in
+# the lanes), FP32, rotate_half as an R_CYCLIC lane shift. Rotates a run of
+# row(s) of each token's row group: q, k, or q and k in place inside a fused
+# [q | k | v] GEMM output. cos / sin precomputed and gathered on the host.
+[kernel]
+op = "rope_tm"                          # x [tokens, width]; rope takes channel-major [heads * head_dim, tokens]
+formats = ["fp32"]
+
+[params]
+tokens   = { type = "int", min = 1 }
+width    = { type = "int", min = 1 }                        # features of a token's row group in x
+start    = { type = "int", min = 0, multiple_of = 128, default = 0 }   # first rotated feature
+features = { type = "int", min = 1 }                        # rotated features (whole heads)
+head_dim = { type = "int", choices = [2, 4, 8, 16, 32, 64, 128], default = 64 }
+
+[derived]
+rows      = "ceil(features / 128)"      # rotated rows a token
+xstride   = "ceil(width / 128)"         # x rows a token
+xfirst    = "start / 128"
+shifts    = "halves(head_dim / 2, 384 - head_dim / 2)"   # LOW: h, the lane shift of rotate_half; HIGH: slot 0 - h - 128 (W1 advances it)
+slot      = "128"                       # one R_CYCLIC slot, the rows' step
+ystride   = "rows"                      # compact y; in place: xstride
+yfirst_m1 = "-1"                        # in place: xfirst - 1
+rm1       = "rows - 1"
+tm1       = "tokens - 1"
+ds_qf     = "halves(ds(128), case_qf)"
+
+[inputs.x]
+shape = ["tokens", "width"]             # row t * xstride + j, zero past width
+
+[inputs.cos]
+shape = ["tokens", 128]                 # cos of each lane's pair angle at the token's position
+
+[inputs.sin]
+shape = ["tokens", 128]
+
+[outputs.y]
+shape = ["tokens", "rows * 128"]        # row t * ystride + yfirst + j
+
+[scratch.mask]
+shape = [1, 128]
+bytes = "gen.py:mask"                   # R_MASK: every lane | d < h | d >= h
+
+[abi]
+x         = "CR2"
+y         = "CR3"
+cos       = "CR4"
+sin       = "CR5"
+mask      = "CR6"
+xfirst    = "CR7"
+shifts    = "CR8"
+slot      = "CR9"
+yfirst_m1 = "CR10"
+xstride   = "CR11"
+ystride   = "CR12"
+rm1       = "CR13"
+tm1       = "CR14"
+ds_qf     = "CR15"
+
+[tables]
+x    = {}                               # rows first .. first + rows - 1 of each token, ascending
+y    = {}
+cos  = { overhead_rows = 1 }            # the last token prefetches cos row tokens
+sin  = {}
+mask = {}
+
+[golden]
+reference = "reference.py:reference"
+tolerance = { fp32 = "FP32_ORDER" }     # two exact-fp32 products, two fp32 adds a lane (one is + 0)
+
+[cases.default]                         # SmolVLA expert self-attn q: 15 heads, 50 tokens at positions 241..
+tokens = 50
+width = 960
+features = 960
+generator = "gen.py:positions_from_241"
+
+[cases.k_heads]                         # k: 5 heads (2.5 rows)
+tokens = 50
+width = 320
+features = 320
+generator = "gen.py:positions_from_241"
+
+[cases.fused_qk]                        # q and k inside a fused [q | k | v] row group (1600 -> 13 rows)
+tokens = [1, 7]
+width = 1600
+features = 1280
+generator = "gen.py:positions_from_241"
+
+[cases.k_slice]                         # k alone inside the fused group: rows 7.. hold k from lane 64
+tokens = 3
+width = 1600
+start = 896
+features = 384
+generator = "gen.py:positions_from_241"
+
+[cases.one_row]                         # rows = 1: the last-row block loops on itself
+tokens = [1, 4]
+width = [64, 128]
+features = 128
+generator = "gen.py:positions_from_241"
+
+[cases.head_dims]
+tokens = 5
+width = 256
+features = 256
+head_dim = [2, 16, 128]
+generator = "gen.py:positions_from_241"
+
+[cases.vlm_q]                           # the VLM prefix: 241 tokens
+tokens = 241
+width = 960
+features = 960
+generator = "gen.py:positions_from_241"
+tier = "nightly"
+
+[benchmark]
+per = "tokens"
+points = [
+    { tokens = 241, width = 960, features = 960 },
+    { tokens = 241, width = 320, features = 320 },
+    { tokens = 50, width = 960, features = 960 },
+    { tokens = 50, width = 320, features = 320 },
+    { tokens = 241, width = 1600, features = 1280 },
+    { tokens = 50, width = 1600, features = 1280 },
+]
