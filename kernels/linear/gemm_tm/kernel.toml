@@ -1,0 +1,315 @@
+# gemm_tm: token-major linear for SmolVLA, FP32.
+# y[t, o] = act_out(seed[t, o] + SUM_i W[o, i] * a[t, i]); seed = none / bias /
+# residual / bias + residual; a = x or (gated) silu(g) * u; act_out in
+# {0 none, 1 silu, 2 gelu_tanh, 3 relu}; cm_out writes y channel-major (K/V).
+# One binary for every shape, seed, activation and layout (gemm_tm.asm).
+[kernel]
+op = "linear_tm"
+formats = ["fp32"]                       # ACTIVATE.EXACT silu / gelu_tanh
+tables = "tables.py:tables"              # the walks depend on the VE / AGG split and the seeds
+
+[params]
+tokens       = { type = "int", min = 1, max = 4096 }     # rows of a (SmolVLA: 241 / 50 / 1024 / 64)
+in_features  = { type = "int", min = 2, max = 16384 }    # connector: 12288
+out_features = { type = "int", min = 1, max = 16384 }    # fused qkv 1600, gate/up 5120
+has_bias     = { type = "bool", default = false }        # SigLIP and the suffix MLPs
+has_residual = { type = "bool", default = false }        # o_proj / down_proj / out_proj / fc2 + the residual add
+act_out      = { type = "int", choices = [0, 1, 2, 3], default = 0 }   # 0 none, 1 silu, 2 gelu_tanh, 3 relu
+gated        = { type = "bool", default = false }        # a = silu(g) * u from gu (SwiGLU down_proj)
+cm_out       = { type = "bool", default = false }        # yc ["out", "tokens"]: no seed, no act_out
+agg_last     = { type = "int", choices = [-1, 0, 1], default = -1 }    # last output tile by AGG: -1 by cost
+
+[derived]
+ct_in    = "ceil(in_features / 128)"
+ct_out   = "ceil(out_features / 128)"
+r_last   = "out_features - 128 * (ct_out - 1)"       # lanes of the last output tile
+agg_auto = "min(1, max(0, in_features + 1 - ct_in * r_last))"   # VE tile in + ct_in + 1 vs AGG ct_in (r + 1) + 1
+agg      = "min(1, max(0, agg_last)) + agg_auto * max(0, -agg_last)"
+n_ve     = "ct_out - agg"
+in_last  = "in_features - 128 * (ct_in - 1)"
+ct_pair  = "halves(ct_in, ct_in - 1)"
+bounds   = "halves((in_last + 65534) % 65536, (r_last + 65534) % 65536)"   # a half reads sign-extended: -1 = 65535
+split    = "halves((n_ve + 65535) % 65536, agg)"
+ylast    = "tokens * ct_out - 1"
+plast    = "tokens * ct_in - 1"                      # gated pass: the last a row
+ax_rows  = "tokens * ct_in + 1"                      # + the silu(g) row
+n_tt     = "ceil(tokens / 128)"
+cm_bounds = "halves((tokens - 128 * (n_tt - 1) + 65533) % 65536, n_tt)"
+cm_stride = "128 * ct_in"
+cm_neg   = "-1 - (out_features - 1) * n_tt"          # negative: selects cm
+ds_all   = "ds(128)"
+seeds00  = "halves(0, 0)"
+seeds10  = "halves(1, 0)"
+seeds01  = "halves(0, 1)"
+seeds11  = "halves(1, 1)"
+modes0   = "halves(act_out, 0)"
+modes1   = "halves(act_out, 1)"
+no_plast = "0"                                       # placeholder: CR8 is named in every case
+
+[inputs.x]
+shape = ["tokens", "in_features"]        # row t * ct_in + j, zero past in
+when = "not gated"
+
+[inputs.gu]
+shape = ["tokens", "256 * ct_in"]        # per token g tile j, u tile j alternating (pack.concat_gate_up)
+when = "gated"
+
+[inputs.w]
+shape = ["out_features", "in_features"]  # torch's Linear weight
+pack = "gemm_weights"                    # pack.py: VE rows (ot, i), AGG rows (it, o); cm: (o, it)
+
+[inputs.b]
+shape = ["out_features"]                 # ceil(out / 128) rows, lane o % 128
+when = "has_bias"
+
+[inputs.r]
+shape = ["tokens", "out_features"]       # y's layout
+when = "has_residual"
+
+[outputs.y]
+shape = ["tokens", "out_features"]       # row t * ct_out + ot, zero past out
+when = "not cm_out"
+
+[outputs.yc]
+shape = ["out_features", "tokens"]       # row o * n_tt + tt, tokens in lanes
+when = "cm_out"
+
+[scratch.ax]
+shape = ["ax_rows", 128]                 # silu(g) * u in x's layout, then the silu(g) row
+when = "gated"
+
+# Placeholders: the one binary names CR4 / CR5 / CR7 in every case, so a case
+# without the tensor binds a 1-row region there that no executed word reads.
+[scratch.no_b]
+shape = [1, 128]
+when = "not has_bias"
+
+[scratch.no_r]
+shape = [1, 128]
+when = "not has_residual"
+
+[scratch.no_gu]
+shape = [1, 128]
+when = "not gated"
+
+[abi]
+x       = { register = "CR2", when = "not gated" }
+ax      = { register = "CR2", when = "gated" }
+w       = "CR3"
+b       = { register = "CR4", when = "has_bias" }
+no_b    = { register = "CR4", when = "not has_bias" }
+r       = { register = "CR5", when = "has_residual" }
+no_r    = { register = "CR5", when = "not has_residual" }
+y       = { register = "CR6", when = "not cm_out" }
+yc      = { register = "CR6", when = "cm_out" }
+gu      = { register = "CR7", when = "gated" }
+no_gu   = { register = "CR7", when = "not gated" }
+plast   = { register = "CR8", when = "gated" }
+no_plast = { register = "CR8", when = "not gated" }
+ct_pair = "CR9"
+bounds  = { register = "CR10", when = "not cm_out" }
+cm_bounds = { register = "CR10", when = "cm_out" }
+split   = { register = "CR11", when = "not cm_out" }
+cm_stride = { register = "CR11", when = "cm_out" }
+ylast   = { register = "CR12", when = "not cm_out" }
+cm_neg  = { register = "CR12", when = "cm_out" }
+seeds00 = { register = "CR13", when = "not has_bias and not has_residual" }
+seeds10 = { register = "CR13", when = "has_bias and not has_residual" }
+seeds01 = { register = "CR13", when = "not has_bias and has_residual" }
+seeds11 = { register = "CR13", when = "has_bias and has_residual" }
+modes0  = { register = "CR14", when = "not gated" }
+modes1  = { register = "CR14", when = "gated" }
+ds_all  = "CR15"
+
+[golden]
+reference = "reference.py:reference"
+tolerance = { fp32 = "FP32_LONG" }       # up to 12288 fp32 ACC.ADD terms a lane, then silu / gelu_tanh
+
+# Every SmolVLA linear shape at 1-3 tokens (the emulator runs ~5k cycles/s;
+# the real token counts are the [benchmark] / nightly points and the
+# README-style table in test_gemm_tm.py's formula).
+[cases.default]                          # VLM o_proj 960 -> 960 + the residual (agg tile: out % 128 = 64)
+tokens = 2
+in_features = 960
+out_features = 960
+has_residual = true
+generator = "gen.py:fan_in"
+
+[cases.vlm]                              # q (960), k / v (320), gate / up (2560), fused qkv (1600)
+tokens = 1
+in_features = 960
+out_features = [320, 1600, 2560]
+generator = "gen.py:fan_in"
+
+[cases.vlm_down]                         # down_proj 2560 -> 960, gated from the gate/up GEMM, + the residual
+tokens = 1
+in_features = 2560
+out_features = 960
+gated = true
+has_residual = true
+generator = "gen.py:gated"
+
+[cases.expert]                           # q 720 -> 960, k / v 720 -> 320, gate / up 720 -> 2048, 720 -> 720 (+ bias)
+tokens = 2
+in_features = 720
+out_features = [960, 320, 2048]
+generator = "gen.py:fan_in"
+
+[cases.expert_o]                         # o_proj 960 -> 720 + the residual
+tokens = 2
+in_features = 960
+out_features = 720
+has_residual = true
+generator = "gen.py:fan_in"
+
+[cases.expert_down]                      # down_proj 2048 -> 720, gated, + the residual
+tokens = 1
+in_features = 2048
+out_features = 720
+gated = true
+has_residual = true
+generator = "gen.py:gated"
+
+[cases.expert_cross_kv]                  # cross-attn k / v 320 -> 320 over the prefix K/V
+tokens = 3
+in_features = 320
+out_features = 320
+generator = "gen.py:fan_in"
+
+[cases.suffix]                           # action_in_proj 32 -> 720, action_time_mlp_out 720 -> 720, action_out_proj 720 -> 32 (bias)
+tokens = 2
+in_features = [32, 720]
+out_features = [720, 32]
+has_bias = true
+generator = "gen.py:fan_in"
+
+[cases.time_mlp_in]                      # action_time_mlp_in 1440 -> 720 + bias, silu
+tokens = 1
+in_features = 1440
+out_features = 720
+has_bias = true
+act_out = 1
+generator = "gen.py:fan_in"
+
+[cases.state_proj]                       # state_proj 32 -> 960 + bias, one token
+tokens = 1
+in_features = 32
+out_features = 960
+has_bias = true
+generator = "gen.py:fan_in"
+
+[cases.siglip_attn]                      # q / k / v 768 -> 768 + bias; out_proj + bias + the residual
+tokens = 2
+in_features = 768
+out_features = 768
+has_bias = true
+has_residual = [false, true]
+generator = "gen.py:fan_in"
+
+[cases.siglip_fc1]                       # fc1 768 -> 3072 + bias, gelu_tanh
+tokens = 1
+in_features = 768
+out_features = 3072
+has_bias = true
+act_out = 2
+generator = "gen.py:fan_in"
+
+[cases.siglip_fc2]                       # fc2 3072 -> 768 + bias + the residual
+tokens = 1
+in_features = 3072
+out_features = 768
+has_bias = true
+has_residual = true
+generator = "gen.py:fan_in"
+
+[cases.connector]                        # modality_projection 12288 -> 960, one token
+tokens = 1
+in_features = 12288
+out_features = 960
+generator = "gen.py:fan_in"
+tier = "nightly"
+
+[cases.seeds_acts]                       # every seed x act_out on the VE + AGG split, 3 tokens, a straddled input tile
+tokens = 3
+in_features = 129
+out_features = 160
+has_bias = [false, true]
+has_residual = [false, true]
+act_out = [0, 1, 2, 3]
+agg_last = 1
+generator = "gen.py:fan_in"
+
+[cases.seeds_ve]                         # the same on the VE-only path
+tokens = 2
+in_features = 129
+out_features = 160
+has_bias = [false, true]
+has_residual = [false, true]
+act_out = [0, 3]
+agg_last = 0
+generator = "gen.py:fan_in"
+
+[cases.edges]                            # one lane, a straddled tile, AGG-only (out <= 128), both paths
+tokens = [1, 2]
+in_features = [2, 129]
+out_features = [1, 129]
+has_bias = true
+act_out = 1
+agg_last = [0, 1]
+generator = "gen.py:fan_in"
+
+[cases.gated_small]                      # the gated pass: 3 tokens, a straddled tile, every seed
+tokens = 3
+in_features = 130
+out_features = 200
+gated = true
+has_bias = [false, true]
+has_residual = [false, true]
+generator = "gen.py:gated"
+
+[cases.cm]                               # channel-major output (K/V): 1 / 2 / 3 token tiles, nt = 1, 2, 128
+tokens = [1, 2, 129, 258]
+in_features = 200
+out_features = 3
+cm_out = true
+generator = "gen.py:fan_in"
+
+[cases.cm_kv]                            # VLM k / v 960 -> 320 channel-major at 2 tokens; gated input too
+tokens = 2
+in_features = 960
+out_features = 320
+cm_out = true
+generator = "gen.py:fan_in"
+
+[cases.cm_gated]
+tokens = 3
+in_features = 130
+out_features = 5
+cm_out = true
+gated = true
+generator = "gen.py:gated"
+
+[cases.full_expert_o]                    # the real shape: expert o_proj 960 -> 720 + residual at 50 tokens
+tokens = 50
+in_features = 960
+out_features = 720
+has_residual = true
+generator = "gen.py:fan_in"
+tier = "nightly"
+
+[cases.full_expert_kv_cm]                # expert self-attn k / v 720 -> 320 channel-major at 50 tokens
+tokens = 50
+in_features = 720
+out_features = 320
+cm_out = true
+generator = "gen.py:fan_in"
+tier = "nightly"
+
+[benchmark]
+per = "tokens"
+points = [
+    { tokens = 50, in_features = 960, out_features = 720, has_residual = true },
+    { tokens = 50, in_features = 720, out_features = 320 },
+    { tokens = 50, in_features = 720, out_features = 32, has_residual = false, has_bias = true },
+    { tokens = 50, in_features = 32, out_features = 720, has_residual = false, has_bias = true },
+]

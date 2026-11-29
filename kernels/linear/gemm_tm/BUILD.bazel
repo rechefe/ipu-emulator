@@ -1,0 +1,3 @@
+load("//kernels:defs.bzl", "ipu_kernel")
+
+ipu_kernel(shard_count = 4)
