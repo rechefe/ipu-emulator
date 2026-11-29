@@ -877,9 +877,9 @@ Tolerance tiers: `FP32_LONG` for `pointnet_layer`, `EXACT` for `maxpool_points`.
   `lq` at most 2048 and `lk` at most 4096.
 - **Partially masked rows.** A fully masked row softmaxes to uniform, as
   torch's `finfo.min` fill does, but a partially masked row whose real
-  (unmasked) scores are all below about -87 does not match torch's eager
-  attention (the finite `-1e30` mask bias is not flushed out of the sum
-  relative to such scores). Real SmolVLA scores are far above that; keep it
+  (unmasked) scores are all below about -87 is not guaranteed to match
+  torch's eager attention (reported by the kernel's author; the cause is not
+  yet pinned down by a test). Real SmolVLA scores are far above that; keep it
   in mind for synthetic inputs.
 - **Next optimisation targets, by absolute cycle gap to SOL** (per action
   chunk): SigLIP q / k / v about 22 M cycles (the `cm_out` K and V), SigLIP
