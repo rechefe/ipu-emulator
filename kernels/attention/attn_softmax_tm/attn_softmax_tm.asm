@@ -1,5 +1,5 @@
 {#- ==========================================================================
-    attn_softmax_tm.asm -- row softmax of attention scores over the keys: p[u, :] = 2^(c (s[u, :] - max)) / SUM 2^(c (s[u, :] - max)), c = scale * log2(e), FP32.
+    attn_softmax_tm.asm -- attention softmax numerators and reciprocal sums over the keys: e[u, :] = 2^(c (s[u, :] - max)), rv[u] = 1 / SUM e[u, :], c = scale * log2(e), FP32.
 
     The softmax of attn_scores_tm's output, for attn_v_tm. One row u = (h, i)
     of lk keys is T = ceil(lk / 128) chunks; the rows come in query pairs
@@ -9,26 +9,38 @@
     pass scale * log2(e), 0.125 * log2(e) for head_dim 64) folds the
     attention scale into the exp, so the scores kernel needs no scale pass.
 
-    Per batch of up to 128 rows (64 pairs: one R_ACC lane per row), four
-    passes, each walking the batch's rows in XMEM order (one load a word,
-    one word ahead, R_CYCLIC slots 0 / 128 for the m = 0 / 1 rows):
+    Per batch of up to 128 rows of ONE head (64 query pairs: one R_ACC lane
+    per row), three passes, each walking the batch's rows in XMEM order (one
+    load a word, one word ahead, R_CYCLIC slots 0 / 128 for the m = 0 / 1
+    rows):
       max   MULT s * 1.0, AGG.MAX(.FIRST on chunk 0) into lane u; the last
             chunk with DS(tail) (lanes past lk ignored)        -> maxv row
       exp   MULT s * c, ACC.ADD.FIRST; MULT.EE max[u] * c, ACC.SUB;
             ACTIVATE exp2, the last chunk with DS(tail): its lanes past lk
-            are stored 0                                       -> p rows
-      sum   MULT p * 1.0, AGG.SUM(.FIRST)                       -> rv = 1 / sum
-      norm  MULT.RC.VE p * rv[u], ACTIVATE                      -> p rows
-    5 MULT words a chunk (the exp needs two: there is no 3-operand
-    multiply-add), at the MULT floor in every pass. A row whose keys are all
-    masked (-1e30, finite) softmaxes to uniform, as torch's finfo.min fill
-    does. Cycles (pinned by test_attn_softmax_tm.py): 10 * pairs * T + 3 +
-    batches * (15, or 11 when T = 1) + pairs // 64, batches = ceil(pairs /
-    64): 5 words a (row, tile).
+            are stored 0                                       -> e rows
+      sum   R_ACC = 0 (in the priming word), MULT e * 1.0, AGG.SUM(.FIRST)
+                                                               -> rv row = 1 / sum
+    The normalisation is NOT applied: attn_v_tm scales its output rows by
+    rv (its re-pack multiply was a 1.0 already). rv row h * nbh + q // 64
+    (nbh = ceil(np / 64)), lane 2 (q % 64) + m holds 1 / sum of row (h, 2 q
+    + m); the lanes past a head's last batch are 0. Batches never straddle
+    two heads, so the re-pack's two heads (2 j, 2 j + 1) cross an rv row at
+    the same query.
+    4 MULT words a chunk (the exp needs two: there is no vector-scalar add),
+    at the MULT floor in every pass. The max is the true row max over the lk
+    keys: every e <= 1, the row's largest e = 1, so exp2 never overflows and
+    a row of very negative scores (-1e4, -1e29) still sums to >= 1. A row
+    whose keys are all masked (-1e30, finite) is uniform, as torch's
+    finfo.min fill gives. Precision: e is 2^(c s - c max) formed in fp32 as
+    c s + (-c max), so its relative error is ~ ulp(c |max|) ln 2: ~1e-5 for
+    scores of O(100), 6e-5 at |s| = 1e4 (the very_negative case). Cycles
+    (pinned by test_attn_softmax_tm.py): 8 * pairs * T + 4 + per batch 12
+    (T = 1: 9) + per full 64-pair batch 1 + per head 2, batches = heads *
+    ceil(np / 64).
 
-    ABI: s CR2, p CR3, maxv CR4, rv CR5, exp2_scale CR6, CR7 = (T - 1 | T -
-    2), pairs CR8, brows = 128 T CR9, CR10 = (ds(tail) | ds(min(lk, 128))),
-    cap = 64 CR11, CR15 = (ds(128) | qf).
+    ABI: s CR2, e CR3, maxv CR4, rv CR5, exp2_scale CR6, CR7 = (T - 1 | T -
+    2), np CR8, heads CR9, CR10 = (ds(tail) | ds(min(lk, 128))), cap = 64
+    CR11, CR15 = (ds(128) | qf).
 ========================================================================== -#}
 {%- set DS = "CR15.L" %}
 {%- set QF = "CR15.H" %}
@@ -48,6 +60,8 @@
 {%- set b0 = "LR8" %}
 {%- set rem = "LR9" %}
 {%- set nbp = "LR10" %}
+{%- set rvp = "LR11" %}
+{%- set hc = "LR12" %}
 
 {#- One reduction word: row m of a pair (slot 0 / 128), AGG `agg` with DS `ds`. -#}
 {%- macro red(m, tab, agg, ds, lr, cond) %}
@@ -58,8 +72,8 @@
 {%- endmacro %}
 
 {#- A reduction pass (max or sum) over the batch: first / middle / last chunk. -#}
-{%- macro reduce(name, tab, op, dslast) %}
-{{- prime(tab, "BZ " ~ TM1 ~ " " ~ name ~ "_one") }}
+{%- macro reduce(name, tab, op, dslast, zero) %}
+{{- prime(tab, "BZ " ~ TM1 ~ " " ~ name ~ "_one", zero) }}
 {{ name }}_f:
 {{ red(0, tab, op ~ ".FIRST", DS, "ADD " ~ s1 ~ " " ~ s0 ~ " CR1 ;", "") }}
 {{ red(1, tab, op ~ ".FIRST", DS, "", "BZ " ~ TM2 ~ " " ~ name ~ "_l") }}
@@ -83,25 +97,20 @@
     MULT.RC.VE {{ S128 if m else ZERO }} {{ CC }} 0 {{ ZERO }} {{ DS }} {{ QF }} ; ACC.ADD.FIRST ;;
     ADD {{ wp }} {{ wp }} CR1 ; {{ lry }}
     MULT.EE {{ s1 if m else s0 }} {{ CC }} 0 {{ ZERO }} {{ DS }} {{ QF }} ; ACC.SUB ;
-    ACTIVATE.EXACT exp2 {{ ds }} {{ cr.p }} {{ wp }} {{ ("; " ~ cond) if cond else "" }} ;;
-{%- endmacro %}
-
-{#- One normalize word. -#}
-{%- macro nm(m, lr, cond) %}
-    ADD {{ rp }} {{ rp }} CR1 ; ADD {{ wp }} {{ wp }} CR1 ; {{ lr }}
-    LD.MULT.CYCLIC {{ rp }} {{ cr.p }} {{ ZERO if m else S128 }} ;
-    MULT.RC.VE {{ S128 if m else ZERO }} {{ s1 if m else s0 }} 0 {{ ZERO }} {{ DS }} {{ QF }} ; ACC.ADD.FIRST ;
-    ACTIVATE.EXACT identity {{ DS }} {{ cr.p }} {{ wp }} {{ ("; " ~ cond) if cond else "" }} ;;
+    ACTIVATE.EXACT exp2 {{ ds }} {{ cr.e }} {{ wp }} {{ ("; " ~ cond) if cond else "" }} ;;
 {%- endmacro %}
 
 {#- The batch's first row into slot 0, the row pointer at it, s0 = 0. -#}
-{%- macro prime(tab, cond="") %}
+{%- macro prime(tab, cond="", zero=false) %}
     ADD {{ rp }} {{ b0 }} CR0 ; SET {{ s0 }} CR0 ; SET {{ kt }} CR0 ;
-    LD.MULT.CYCLIC {{ rp }} {{ tab }} {{ ZERO }} {{ ("; " ~ cond) if cond else "" }} ;;
+    LD.MULT.CYCLIC {{ rp }} {{ tab }} {{ ZERO }}
+{%- if zero %} ; MULT.RC.VE {{ ZERO }} CR0 0 {{ ZERO }} {{ DS }} {{ QF }} ; ACC.ADD.FIRST{% endif %}
+{%- if cond %} ; {{ cond }}{% endif %} ;;
 {%- endmacro %}
 
     SET {{ ZERO }} CR0 ; SET {{ S128 }} CR0 ; SET {{ b0 }} CR0 ;;
-    INC {{ S128 }} 128 ; SET {{ rem }} {{ cr.pairs }} ;;
+    INC {{ S128 }} 128 ; SET {{ rem }} {{ cr.np }} ; SET {{ rvp }} CR0 ;;
+    SET {{ hc }} CR0 ; DEC {{ rvp }} 1 ;;
 
 batch:
     SET {{ nbp }} {{ rem }} ;
@@ -110,7 +119,7 @@ batch:
 batch_size:
     ADD {{ lims }} {{ nbp }} {{ nbp }} ;;
     DEC {{ lims }} 1 ;;
-{{ reduce("mx", cr.s, "AGG.MAX", DST) }}
+{{ reduce("mx", cr.s, "AGG.MAX", DST, false) }}
     ACTIVATE.EXACT identity {{ DS }} {{ cr.maxv }} {{ ZERO }} ;
 {{- prime(cr.s) }}
     LD.MULT R0 {{ ZERO }} {{ cr.maxv }} ; SUB {{ wp }} {{ b0 }} CR1 ;
@@ -125,21 +134,10 @@ ex_l:
 {{ ex(0, DST, "ADD " ~ s1 ~ " " ~ s0 ~ " CR1 ;", "", "") }}
 {{ ex(1, DST, "INC " ~ s0 ~ " 2 ;", "", "BLT.S " ~ s1 ~ " " ~ lims ~ " ex_l") }}
 ex_done:
-{{ reduce("sm", cr.p, "AGG.SUM", DS) }}
-    ACTIVATE.EXACT reciprocal {{ DS }} {{ cr.rv }} {{ ZERO }} ;
-{{- prime(cr.p) }}
-    LD.MULT R0 {{ ZERO }} {{ cr.rv }} ; SUB {{ wp }} {{ b0 }} CR1 ;
-    BZ {{ TM1 }} nm_l ;;
-nm_m:
-{{ nm(0, "ADD " ~ s1 ~ " " ~ s0 ~ " CR1 ;", "") }}
-{{ nm(1, "INC " ~ kt ~ " 1 ;", "BLT.S " ~ kt ~ " " ~ TM2 ~ " nm_m") }}
-{{ nm(0, "SET " ~ kt ~ " CR0 ;", "") }}
-{{ nm(1, "INC " ~ s0 ~ " 2 ;", "BLT.S " ~ s1 ~ " " ~ lims ~ " nm_m") }}
-    B nm_done ;;
-nm_l:
-{{ nm(0, "ADD " ~ s1 ~ " " ~ s0 ~ " CR1 ;", "") }}
-{{ nm(1, "INC " ~ s0 ~ " 2 ;", "BLT.S " ~ s1 ~ " " ~ lims ~ " nm_l") }}
-nm_done:
-    ADD {{ b0 }} {{ b0 }} {{ cr.brows }} ; SUB {{ rem }} {{ rem }} {{ nbp }} ;;
+{{ reduce("sm", cr.e, "AGG.SUM", DS, true) }}
+    ACTIVATE.EXACT reciprocal {{ DS }} {{ cr.rv }} {{ rvp }} ;
+    ADD {{ b0 }} {{ rp }} CR0 ; SUB {{ rem }} {{ rem }} {{ nbp }} ; INC {{ rvp }} 1 ;;
     BLT.S {{ ZERO }} {{ rem }} batch ;;
+    INC {{ hc }} 1 ; SET {{ rem }} {{ cr.np }} ;;
+    BLT.S {{ hc }} {{ cr.heads }} batch ;;
     HALT ;;

@@ -1,7 +1,8 @@
 # attn_softmax_tm: the softmax over the keys of attn_scores_tm's
-# pair-interleaved score rows, scale folded into the exp: p = softmax(scale *
-# s) with exp2_scale = scale * log2(e). FP32, one binary for every shape
-# (attn_softmax_tm.asm).
+# pair-interleaved score rows, scale folded into the exp, the normalisation
+# left to attn_v_tm: e = 2^(exp2_scale * (s - max)), rv = 1 / SUM e, so
+# softmax(scale * s) = e * rv with exp2_scale = scale * log2(e). FP32, one
+# binary for every shape (attn_softmax_tm.asm).
 [kernel]
 op = "attn_softmax_tm"
 formats = ["fp32"]                         # exp2 / reciprocal ACTIVATE.EXACT
@@ -18,9 +19,8 @@ mask_kind  = { type = "str", choices = ["prefix", "self", "cross", "random"], de
 [derived]
 ktiles = "ceil(lk / 128)"
 np     = "ceil(lq / 2)"
-pairs  = "heads * np"                      # query pairs = rows / 2
+nbh    = "ceil(np / 64)"                   # batches (rv rows) a head
 tt     = "halves(ktiles - 1, max(0, ktiles - 2))"
-brows  = "128 * ktiles"                    # XMEM rows of a 64-pair batch
 dst    = "halves(ds(lk - 128 * (ktiles - 1)), ds(min(lk, 128)))"
 cap    = "64"
 ds_qf  = "halves(ds(128), case_qf)"
@@ -28,24 +28,24 @@ ds_qf  = "halves(ds(128), case_qf)"
 [inputs.s]
 shape = ["heads * np * ktiles * 2", 128]   # row ((h * np + p) * ktiles + kt) * 2 + m
 
-[outputs.p]
-shape = ["heads * np * ktiles * 2", 128]   # s's layout, zero past lk
+[outputs.e]
+shape = ["heads * np * ktiles * 2", 128]   # s's layout, 2^(c (s - max)), zero past lk
+
+[outputs.rv]
+shape = ["heads * nbh", 128]               # row h * nbh + q // 64, lane 2 (q % 64) + m: 1 / sum
 
 [scratch.maxv]
 shape = [1, 128]
 
-[scratch.rv]
-shape = [1, 128]
-
 [abi]
 s          = "CR2"
-p          = "CR3"
+e          = "CR3"
 maxv       = "CR4"
 rv         = "CR5"
 exp2_scale = "CR6"
 tt         = "CR7"
-pairs      = "CR8"
-brows      = "CR9"
+np         = "CR8"
+heads      = "CR9"
 dst        = "CR10"
 cap        = "CR11"
 ds_qf      = "CR15"
@@ -80,11 +80,19 @@ lq = [1, 7, 130]
 lk = [1, 100, 128, 129, 300]
 generator = "gen.py:scores"
 
-[cases.full_batches]                       # 128 pairs: two full 64-pair batches
+[cases.full_batches]                       # 64 / 65 / 128 pairs a head: full batches, a 1-pair batch
 heads = 2
-lq = 128
+lq = [128, 130, 256]
 lk = 100
 generator = "gen.py:scores"
+
+[cases.very_negative]                      # real scores ~ -1e4 next to masked keys: the max is the real one
+heads = 1
+lq = 6
+lk = 150
+spread = 1.0
+mask_kind = "cross"
+generator = "gen.py:negative_scores"
 
 [cases.large_logits]                       # spread 200: exp2 would overflow without the max
 heads = 1

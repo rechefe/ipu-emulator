@@ -1,5 +1,6 @@
-# attn_v_tm: token-major attention output o[i, 64 h + c] = SUM_s p[h, i, s]
-# v^T[(h // group, c), s], FP32: P from attn_softmax_tm (pair-interleaved),
+# attn_v_tm: token-major attention output o[i, 64 h + c] = rv[h, i] SUM_s
+# e[h, i, s] v^T[(h // group, c), s], FP32: e and rv (the softmax's
+# numerators and reciprocal sums) from attn_softmax_tm (pair-interleaved),
 # V^T channel-major (gemm_tm cm_out), O token-major for o_proj. One binary for
 # every shape (attn_v_tm.asm).
 [kernel]
@@ -20,17 +21,20 @@ ktiles = "ceil(lk / 128)"
 np     = "ceil(lq / 2)"
 to     = "ceil(heads / 2)"                  # O row tiles a token
 tb     = "halves(ktiles, 61)"
-ck     = "halves(64, kv_heads - 1)"
-vstep  = "1 - 63 * ktiles"                  # V^T row: channel 63 of tile kt -> channel 0 of tile kt + 1
-c64t   = "64 * ktiles"
+ck     = "halves(64 * ktiles, kv_heads - 1)"   # V^T rows of a KV head
+nbh    = "ceil(np / 64)"                    # rv rows a head
+vs     = "halves(63 * ktiles - 1, nbh)"     # V^T row: channel 63 of tile kt -> channel 0 of tile kt + 1
 gh     = "halves(group * np, heads % 2)"
 ot     = "halves(2 * to, to)"
 qn     = "halves(lq // 2, np)"
 jo     = "halves(heads // 2, lq % 2)"
 ds_qf  = "halves(ds(128), case_qf)"
 
-[inputs.p]
+[inputs.e]
 shape = ["heads * np * ktiles * 2", 128]    # row ((h * np + q) * ktiles + kt) * 2 + m
+
+[inputs.rv]
+shape = ["heads * nbh", 128]                # row h * nbh + q // 64, lane 2 (q % 64) + m
 
 [inputs.v]
 shape = ["kv_heads * head_dim", "lk"]       # row (64 g + c) * ktiles + kt
@@ -46,15 +50,15 @@ shape = [1, 128]
 bytes = "gen.py:lane_masks"
 
 [abi]
-p      = "CR2"
+e      = "CR2"
 v      = "CR3"
 o      = "CR4"
 st     = "CR5"
 lanes  = "CR6"
 tb     = "CR7"
 ck     = "CR8"
-vstep  = "CR9"
-c64t   = "CR10"
+vs     = "CR9"
+rv     = "CR10"
 gh     = "CR11"
 ot     = "CR12"
 qn     = "CR13"
@@ -91,6 +95,13 @@ heads = [1, 2, 3, 4, 5, 15]
 kv_heads = 1
 lq = 5
 lk = 130
+generator = "gen.py:pv"
+
+[cases.long]                               # 130 query pairs: three rv blocks a head, odd lq
+heads = 3
+kv_heads = 1
+lq = 259
+lk = 20
 generator = "gen.py:pv"
 
 [cases.gqa]

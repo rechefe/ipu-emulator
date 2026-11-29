@@ -9,4 +9,5 @@ _GEN = importlib.util.module_from_spec(_SPEC)
 _SPEC.loader.exec_module(_GEN)
 
 scores = _GEN.scores
+negative_scores = _GEN.negative_scores
 pv = _GEN.pv

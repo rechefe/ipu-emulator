@@ -102,12 +102,14 @@ def run_chain(q, k, v, keep, heads, kv):
     out = chain.run(
         load_manifest(HERE / "attn_v_tm"),
         dims,
-        {"p": soft.resident["p"], "v": GEN.to_cm(v)},
+        {"e": soft.resident["e"], "rv": soft.resident["rv"], "v": GEN.to_cm(v)},
         check=True,
     )
     assert out.result.passed, out.result.describe()
     cycles = (scores.result.cycles, soft.result.cycles, out.result.cycles)
-    p = GEN.from_pairs(np.asarray(soft.result.outputs["p"]), heads, lq, lk)
+    e = GEN.from_pairs(np.asarray(soft.result.outputs["e"]), heads, lq, lk)
+    rv = np.asarray(soft.result.outputs["rv"]).reshape(heads, -1)[:, :lq]
+    p = e * rv[..., None]  # the probabilities attn_v_tm applies
     return np.asarray(out.result.outputs["o"], np.float64), p, cycles
 
 
@@ -145,22 +147,24 @@ def test_the_chain_matches_eager_attention(name):
 
 
 #: The four SmolVLA attention calls at full size: (heads, kv, lq, lk, masked),
-#: and gqa_scores + gqa_attn_v measured at the same shape (benchmark points,
-#: softmax_columns not included) -- SigLIP from their header formulas.
+#: gqa_scores + gqa_attn_v measured at the same shape (benchmark points,
+#: softmax_columns not included; SigLIP from their header formulas), and this
+#: chain's total at commit 79c2bab3 (5-word softmax with its own norm pass).
 FULL = {
-    "siglip (x12 x3)": (12, 12, 1024, 1024, False, 6_506_496 + 6_346_961),
-    "vlm prefix (x16)": (15, 5, 241, 241, True, 477_925 + 468_565),
-    "expert self (x80)": (15, 5, 50, 291, True, 195_131 + 189_839),
-    "expert cross (x80)": (15, 5, 50, 241, True, 161_781 + 157_199),
+    "siglip (x12 x3)": (12, 12, 1024, 1024, False, 6_506_496 + 6_346_961, 13_100_723),
+    "vlm prefix (x16)": (15, 5, 241, 241, True, 477_925 + 468_565, 978_933),
+    "expert self (x80)": (15, 5, 50, 291, True, 195_131 + 189_839, 303_304),
+    "expert cross (x80)": (15, 5, 50, 241, True, 161_781 + 157_199, 202_804),
 }
 
 
 def table():
     rows = []
-    for name, (heads, kv, lq, lk, masked, cm) in FULL.items():
+    for name, (heads, kv, lq, lk, masked, cm, before) in FULL.items():
         s, p, v = CYC_S(heads, kv, lq, lk, masked), CYC_P(heads, lq, lk), CYC_V(heads, kv, lq, lk)
         sol = heads * lq * lk * D * 2 / 128
-        rows.append((name, s, p, v, s + p + v, sol, sol / (s + p + v), sol / cm))
+        tot = s + p + v
+        rows.append((name, s, p, v, tot, sol, sol / tot, sol / cm, tot - before))
     return rows
 
 
@@ -169,11 +173,14 @@ def test_full_size_table():
     the prefix within the softmax's cost; every shape at its tile floor."""
     rows = {r[0]: r for r in table()}
     util = {name: r[6] for name, r in rows.items()}
-    assert util["siglip (x12 x3)"] > 0.95
+    assert util["siglip (x12 x3)"] > 0.965
     assert util["vlm prefix (x16)"] > 0.88
     assert util["expert cross (x80)"] > 0.88
     assert util["expert self (x80)"] > 0.71
     assert rows["expert self (x80)"][7] < 0.6 < util["expert self (x80)"]
-    print("| call | scores | softmax | P.V | total | SOL | util | channel-major (no softmax) |")
-    for name, s, p, v, tot, sol, u, ucm in table():
-        print(f"| {name} | {s} | {p} | {v} | {tot} | {sol:.0f} | {u:.1%} | {ucm:.1%} |")
+    assert all(r[8] < 0 for r in rows.values()), "slower than the committed chain"
+    print("| call | scores | softmax | P.V | total | SOL | util | vs 79c2bab3 | channel-major |")
+    for name, s, p, v, tot, sol, u, ucm, delta in table():
+        print(
+            f"| {name} | {s} | {p} | {v} | {tot} | {sol:.0f} | {u:.1%} | {delta:+d} | {ucm:.1%} |"
+        )
