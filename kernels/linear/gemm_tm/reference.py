@@ -28,14 +28,20 @@ def reference(
     """``y = act_out(r + a @ w.T + b)``, torch's Linear on token rows, ``w``
     ``[out, in]`` as torch holds it; ``a = x``, or ``silu(g) * u`` from ``gu``
     (gated); ``b`` / ``r`` only when the case has them (``rest`` also holds
-    the other parameters). ``cm_out`` returns ``yc = y.T`` (no seed, no act)."""
+    the other parameters). ``cm_out`` returns ``yc [out, lk]`` = ``y.T`` in
+    keys ``key_offset .. + tokens - 1``, 0 elsewhere (a fresh region; with
+    ``cache_write`` those keys are the region's earlier contents)."""
     gu, b, r = rest.get("gu"), rest.get("b"), rest.get("r")
     a = rest["x"] if gu is None else gated_input(gu, in_features)
     y = F.linear(a, w, b)
     if r is not None:
         y = y + r
     if cm_out:
-        if b is not None or r is not None or act_out:
-            raise ValueError("gemm_tm: cm_out has no bias, residual or act_out")
-        return {"yc": y.T.contiguous()}
+        if r is not None or act_out:
+            raise ValueError("gemm_tm: cm_out has no residual or act_out")
+        tokens, k0 = int(rest["tokens"]), int(rest["key_offset"])
+        lk = int(rest["cache_keys"]) or tokens
+        yc = torch.zeros((y.shape[1], lk), dtype=y.dtype)
+        yc[:, k0 : k0 + tokens] = y.T
+        return {"yc": yc}
     return {"y": ACTS[act_out](y)}

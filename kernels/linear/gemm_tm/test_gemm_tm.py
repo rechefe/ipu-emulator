@@ -72,12 +72,7 @@ def expected_cycles(p):
     rows = tokens * ct_in
     pre = 3 * (rows + 1) if p["gated"] else 0
     if p["cm_out"]:
-        n_tt = _tiles(tokens)
-        body = 0
-        for tt in range(n_tt):
-            nt = min(LANES, tokens - LANES * tt)
-            body += 4 + out + out * ct_in * (nt + 1)
-        return 9 + pre + body
+        return pre + cm_cycles(p)
     agg = agg_of(inp, out, p["agg_last"])
     n_ve = ct_out - agg
     r = out - LANES * n_ve
@@ -87,6 +82,23 @@ def expected_cycles(p):
     return 9 + pre + p["act_out"] + tokens * token
 
 
+def cm_cycles(p):
+    """cm_out without the gated pass: start, dispatch, per key tile the window
+    touches 6 + [first] + [last] + out (ct_in (nt + 1) + 1 + c0) words (c0 =
+    the seed row's load: bias or cache), the end."""
+    out, ct_in = p["out_features"], _tiles(p["in_features"])
+    tokens, s = p["tokens"], p.get("key_offset", 0) % LANES
+    sel = 1 if p["has_bias"] else (2 if p.get("cache_write") else 0)
+    c0 = int(sel > 0)
+    n_kw = _tiles(s + tokens)
+    body, t = 0, 0
+    for w in range(n_kw):
+        nt = min(LANES - (s if w == 0 else 0), tokens - t)
+        t += nt
+        body += 6 + out * (ct_in * (nt + 1) + 1 + c0)
+    return 11 + sel + body
+
+
 def floor_cycles(p):
     """MACs / 128: the speed of light."""
     return p["tokens"] * p["in_features"] * p["out_features"] / LANES
@@ -94,6 +106,7 @@ def floor_cycles(p):
 
 def _params(**kw):
     base = dict(has_bias=False, has_residual=False, act_out=0, gated=False, cm_out=False)
+    base.update(cache_write=False, cache_keys=0, key_offset=0)
     base["agg_last"] = -1
     base.update(kw)
     return base
@@ -421,3 +434,29 @@ def test_concat_gate_up_writes_the_gated_layout():
     np.testing.assert_allclose(g, x @ wg.T)
     np.testing.assert_allclose(u, x @ wu.T)
     assert np.all(gu.reshape(4, 2, 2, LANES)[:, 1, :, inter - LANES :] == 0)  # lanes past inter
+
+
+def test_folding_the_kv_bias_leaves_attention_unchanged():
+    """SigLIP's K / V without bias (cm_out at its cheapest) and fold_kv_bias
+    give the same attention output as torch's biased q / k / v / out_proj."""
+    rng = np.random.default_rng(3)
+    t, d, hd = 9, 128, 64
+    x = rng.standard_normal((t, d))
+    wq, wk, wv, wo = (rng.uniform(-0.2, 0.2, (d, d)) for _ in range(4))
+    bq, bk, bv, bo = (rng.uniform(-0.5, 0.5, d) for _ in range(4))
+
+    def attn(bk_, bv_, bo_):
+        q, k, v = x @ wq.T + bq, x @ wk.T + bk_, x @ wv.T + bv_
+        out = np.zeros((t, d))
+        for h in range(d // hd):
+            c = slice(h * hd, (h + 1) * hd)
+            s = q[:, c] @ k[:, c].T / np.sqrt(hd)
+            p = np.exp(s - s.max(1, keepdims=True))
+            out[:, c] = (p / p.sum(1, keepdims=True)) @ v[:, c]
+        return out @ wo.T + bo_
+
+    zero = np.zeros(d)
+    np.testing.assert_allclose(
+        attn(zero, zero, pack.fold_kv_bias(bv, wo, bo)), attn(bk, bv, bo), atol=1e-12
+    )
+    assert not np.allclose(attn(zero, zero, bo), attn(bk, bv, bo), atol=1e-6)
