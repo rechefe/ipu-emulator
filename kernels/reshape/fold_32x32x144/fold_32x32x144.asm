@@ -111,18 +111,17 @@
     That is simpler than 8 per-stripe destination-base CRs, which would not
     fit in the few free CRs left.
 
-    ABI: kernel.toml's [abi] binds the CRs and LRs below.
+    ABI: kernel.toml's [abi] binds the CRs below.
       CR2, CR3     source table [0,1,2,3] / [4,5,6,7]
       CR4, CR5     TL's destination table [0,2,4,6] / [8,10,12,14]
       CR8          the ones row (R_CYCLIC's 1.0 multiplier)
-      CR9..CR12    streams TL, TR, BL, BR of x
+      CR9          x (stream TL; the other streams are LR7 = LR6 + k * CR10 rows on)
+      CR10         c * tg: rows per stream of x
       CR13         y (stripe 0's base; every stripe's row is CR13 + LR8)
-      LR7          source row stride per channel (2: tg0, tg1)
-      LR9          destination row stride per channel (1)
-      LR11         the channel loop's bound (144)
+      CR7          source row stride per channel (2: tg0, tg1)
+      CR6          the channel loop's bound (144)
     LR0 (R_CYCLIC slot 0), LR6 (source row offset = ch*2 + tg), LR8
-    (destination row offset) and LR10 (channel counter) start at 0, as kernel.toml's [abi]
-    binds them (slot0, src_row, dst_row, channel); LR6 and LR10 are SET again at every later stripe.
+    (destination row offset) and LR10 (channel counter) are set by the program's first words (the row strides are the hardwired CR1); LR6 and LR10 are SET again at every later stripe.
     CR0 (0) and CR1 (1) are hardwired: CR1 is the channel loop's increment,
     and both are deliberately reused as LR6's restart value (tg 0 or 1) and
     CR0 as LR10's.
@@ -154,12 +153,15 @@
 ========================================================================== -#}
 
 {% set groups = [
-     ("TL", 0, "CR9", "CR10"),
-     ("TR", 1, "CR10", "CR11"),
-     ("BL", 32, "CR11", "CR12"),
-     ("BR", 33, "CR12", "CR9"),
+     ("TL", 0),
+     ("TR", 1),
+     ("BL", 32),
+     ("BR", 33),
    ] %}
 
+    SET                 LR0 CR0;                # R_CYCLIC slot 0, source and destination row offsets
+    SET                 LR6 CR0;
+    SET                 LR8 CR0;
     LD.MULT.CYCLIC LR0 CR8 LR0;;       # r_cyclic[0..127] = 1.0
 
 {% for stripe in range(8) %}
@@ -176,6 +178,8 @@
     # (see the "PER-STRIPE DESTINATION ROW" header note).
     SET                 LR10 CR0;;
     SET                 LR6 {{ tg_reset_cr }};;
+{%- else %}
+    SET                 LR10 CR0;               # the first stripe's channel counter
 {%- endif %}
     # (Re-)prime: stream TL row of this stripe's ch 0. Required at every
     # stripe boundary because lr6 just reset -- the cycle-start contract
@@ -187,7 +191,6 @@
 {% for g in groups %}
 {%- set name = g[0] %}
 {%- set dest_base = g[1] %}
-{%- set next_cr = g[3] %}
     # -- Stream {{ name }}: dest table = TL base{% if dest_base != 0 %} + {{ dest_base }}{% endif %} --------------------------------
     SET                 LR2 CR2;
     SET                 LR3 CR3;;           # source table <- [0,1,2,3,4,5,6,7]
@@ -203,9 +206,14 @@
     # lr6 (src offset) must advance BEFORE the load that uses next channel's
     # offset: LR sub-slots run ahead of LOAD within a word (same hazard
     # fold_16x16x192 documents for its lr6), so this ADD gets its own word.
-    ADD                 LR6 LR6 LR7;;       # src offset: next channel (+2 rows: tg0,tg1)
+    ADD                 LR6 LR6 CR7;;       # src offset: next channel (+2 rows: tg0,tg1)
 {%- endif %}
-    LD.MULT R0 LR6 {{ next_cr }};
+{%- if loop.index0 == 3 %}
+    LD.MULT R0 LR6 CR9;
+{%- else %}
+    ADD                 LR7 {{ "LR6" if loop.index0 == 0 else "LR7" }} {{ cr.phase_rows }};
+    LD.MULT R0 LR7 CR9;
+{%- endif %}
     MULT.RC.VV LR0 R0 0 LR0 CR15.L {{ cr.qf }}.L;;          # multiply {{ name }} row (prefetch next stream)
     ACC.RESHAPE LRD2 LRD4 0;;               # call0: src[{{ src_base }}..{{ src_base+7 }}] -> dest[{{ dest_base }},{{ dest_base+2 }},..,{{ dest_base+14 }}]
     ADDBI               LRD2 8;
@@ -221,9 +229,9 @@
     ACTIVATE.EXACT identity CR15.L CR13 LR8;; # stripe {{ stripe }} <- DST_BASE_ROW + (stripe*144 + ch)
 
     # -- Advance pointers; loop within this stripe --------------------------
-    ADD                 LR8 LR8 LR9;;       # dst offset: next row (running across the whole kernel)
+    ADD                 LR8 LR8 CR1;;       # dst offset: next row (running across the whole kernel)
     ADD                 LR10 LR10 CR1;;
-    BLT.S                 LR10 LR11 1b;;                  # loop while ch < 144
+    BLT.S                 LR10 {{ cr.c }} 1b;;                  # loop while ch < 144
 {% endfor %}
 
 end:

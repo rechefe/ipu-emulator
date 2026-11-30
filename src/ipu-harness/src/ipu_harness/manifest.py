@@ -20,6 +20,15 @@ Schema
     ``cost``: what routing (E06-16) minimises among the kernels that accept a
     query: a number (negative to prefer a kernel), or an expression in the shape grammar over
     integer parameter and derived names; default 0.
+    ``tables`` (``"file.py:fn"``): the ``[tables]`` declarations from Python,
+    for a kernel whose formulas the shape grammar cannot say: ``fn(plan)``
+    returns ``{tensor: {key: value}}`` with ``[tables]``'s keys, evaluated;
+    not with ``[tables]``.
+    ``keeps_mask`` (bool, default false): the program reads the R_MASK the
+    kernel before it left. By default every kernel starts with R_MASK all ones
+    (every lane on) and every other register undefined (the harness fills
+    them with seeded garbage); a kernel that relies on a carried-over mask
+    must declare it, and the host must launch it so (OQ-50).
 
 ``[params.<name>]`` (or ``<name> = { ... }`` under ``[params]``)
     ``type`` (required): ``int``, ``float``, ``bool`` or ``str``. ``min`` and
@@ -62,13 +71,16 @@ Schema
     mode (E06-08); ``lo`` may equal ``hi`` (a constant input).
 
 ``[abi]``
-    ``<name> = "CR2"`` .. ``"CR15"``, or ``"LR0"`` .. ``"LR15"`` (a preset, E06-06).
+    ``<name> = "CR2"`` .. ``"CR15"``. An LR cannot be bound: LRs start as
+    garbage and the program sets the ones it reads.
     ``CR0`` and ``CR1`` are hardwired constants and cannot be bound, except that
     a tensor pinned at a literal ``row = 0`` may bind ``CR0``: the program reads its base
     through the hardwired 0 and nothing is written. A binding may be a table
     with ``register`` and optional keys: a tensor's may add ``offset``,
     ``{ register = "CR2", offset = -1 }`` for its base row plus an int (in a
-    ``unit = "bytes"`` kernel the base and the offset count bytes).
+    ``unit = "bytes"`` kernel the base and the offset count bytes). A CR names
+    one table, so a kernel run refuses a binding with an offset
+    (:mod:`ipu_harness.table_bases`): the program keeps the offset in an LR.
     Any binding may be a table with ``when`` (as a tensor's): it binds
     only in a case where that holds; a conditional tensor's binding takes the
     tensor's condition. Two bindings may share a register only when their
@@ -90,14 +102,44 @@ Schema
     ``unit = "bytes"`` kernel, as a tensor's binding): such a value, and any
     that reads it, is *placed* (:attr:`KernelManifest.placed`), known only
     when the registers are written, so only ``[abi]`` binds it; a shape, a
-    pin or the cost cannot read it. ``w1 = "base(weights) + 1"`` gives one
-    region several offset registers, which a ``{ register, offset }``
-    binding cannot. A value that reads ``row_bytes`` (the bytes of one XMEM
+    pin or the cost cannot read it. A CR names one table, so a kernel run
+    refuses to bind such a value to a CR (``w1 = "base(weights) + 1"`` would
+    be a second CR into the region): bind the tensor and keep the offset in
+    an LR. A value that reads ``row_bytes`` (the bytes of one XMEM
     row in the case's variant: 128 in NX8, 512 in FP32) or ``case_qf`` (the
     case variant's QF half-CR, 0 in FP32) is placed too. The helpers
     ``ds()``, ``qf()``, ``constant()`` and ``halves()``
     (:mod:`ipu_harness.expressions`) build DS, QF, MULT-constant and two-half
     CR values.
+
+``[tables]`` (optional)
+    The XMEM tables the program uses, for the compiler that assigns Cache
+    Unit banks (:mod:`ipu_harness.tables`). A table is one region reached
+    through its ``[abi]`` base CR; its rows are the region's. Keys, each an
+    int or an expression over parameter and (not placed) derived values:
+    ``repetitions`` (default 1): traversals of its rows, a backward jump
+    larger than ``jump_back`` starting the next; ``jump_back`` (default 0):
+    the furthest the program reaches back below its highest row within a
+    repetition, in rows; ``overhead_rows`` (default 0): rows past the region
+    the program also reaches (a loop's last prefetch), which placement
+    reserves. ``whole_run`` (bool): needed from start to end, so
+    ``repetitions`` and ``jump_back`` are not taken. ``also_via``: ``[abi]``
+    names of placed values that read ``base(<tensor>)``, or ``"CR0"``, that
+    the program also reaches the table through (reported as pending; a run
+    refuses a base-reading value bound to a CR, so no kernel has one).
+    ``pending`` (a reason): the program
+    breaks a rule the other keys cannot say (it reaches past its region); the
+    table's errors are reported as pending until a change of the program
+    fixes them (a case where nothing is wrong with it warns). Once a
+    kernel declares one table,
+    every region the program reaches must be declared: each case's test
+    checks the declarations against the run.
+    A multi-stage kernel (``[kernel] stages``) writes one ``[tables.stage<N>]``
+    section per stage, ``stage1`` being the first the hook runs, each listing
+    that stage's own tables; a buffer one stage writes and the next reads is
+    in both, with each stage's numbers (placement reserves the larger
+    ``overhead_rows``). A stage reaches a tensor through the CR its
+    ``run_stage`` call names, which the run checks. No ``also_via`` there.
 
 ``[cases.<name>]``
     Parameter values: a scalar, or a non-empty list (a sweep axis). Reserved
@@ -168,6 +210,7 @@ from ipu_harness._manifest_decls import (
     KERNEL_KEYS,
     PARAM_KEYS,
     SECTION_OF,
+    TABLE_KEYS,
     TENSOR_KEYS,
     TIER_KEYS,
     BenchmarkDecl,
@@ -178,12 +221,14 @@ from ipu_harness._manifest_decls import (
     ParamType,
     Role,
     Store,
+    TableDecl,
     TensorDecl,
     Tier,
     Unit,
 )
 from ipu_harness._manifest_golden import read_golden
 from ipu_harness._manifest_params import check_expression, checked_value, read_derived, read_param
+from ipu_harness._manifest_tables import read_tables
 from ipu_harness._manifest_tensors import (
     check_no_placed_reads,
     declared_tensors,
@@ -212,6 +257,8 @@ __all__ = [
     "SCHEMA_KEYS",
     "SECTION_OF",
     "Store",
+    "TABLE_KEYS",
+    "TableDecl",
     "TensorDecl",
     "Tier",
     "Unit",
@@ -237,6 +284,7 @@ _SECTIONS = (
     "cases",
     "golden",
     "benchmark",
+    "tables",
 )
 
 #: Every table of the schema and the keys it takes, in the module docstring's
@@ -253,6 +301,7 @@ SCHEMA_KEYS: Mapping[str, tuple[str, ...]] = MappingProxyType(
         "[cases.<name>] (reserved keys)": CASE_KEYS,
         "[golden]": GOLDEN_KEYS,
         "[golden] tolerance override": TIER_KEYS,
+        "[tables] <tensor> = {...}": TABLE_KEYS,
     }
 )
 
@@ -264,6 +313,8 @@ class _KernelTable:
     asm: Path
     stages: str | None
     cost: int | float | str
+    tables: str | None
+    keeps_mask: bool
 
 
 def _kernel(r: Reader, directory: Path, raw: object) -> _KernelTable:
@@ -286,7 +337,11 @@ def _kernel(r: Reader, directory: Path, raw: object) -> _KernelTable:
         r.function(directory, table["stages"], ("kernel", "stages")) if "stages" in table else None
     )
     cost = r.typed(table.get("cost", 0), (int, float, str), ("kernel", "cost"))
-    return _KernelTable(op, formats, asm, stages, cost)
+    tables = (
+        r.function(directory, table["tables"], ("kernel", "tables")) if "tables" in table else None
+    )
+    keeps_mask = r.typed(table.get("keeps_mask", False), bool, ("kernel", "keeps_mask"))
+    return _KernelTable(op, formats, asm, stages, cost, tables, keeps_mask)
 
 
 @dataclass(frozen=True)
@@ -433,6 +488,11 @@ def load_manifest(
         r, data.get("abi", {}), params, {*scalars, *tensors}, tensors, placed
     )
     check_placed_conditions(r, placed, tensors, abi_when, abi)
+    if kernel.tables is not None and "tables" in data:
+        raise r.fail(("tables",), "tables come from [kernel] tables or [tables], not both")
+    tables, stage_tables = read_tables(
+        r, data.get("tables", {}), tensors, scalars, None if kernel.stages else abi, placed
+    )
     manifest = KernelManifest(
         name=entry.name or directory.name,
         directory=directory,
@@ -450,6 +510,10 @@ def load_manifest(
         stages=kernel.stages,
         fixed=entry.fixed,
         cost=kernel.cost,
+        tables=MappingProxyType(tables),
+        stage_tables=MappingProxyType({k: MappingProxyType(v) for k, v in stage_tables.items()}),
+        tables_hook=kernel.tables,
+        keeps_mask=kernel.keeps_mask,
     )
     raw_cases = r.table(data.get("cases", {}), ("cases",))
     if "default" not in raw_cases:

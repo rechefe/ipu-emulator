@@ -40,12 +40,15 @@ from ipu_harness.assembly import AssemblyCache, assemble
 from ipu_harness.cases import Case, inputs_for
 from ipu_harness.compare import Comparison, compare, expected_for, nx8_steps, tier_for
 from ipu_harness.debug import DebugLaunch, attach_alias_profile, debug_run, new_alias_profile
+from ipu_harness.kernel_start import start_kernel, start_rng
 from ipu_harness.manifest import KernelManifest, TensorDecl
 from ipu_harness.packing import Packed, pack, region_fill, stored_rows, unpack
 from ipu_harness.params import CasePlan, plan_case
 from ipu_harness.placement import Placement, place
 from ipu_harness.reference import evaluate, load_reference
 from ipu_harness.stages import StageOptions, StagesRun, run_stages
+from ipu_harness.table_bases import check_table_bases
+from ipu_harness.tables import TableRecorder, TableReport, check, overhead_rows
 from ipu_harness.variants import Variant, as_variant
 from ipu_isa.codec.word import word_bytes
 from ipu_isa.faults import FaultId
@@ -86,6 +89,10 @@ class RunOptions:
             that steps the model itself (the Inspector's curated traces)
             gets the :class:`RunContext`. The runner then reads the status
             and the cycles from the model. Not with ``debug`` or ``trace``.
+        tables: Record the run's XMEM accesses and hold them to the kernel's
+            ``[tables]`` (``--tables``, :mod:`ipu_harness.tables`): the
+            result's ``tables``. A multi-stage kernel's stages each against
+            their own ``[tables.stage<N>]``.
     """
 
     max_cycles: int | None = None
@@ -95,6 +102,7 @@ class RunOptions:
     debug: DebugLaunch | None = None
     alias_profile: bool = False
     executor: Executor | None = None
+    tables: bool = False
 
     def __post_init__(self) -> None:
         if self.debug is not None and self.trace is not None:
@@ -156,6 +164,8 @@ class SharedModel:
             holds.
         avoid: Rows first fit leaves free besides, as ``(base row, rows)``
             (``placement.place``).
+        step: Which run on the model this is (a chain's step number, 0 for the
+            first), so each kernel start has its own garbage.
     """
 
     model: ReferenceModel
@@ -165,6 +175,7 @@ class SharedModel:
     placed: Mapping[str, int] = field(default_factory=lambda: MappingProxyType({}))
     reserved: Mapping[str, tuple[int, int]] = field(default_factory=lambda: MappingProxyType({}))
     avoid: tuple[tuple[int, int], ...] = ()
+    step: int = 0
 
 
 @dataclass(frozen=True)
@@ -215,6 +226,9 @@ class RunResult:
         stats: The model's run statistics (reference-model API 1.1.0): busy
             slots, lanes and MACs, as the benchmark reports them (E06-11);
             for a multi-stage kernel its stages' summed (E07-19).
+        tables: The run's tables and the findings against their
+            declarations, when ``RunOptions.tables`` asked; ``passed`` does
+            not read them.
     """
 
     kernel: str
@@ -232,6 +246,7 @@ class RunResult:
     stages: tuple[tuple[str, int], ...] = ()
     placement: Placement | None = None
     stats: Stats | None = None
+    tables: TableReport | None = None
 
     @property
     def passed(self) -> bool:
@@ -389,13 +404,14 @@ def _execute(
     return model.run(options.max_cycles), profile
 
 
-def _execute_stages(
+def _execute_stages(  # noqa: PLR0913 -- the run's pieces: model, case, options, shared
     model: ReferenceModel,
     plan: CasePlan,
     placement: Placement,
     case: Case,
     options: RunOptions,
     cache: AssemblyCache | None,
+    shared: SharedModel | None,
 ) -> tuple[ModelRun | None, AliasProfile | None, StagesRun]:
     """Run a multi-stage kernel's hook (E06-14) as ``options`` say: one
     profile over every stage, each stage in the debugger, a trace per stage."""
@@ -415,6 +431,10 @@ def _execute_stages(
             debug=debug.hook(manifest.name) if debug is not None else None,
             break_on_entry=debug.break_on_entry if debug is not None else False,
             trace=options.trace,
+            tables=options.tables,
+            case=case.name,
+            fresh=shared is None or shared.step == 0,
+            step=0 if shared is None else shared.step,
         ),
     )
     return staged.result, profile, staged
@@ -506,6 +526,7 @@ def _prepare(
         pins=None if shared is None else {**shared.pinned, **shared.placed},
         reserved=None if shared is None else shared.reserved,
         avoid=() if shared is None else shared.avoid,
+        overhead=overhead_rows(plan),
     )
     return plan, values, placement
 
@@ -549,10 +570,17 @@ def stage(
     plan, values, placement = _prepare(manifest, case, fmt, inputs, shared)
     program = assemble(plan, cache)
     check_cr_reads(plan.manifest, program.rendered)  # the case's bindings (``when``)
+    check_table_bases(plan.manifest, program.rendered)
 
     model = ReferenceModel(fmt.mode) if shared is None else shared.model
     model.load_program(program.words)
     values = _write_tensors(model, plan, placement, values, shared)
+    start_kernel(
+        model,
+        start_rng(manifest.name, case.name, step=0 if shared is None else shared.step),
+        keep_mask=manifest.keeps_mask,
+        fresh=shared is None or shared.step == 0,
+    )
     writes = tuple(register_writes(plan, placement))
     apply(model, writes)
     return Staged(plan, MappingProxyType(dict(values)), placement, program, writes, model)
@@ -573,6 +601,7 @@ class _Ran:
     rendered: str
     stages: tuple[tuple[str, int], ...] = ()
     stats: Stats | None = None
+    tables: TableReport | None = None
 
 
 def _run_program(
@@ -589,7 +618,13 @@ def _run_program(
     limit = DEFAULT_CYCLE_LIMIT if options.max_cycles is None else options.max_cycles
     header = _trace_header(program.words, fmt)
     context = RunContext(model, program, fmt, staged.plan, staged.placement, header, limit)
+    recorder = TableRecorder(model) if options.tables else None
     run, profile = _execute(context, manifest, case, fmt, options)
+    tables = None
+    if recorder is not None:
+        recorder.stop()
+        launch = {w.index: w.value for w in staged.writes if w.bank == "cr"}
+        tables = check(staged.plan, staged.placement, launch, recorder.accesses)
     stats = model.stats()
     cycles = run.cycles if run is not None else stats.cycles
     return _Ran(
@@ -603,6 +638,7 @@ def _run_program(
         stats.effective_mac_utilization,
         program.rendered,
         stats=stats,
+        tables=tables,
     )
 
 
@@ -620,7 +656,7 @@ def _run_staged_kernel(
     plan, values, placement = _prepare(manifest, case, fmt, options.inputs, shared)
     model = ReferenceModel(fmt.mode) if shared is None else shared.model
     values = _write_tensors(model, plan, placement, values, shared)
-    run, profile, staged = _execute_stages(model, plan, placement, case, options, cache)
+    run, profile, staged = _execute_stages(model, plan, placement, case, options, cache, shared)
     return _Ran(
         plan,
         MappingProxyType(dict(values)),
@@ -633,6 +669,7 @@ def _run_staged_kernel(
         staged.stages[-1].rendered,
         tuple((s.program, s.cycles) for s in staged.stages),
         staged.stats,
+        staged.tables,
     )
 
 
@@ -736,4 +773,5 @@ def run_kernel(
         stages=ran.stages,
         placement=placement,
         stats=ran.stats,
+        tables=ran.tables,
     )

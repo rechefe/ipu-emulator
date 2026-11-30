@@ -41,9 +41,12 @@
     Output y (one channel per row, stream after stream):
       Stream s, channel c: row c of stream s.
       Each row carries 16 valid FP32 tokens in lanes 0..15; lanes 16..127
-      are STALE and must be ignored. A stream fills only 16 of the 32
-      elements of one ACC.STRIDE slot, and ACTIVATE.EXACT identity writes
-      all 128 lanes of R_ACC as the whole row. Rows are never
+      are zero. A stream fills only 16 of the 32 elements of one ACC.STRIDE
+      slot (lanes 16..31 take the decimation of x's lanes 64..127 padding,
+      zero for the default case); lanes 32..127 are never written by
+      ACC.STRIDE, so a word before the loop zeroes R_ACC once,
+      and ACTIVATE.EXACT identity writes all 128 lanes of R_ACC as the whole
+      row. Rows are never
       shared between channels. This is the deliberate per-stream layout; a
       packed [k][p*n] variant is not implemented.
 
@@ -63,15 +66,14 @@
       horizontal: on=1 (even cols), on_inv=2 (odd cols)
       vertical:   on=1 (even rows), on_inv=2 (odd rows)
 
-    ABI: kernel.toml's [abi] binds the CRs and LRs below.
+    ABI: kernel.toml's [abi] binds the CRs below.
       CR0          x, read through the hardwired 0: x must sit at row 0
       CR8          the ones row (R_CYCLIC's 1.0 multiplier)
-      CR9..CR12    streams 0..3 of y
-      LR5, LR6     source and destination row stride per channel (1)
-      LR11         the channel loop's bound (240)
+      CR9          y (stream 0; streams 1..3 are LR9 = LR8 + k * CR10 rows on)
+      CR10         c * tg: rows per stream of y
+      CR7          the channel loop's bound (240)
     LR0 (R_CYCLIC / ACC.STRIDE slot 0), LR4 (source row offset), LR8
-    (destination row offset) and LR10 (channel counter) start at 0, as kernel.toml's [abi]
-    binds them (slot0, src_row, dst_row, channel). CR1 (hardwired 1) is the channel loop's increment. CR0 and CR1
+    (destination row offset) and LR10 (channel counter) are set by the program's first words (the row strides are the hardwired CR1) (hardwired 1) is the channel loop's increment. CR0 and CR1
     are read-only: a host write to either raises.
 
     MULT CYCLE-START CONTRACT (issue #157): MULT.RC.VV reads its R0 data as it
@@ -103,28 +105,39 @@
 # ---------------------------------------------------------------------------
 {% set slot0      = "LR0"  %}  {# const 0: r_cyclic slot 0 / mask / acc.stride slot 0 #}
 {% set src_off    = "LR4"  %}  {# src row offset within the stripe, += 1 per ch #}
-{% set src_stride = "LR5"  %}  {# 1 = src stride per channel (rows) #}
-{% set dst_stride = "LR6"  %}  {# 1 = dst stride per channel (rows) #}
+{% set src_stride = "CR1"  %}  {# 1 = src stride per channel (rows): the hardwired 1 #}
+{% set dst_stride = "CR1"  %}  {# 1 = dst stride per channel (rows): the hardwired 1 #}
 {% set dst_off    = "LR8"  %}  {# dst row offset = ch #}
+{% set stream_off = "LR9"  %}  {# streams 1..3: dst_off + k * PHASE_ROWS #}
 {% set ch_index   = "LR10" %}  {# channel counter 0..239 #}
-{% set ch_limit   = "LR11" %}  {# 240 = C #}
+{% set ch_limit   = cr.c  %}  {# 240 = C #}
 
 {% set SRC_BASE   = "CR0"  %}  {# stripe base (row 0) #}
 {% set ONE        = "CR1"  %}  {# hardwired read-only 1 #}
 {% set ONES_BASE  = "CR8"  %}  {# one row of 1.0, for r_cyclic init #}
-{% set DST_S0     = "CR9"  %}  {# stream 0 output base #}
-{% set DST_S1     = "CR10" %}  {# stream 1 output base #}
-{% set DST_S2     = "CR11" %}  {# stream 2 output base #}
-{% set DST_S3     = "CR12" %}  {# stream 3 output base #}
+{% set DST_S0     = "CR9"  %}  {# y: every stream's output #}
+{% set PHASE_ROWS = "CR10" %}  {# c * tg: rows per stream of y #}
 {% set DSTRUCT    = "CR15" %}  {# reserved dstructure register #}
 
+    SET {{ slot0 }} CR0;                                        # R_CYCLIC slot 0 / mask shift / ACC.STRIDE slot 0
+    SET {{ src_off }} CR0;                                      # source row offset
     LD.MULT.CYCLIC {{ slot0 }} {{ ONES_BASE }} {{ slot0 }};;   # r_cyclic[0..127] = 1.0
 
 # ---------------------------------------------------------------------------
 # Main channel loop  (ch = 0..239)
 # ---------------------------------------------------------------------------
 
+    SET {{ dst_off }} CR0;                                      # destination row offset
+    SET {{ ch_index }} CR0;                                     # channel counter
     LD.MULT        R0 {{ src_off }} {{ SRC_BASE }};;   # prime: channel 0
+
+    # Zero R_ACC once: ACC.STRIDE never writes lanes 32..127, so without this
+    # they would carry whatever R_ACC held at kernel start into every output
+    # row's tail (a consumer that reads whole rows would compute on it).
+    # R0 holds the primed row from the previous word (finite); x CR0 = 0, and
+    # ACC.ADD.FIRST overwrites R_ACC with the zeros.
+    MULT.EE {{ slot0 }} CR0 0 {{ slot0 }} {{ DSTRUCT }}.L {{ cr.qf }}.L;
+    ACC.ADD.FIRST;;
 
 ch_loop:
 
@@ -140,12 +153,14 @@ ch_loop:
     # -- Stream 1  (h=on_inv=odd cols, v=on=even spatial rows) ---------------
     MULT.RC.VV {{ slot0 }} R0 0 {{ slot0 }} {{ DSTRUCT }}.L {{ cr.qf }}.L;
     ACC.STRIDE 16 on_inv on {{ slot0 }};;
-    ACTIVATE.EXACT identity {{ DSTRUCT }}.L {{ DST_S1 }} {{ dst_off }};;
+    ADD                 {{ stream_off }} {{ dst_off }} {{ PHASE_ROWS }};
+    ACTIVATE.EXACT identity {{ DSTRUCT }}.L {{ DST_S0 }} {{ stream_off }};;
 
     # -- Stream 2  (h=on=even cols, v=on_inv=odd spatial rows) ---------------
     MULT.RC.VV {{ slot0 }} R0 0 {{ slot0 }} {{ DSTRUCT }}.L {{ cr.qf }}.L;
     ACC.STRIDE 16 on on_inv {{ slot0 }};;
-    ACTIVATE.EXACT identity {{ DSTRUCT }}.L {{ DST_S2 }} {{ dst_off }};;
+    ADD                 {{ stream_off }} {{ stream_off }} {{ PHASE_ROWS }};
+    ACTIVATE.EXACT identity {{ DSTRUCT }}.L {{ DST_S0 }} {{ stream_off }};;
 
     # -- Stream 3  (h=on_inv=odd cols, v=on_inv=odd spatial rows) ------------
     MULT.RC.VV {{ slot0 }} R0 0 {{ slot0 }} {{ DSTRUCT }}.L {{ cr.qf }}.L;
@@ -155,7 +170,8 @@ ch_loop:
     ADD                 {{ src_off }} {{ src_off }} {{ src_stride }};;
     # Prefetch channel ch+1 into r0 for the next iteration's first MULT.
     # dst_off is read by the store as the forwarded value, so it is NOT touched in this word.
-    ACTIVATE.EXACT identity {{ DSTRUCT }}.L {{ DST_S3 }} {{ dst_off }};
+    ADD                 {{ stream_off }} {{ stream_off }} {{ PHASE_ROWS }};
+    ACTIVATE.EXACT identity {{ DSTRUCT }}.L {{ DST_S0 }} {{ stream_off }};
     LD.MULT R0 {{ src_off }} {{ SRC_BASE }};;
 
     # -- Advance pointers; loop ----------------------------------------------

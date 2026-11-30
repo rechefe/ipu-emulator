@@ -18,7 +18,6 @@ Questions OQ-18 onwards concern the emulator and the ISA definition, not only th
 | OQ-3 | CR and LR width | The control spec diagram says 20 bits. Its text and the instruction reference say 32 bits. | 32 bits | Unassigned |
 | OQ-4 | IMEM bank depth | The control spec says 128 words per bank and a 7-bit PC. The branch label field is 10 bits. The emulator holds 1024 words. | 1024 words per bank and a 10-bit PC, as a parameter | Unassigned |
 | OQ-5 | `SET` source | The instruction reference takes a CR index only. The control spec takes a 5-bit source with a signed immediate mode. | CR index only | Unassigned |
-| OQ-8 | Row address to table mapping | CTRL produces `CR[base] + LR[offset]`. The cache unit expects `{table_id, offset[19:0]}`. No document defines the mapping. | The 24-bit sum is `{table_id[3:0], offset[19:0]}`. The base CR carries the table ID. | Unassigned |
 | OQ-9 | Load and use in one word | The instruction reference allows `LD.MULT` and a `MULT` that reads the same register in one word. The control spec tells software to avoid it. | Allowed. The `MULT` slot sees the data the `LOAD` slot of the same word fetched. This matches IPU-ARCH-1. | Unassigned |
 | OQ-10 | LR values in the `ACC` slot | The control spec forwards LR values from after the LR writes of the word. The accumulator spec marks `dest_slot`, `source` and `dest` as values from before the word, and `offset` as the value after. | One rule for all slots after CTRL: values from after the LR writes (IPU-ARCH-3) | Unassigned |
 
@@ -29,6 +28,7 @@ Questions OQ-18 onwards concern the emulator and the ISA definition, not only th
 | OQ-11 | How does a kernel hand a table to the next kernel inside XMEM, with no DRAM round trip? The banks carry the context bit of the first kernel. The second kernel hits only on its own context bit. | The cache unit retags the handed-over banks at `kernel_done`. The table set of the next kernel names the table it inherits. | Cache unit owner |
 | OQ-12 | What does the cache unit do with the XMEM banks of a kernel on `kernel_abort`? | The cache unit frees every bank of the aborted context and drains none. | Cache unit owner |
 | OQ-13 | How does the host run the kernel in the active context again from `IDLE`? `ARM` always starts the inactive context. | `ARM` takes a context argument in `IDLE`. | Unassigned |
+| OQ-50 | How does the host launch a kernel that keeps `R_MASK`? Every kernel start sets `R_MASK` to all ones ([IPU-EXEC-5](execution-flow.md)); a kernel that reads the mask the earlier kernel left (`keeps_mask` in `kernel.toml`) needs it left alone. | A `keep_mask` bit in the `ARM` command. | Unassigned |
 
 ## Interfaces
 
