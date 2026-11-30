@@ -155,6 +155,8 @@ The CRM does this logic for each bank:
         bank.tag = FREE
         if (bank.loop_count == num_loops)
             bank.in_use = False
+            if(bank.channel_id = last_channel_used[bank])
+            bank.channel_id = no_name
     
     if (loop_jump && bank.loop_count == table_snoop_loop )
         bank.tag = FREE      
@@ -163,6 +165,8 @@ The CRM does this logic for each bank:
      if (hint)
         bank.tag = FREE
         bank.in_use = False
+        if(bank.channel_id = last_channel_used[bank])
+            bank.channel_id = no_name
     
 
 ```
@@ -207,12 +211,16 @@ for p in page_num:
             write to external memory
         bank.tag = FREE
         bank.in_use = False
+        if(bank.channel_id = last_channel_used[bank])
+            bank.channel_id = no_name
     
      if (hint)
         if(external_memory_en == 1 )
             write to external memory
         bank.tag = FREE
         bank.in_use = False
+        if(bank.channel_id = last_channel_used[bank])
+            bank.channel_id = no_name
         
 ```
 
