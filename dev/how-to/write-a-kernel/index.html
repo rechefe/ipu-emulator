@@ -772,6 +772,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="2. Write the program">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#registers-at-kernel-start" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Registers at kernel start
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -3047,7 +3064,7 @@ issue together in that word. Line by line:</p>
 </tr>
 <tr>
 <td><code>MULT.VE LR0 {{ cr.s }} 0 LR0 CR15.L {{ cr.qf }}.L ; ACC.ADD.FIRST</code></td>
-<td>Multiply <code>R0</code>, from element <code>LR0</code> (0), by the MULT constant in <code>{{ cr.s }}</code>, with mask slot 0 and no mask shift (every lane, as <code>R_MASK</code> resets), the DS half <code>CR15.L</code> and the QF half <code>{{ cr.qf }}.L</code> (which FP32 ignores). <code>ACC.ADD.FIRST</code> in the same word writes that product to the accumulator.</td>
+<td>Multiply <code>R0</code>, from element <code>LR0</code> (0), by the MULT constant in <code>{{ cr.s }}</code>, with mask slot 0 and no mask shift (every lane: <code>R_MASK</code> is all ones at every kernel start), the DS half <code>CR15.L</code> and the QF half <code>{{ cr.qf }}.L</code> (which FP32 ignores). <code>ACC.ADD.FIRST</code> in the same word writes that product to the accumulator.</td>
 </tr>
 <tr>
 <td><code>ACTIVATE.EXACT identity CR15.L {{ cr.y }} LR2</code></td>
@@ -3091,6 +3108,22 @@ emulator-only exact store, so it runs in the FP32 mode only; an NX8 kernel
 stores with <code>ACTIVATE.QUANTIZE</code>, which quantizes each row to the case's QF
 (<a href="../../reference/isa/activate-quantize/"><code>ACTIVATE.QUANTIZE</code>, <code>ACTIVATE.EXACT</code> and <code>LD.LUT</code></a>). Mnemonics and register names are upper case, and
 operands are separated by spaces.</p>
+<h3 id="registers-at-kernel-start">Registers at kernel start<a class="headerlink" href="#registers-at-kernel-start" title="Permanent link">&para;</a></h3>
+<p>A kernel starts with <code>R_MASK</code> all ones and with every other register it does
+not set holding garbage: the LRs, <code>R</code>, <code>R_CYCLIC</code>, the accumulator and the rest
+are whatever the kernel before left. The harness checks this by filling them
+with seeded random bytes (NaNs and infinities included) before each run, each
+stage and each chain step, so a program that reads a register it never wrote
+fails its own tests. In practice:</p>
+<ul>
+<li>Set every LR the program reads (<code>SET LR0 CR0</code>), and bind constants to a CR
+  (<code>[abi]</code> binds CRs only; an LR in <code>[abi]</code> is an error).</li>
+<li>Do not multiply or compare a register you have not loaded: garbage times
+  <code>0.0</code> is NaN when the garbage is infinity.</li>
+<li>A kernel that needs the <code>R_MASK</code> the kernel before it left says so with
+  <code>keeps_mask = true</code> in <code>[kernel]</code>. The host must then launch it so
+  (<a href="../../requirements/open-questions/">OQ-50</a>).</li>
+</ul>
 <h2 id="3-declare-it-in-kerneltoml">3. Declare it in <code>kernel.toml</code><a class="headerlink" href="#3-declare-it-in-kerneltoml" title="Permanent link">&para;</a></h2>
 <p>The listing is the kernel's own file, included in the docs build, so it is
 always the one the tests run:</p>
@@ -3118,27 +3151,31 @@ always the one the tests run:</p>
 </span><span id="__span-3-22"><a id="__codelineno-3-22" name="__codelineno-3-22" href="#__codelineno-3-22"></a><span class="n">s</span><span class="w">    </span><span class="o">=</span><span class="w"> </span><span class="s2">"CR5"</span>
 </span><span id="__span-3-23"><a id="__codelineno-3-23" name="__codelineno-3-23" href="#__codelineno-3-23"></a><span class="n">qf</span><span class="w">   </span><span class="o">=</span><span class="w"> </span><span class="s2">"CR6"</span>
 </span><span id="__span-3-24"><a id="__codelineno-3-24" name="__codelineno-3-24" href="#__codelineno-3-24"></a>
-</span><span id="__span-3-25"><a id="__codelineno-3-25" name="__codelineno-3-25" href="#__codelineno-3-25"></a><span class="k">[golden]</span>
-</span><span id="__span-3-26"><a id="__codelineno-3-26" name="__codelineno-3-26" href="#__codelineno-3-26"></a><span class="n">reference</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"reference.py:reference"</span>
-</span><span id="__span-3-27"><a id="__codelineno-3-27" name="__codelineno-3-27" href="#__codelineno-3-27"></a><span class="n">tolerance</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">fp32</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="s2">"EXACT"</span><span class="w"> </span><span class="p">}</span>
+</span><span id="__span-3-25"><a id="__codelineno-3-25" name="__codelineno-3-25" href="#__codelineno-3-25"></a><span class="k">[tables]</span><span class="w">                                  </span><span class="c1"># each region the program reaches, through its [abi] CR</span>
+</span><span id="__span-3-26"><a id="__codelineno-3-26" name="__codelineno-3-26" href="#__codelineno-3-26"></a><span class="n">x</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{}</span><span class="w">                                    </span><span class="c1"># read once, in order</span>
+</span><span id="__span-3-27"><a id="__codelineno-3-27" name="__codelineno-3-27" href="#__codelineno-3-27"></a><span class="n">y</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{}</span><span class="w">                                    </span><span class="c1"># written once, in order</span>
 </span><span id="__span-3-28"><a id="__codelineno-3-28" name="__codelineno-3-28" href="#__codelineno-3-28"></a>
-</span><span id="__span-3-29"><a id="__codelineno-3-29" name="__codelineno-3-29" href="#__codelineno-3-29"></a><span class="k">[cases.default]</span>
-</span><span id="__span-3-30"><a id="__codelineno-3-30" name="__codelineno-3-30" href="#__codelineno-3-30"></a><span class="n">rows</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">4</span>
-</span><span id="__span-3-31"><a id="__codelineno-3-31" name="__codelineno-3-31" href="#__codelineno-3-31"></a><span class="n">s</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mf">2.0</span>
+</span><span id="__span-3-29"><a id="__codelineno-3-29" name="__codelineno-3-29" href="#__codelineno-3-29"></a><span class="k">[golden]</span>
+</span><span id="__span-3-30"><a id="__codelineno-3-30" name="__codelineno-3-30" href="#__codelineno-3-30"></a><span class="n">reference</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"reference.py:reference"</span>
+</span><span id="__span-3-31"><a id="__codelineno-3-31" name="__codelineno-3-31" href="#__codelineno-3-31"></a><span class="n">tolerance</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">fp32</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="s2">"EXACT"</span><span class="w"> </span><span class="p">}</span>
 </span><span id="__span-3-32"><a id="__codelineno-3-32" name="__codelineno-3-32" href="#__codelineno-3-32"></a>
-</span><span id="__span-3-33"><a id="__codelineno-3-33" name="__codelineno-3-33" href="#__codelineno-3-33"></a><span class="k">[cases.one_row]</span>
-</span><span id="__span-3-34"><a id="__codelineno-3-34" name="__codelineno-3-34" href="#__codelineno-3-34"></a><span class="n">rows</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">1</span>
-</span><span id="__span-3-35"><a id="__codelineno-3-35" name="__codelineno-3-35" href="#__codelineno-3-35"></a><span class="n">s</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mf">-3.0</span>
+</span><span id="__span-3-33"><a id="__codelineno-3-33" name="__codelineno-3-33" href="#__codelineno-3-33"></a><span class="k">[cases.default]</span>
+</span><span id="__span-3-34"><a id="__codelineno-3-34" name="__codelineno-3-34" href="#__codelineno-3-34"></a><span class="n">rows</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">4</span>
+</span><span id="__span-3-35"><a id="__codelineno-3-35" name="__codelineno-3-35" href="#__codelineno-3-35"></a><span class="n">s</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mf">2.0</span>
 </span><span id="__span-3-36"><a id="__codelineno-3-36" name="__codelineno-3-36" href="#__codelineno-3-36"></a>
-</span><span id="__span-3-37"><a id="__codelineno-3-37" name="__codelineno-3-37" href="#__codelineno-3-37"></a><span class="k">[cases.sweep]</span><span class="w">                             </span><span class="c1"># one case per value: sweep[rows=1], sweep[rows=7], ...</span>
-</span><span id="__span-3-38"><a id="__codelineno-3-38" name="__codelineno-3-38" href="#__codelineno-3-38"></a><span class="n">rows</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="mi">1</span><span class="p">,</span><span class="w"> </span><span class="mi">7</span><span class="p">,</span><span class="w"> </span><span class="mi">33</span><span class="p">,</span><span class="w"> </span><span class="mi">128</span><span class="p">]</span>
-</span><span id="__span-3-39"><a id="__codelineno-3-39" name="__codelineno-3-39" href="#__codelineno-3-39"></a><span class="n">s</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mf">1.5</span>
+</span><span id="__span-3-37"><a id="__codelineno-3-37" name="__codelineno-3-37" href="#__codelineno-3-37"></a><span class="k">[cases.one_row]</span>
+</span><span id="__span-3-38"><a id="__codelineno-3-38" name="__codelineno-3-38" href="#__codelineno-3-38"></a><span class="n">rows</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">1</span>
+</span><span id="__span-3-39"><a id="__codelineno-3-39" name="__codelineno-3-39" href="#__codelineno-3-39"></a><span class="n">s</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mf">-3.0</span>
 </span><span id="__span-3-40"><a id="__codelineno-3-40" name="__codelineno-3-40" href="#__codelineno-3-40"></a>
-</span><span id="__span-3-41"><a id="__codelineno-3-41" name="__codelineno-3-41" href="#__codelineno-3-41"></a><span class="k">[cases.mine]</span><span class="w">                              </span><span class="c1"># user data instead of the generator / reference</span>
-</span><span id="__span-3-42"><a id="__codelineno-3-42" name="__codelineno-3-42" href="#__codelineno-3-42"></a><span class="n">rows</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">2</span>
-</span><span id="__span-3-43"><a id="__codelineno-3-43" name="__codelineno-3-43" href="#__codelineno-3-43"></a><span class="n">s</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mf">2.0</span>
-</span><span id="__span-3-44"><a id="__codelineno-3-44" name="__codelineno-3-44" href="#__codelineno-3-44"></a><span class="n">inputs</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">x</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="s2">"data/x.npy"</span><span class="w"> </span><span class="p">}</span><span class="w">             </span><span class="c1"># small integers in [-8, 8]</span>
-</span><span id="__span-3-45"><a id="__codelineno-3-45" name="__codelineno-3-45" href="#__codelineno-3-45"></a><span class="n">expected</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">y</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="s2">"data/y.npy"</span><span class="w"> </span><span class="p">}</span><span class="w">           </span><span class="c1"># so y = 2x is exact</span>
+</span><span id="__span-3-41"><a id="__codelineno-3-41" name="__codelineno-3-41" href="#__codelineno-3-41"></a><span class="k">[cases.sweep]</span><span class="w">                             </span><span class="c1"># one case per value: sweep[rows=1], sweep[rows=7], ...</span>
+</span><span id="__span-3-42"><a id="__codelineno-3-42" name="__codelineno-3-42" href="#__codelineno-3-42"></a><span class="n">rows</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="mi">1</span><span class="p">,</span><span class="w"> </span><span class="mi">7</span><span class="p">,</span><span class="w"> </span><span class="mi">33</span><span class="p">,</span><span class="w"> </span><span class="mi">128</span><span class="p">]</span>
+</span><span id="__span-3-43"><a id="__codelineno-3-43" name="__codelineno-3-43" href="#__codelineno-3-43"></a><span class="n">s</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mf">1.5</span>
+</span><span id="__span-3-44"><a id="__codelineno-3-44" name="__codelineno-3-44" href="#__codelineno-3-44"></a>
+</span><span id="__span-3-45"><a id="__codelineno-3-45" name="__codelineno-3-45" href="#__codelineno-3-45"></a><span class="k">[cases.mine]</span><span class="w">                              </span><span class="c1"># user data instead of the generator / reference</span>
+</span><span id="__span-3-46"><a id="__codelineno-3-46" name="__codelineno-3-46" href="#__codelineno-3-46"></a><span class="n">rows</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">2</span>
+</span><span id="__span-3-47"><a id="__codelineno-3-47" name="__codelineno-3-47" href="#__codelineno-3-47"></a><span class="n">s</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mf">2.0</span>
+</span><span id="__span-3-48"><a id="__codelineno-3-48" name="__codelineno-3-48" href="#__codelineno-3-48"></a><span class="n">inputs</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">x</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="s2">"data/x.npy"</span><span class="w"> </span><span class="p">}</span><span class="w">             </span><span class="c1"># small integers in [-8, 8]</span>
+</span><span id="__span-3-49"><a id="__codelineno-3-49" name="__codelineno-3-49" href="#__codelineno-3-49"></a><span class="n">expected</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">y</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="s2">"data/y.npy"</span><span class="w"> </span><span class="p">}</span><span class="w">           </span><span class="c1"># so y = 2x is exact</span>
 </span></code></pre></div>
 <p>Section by section:</p>
 <ul>
@@ -3377,7 +3414,7 @@ NX8. Adding the variants is its own change. The worked examples are
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="October 23, 2026 20:55:31 UTC"><span class="timeago" datetime="2026-10-23T20:55:31+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="October 23, 2026 20:55:31 UTC">2026-10-23</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="November 3, 2026 23:46:54 UTC"><span class="timeago" datetime="2026-11-03T23:46:54+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="November 3, 2026 23:46:54 UTC">2026-11-03</span>
   </span>
 
     

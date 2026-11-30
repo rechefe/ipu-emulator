@@ -3270,7 +3270,12 @@ bit is <code>0</code> get the pad value (<code>mask_type</code>, <a href="../ARC
 <blockquote>
 <p><strong>Note:</strong> After reset, every bit of <code>R_MASK</code> is <code>1</code>: every element keeps its
 product.</p>
-<p><strong>TBD - ask Aviv:</strong> the default value of <code>R_MASK</code>.</p>
+</blockquote>
+<p><code>R_MASK</code> is all ones after reset and at every kernel start
+(<a href="../../requirements/execution-flow/">IPU-EXEC-5</a>). A kernel that reads the mask
+the previous kernel left is launched to keep it
+(<a href="../../requirements/open-questions/">OQ-50</a>).</p>
+<blockquote>
 <p><strong>TBD - ask Aviv:</strong> do we add masking examples?</p>
 </blockquote>
 <h2 id="4-multiply-isa">4. Multiply ISA<a class="headerlink" href="#4-multiply-isa" title="Permanent link">&para;</a></h2>
@@ -3369,12 +3374,12 @@ by <a href="../../../src/ipu-gen/src/ipu_gen/sv_package.py"><code>sv_package.py<
 <tr>
 <td><code>base</code></td>
 <td><a href="../../reference/isa/operand-types/#cridx"><code>CrIdx</code></a></td>
-<td><code>CR0</code>-<code>CR15</code>. Base row in XMEM.</td>
+<td><code>CR0</code>-<code>CR15</code>. Holds the table ID (<code>0</code>-<code>15</code>) of the table that is read (<a href="../ARCH-ipu-top/#9-memory-model">IPU ARCH 9</a>).</td>
 </tr>
 </tbody>
 </table>
 <h4 id="operation">Operation<a class="headerlink" href="#operation" title="Permanent link">&para;</a></h4>
-<div class="language-text highlight"><pre><span></span><code><span id="__span-4-1"><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a>dest = XMEM[offset + base]      // 128 elements + metadata (IPU ARCH 7.2)
+<div class="language-text highlight"><pre><span></span><code><span id="__span-4-1"><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a>dest = XMEM[{base, offset}]      // 128 elements + metadata (IPU ARCH 7.2)
 </span></code></pre></div>
 <h4 id="example_1">Example<a class="headerlink" href="#example_1" title="Permanent link">&para;</a></h4>
 <div class="language-text highlight"><pre><span></span><code><span id="__span-5-1"><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a>LDR_MULT_REG R0, LR0, CR0;;
@@ -3404,7 +3409,7 @@ metadata. The other slots keep their values.</p>
 <tr>
 <td><code>base</code></td>
 <td><a href="../../reference/isa/operand-types/#cridx"><code>CrIdx</code></a></td>
-<td><code>CR0</code>-<code>CR15</code>. Base row in XMEM.</td>
+<td><code>CR0</code>-<code>CR15</code>. Holds the table ID (<code>0</code>-<code>15</code>) of the table that is read (<a href="../ARCH-ipu-top/#9-memory-model">IPU ARCH 9</a>).</td>
 </tr>
 <tr>
 <td><code>index</code></td>
@@ -3414,7 +3419,7 @@ metadata. The other slots keep their values.</p>
 </tbody>
 </table>
 <h4 id="operation_1">Operation<a class="headerlink" href="#operation_1" title="Permanent link">&para;</a></h4>
-<div class="language-text highlight"><pre><span></span><code><span id="__span-7-1"><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a>R_CYCLIC[index .. index + 127] = XMEM[offset + base]   // 128 elements + metadata (IPU ARCH 7.2)
+<div class="language-text highlight"><pre><span></span><code><span id="__span-7-1"><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a>R_CYCLIC[index .. index + 127] = XMEM[{base, offset}]   // 128 elements + metadata (IPU ARCH 7.2)
 </span></code></pre></div>
 <h4 id="example_2">Example<a class="headerlink" href="#example_2" title="Permanent link">&para;</a></h4>
 <div class="language-text highlight"><pre><span></span><code><span id="__span-8-1"><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a>LDR_CYCLIC_MULT_REG LR0, CR0, LR1;;
@@ -3443,12 +3448,12 @@ metadata. The other slots keep their values.</p>
 <tr>
 <td><code>base</code></td>
 <td><a href="../../reference/isa/operand-types/#cridx"><code>CrIdx</code></a></td>
-<td><code>CR0</code>-<code>CR15</code>. Base row in XMEM.</td>
+<td><code>CR0</code>-<code>CR15</code>. Holds the table ID (<code>0</code>-<code>15</code>) of the table that is read (<a href="../ARCH-ipu-top/#9-memory-model">IPU ARCH 9</a>).</td>
 </tr>
 </tbody>
 </table>
 <h4 id="operation_2">Operation<a class="headerlink" href="#operation_2" title="Permanent link">&para;</a></h4>
-<div class="language-text highlight"><pre><span></span><code><span id="__span-10-1"><a id="__codelineno-10-1" name="__codelineno-10-1" href="#__codelineno-10-1"></a>R_MASK = XMEM[offset + base]    // 128 B = 8 x 128 bits
+<div class="language-text highlight"><pre><span></span><code><span id="__span-10-1"><a id="__codelineno-10-1" name="__codelineno-10-1" href="#__codelineno-10-1"></a>R_MASK = XMEM[{base, offset}]    // 128 B = 8 x 128 bits
 </span></code></pre></div>
 <h4 id="example_3">Example<a class="headerlink" href="#example_3" title="Permanent link">&para;</a></h4>
 <div class="language-text highlight"><pre><span></span><code><span id="__span-11-1"><a id="__codelineno-11-1" name="__codelineno-11-1" href="#__codelineno-11-1"></a>LDR_MULT_MASK_REG LR0, CR0;;
@@ -3793,7 +3798,7 @@ product to all 128 elements.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="October 31, 2026 16:35:15 UTC"><span class="timeago" datetime="2026-10-31T16:35:15+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="October 31, 2026 16:35:15 UTC">2026-10-31</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="November 3, 2026 19:33:52 UTC"><span class="timeago" datetime="2026-11-03T19:33:52+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="November 3, 2026 19:33:52 UTC">2026-11-03</span>
   </span>
 
     

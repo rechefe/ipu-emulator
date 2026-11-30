@@ -3215,7 +3215,7 @@ values. It exits 0 when every run passed; 1 when a run failed or faulted, or
 the request was wrong (one line, no traceback); and 2 for a bug in the
 runner or in the kernel's Python (with the traceback). <code>bazel test</code> on the
 same label runs every case in every format.</p>
-<div class="language-text highlight"><pre><span></span><code><span id="__span-6-1"><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a>run_kernel [-h] [--case CASE] [--format FORMAT] [--input NAME=PATH.npy] [--output OUTPUT] [--trace TRACE] [--context CONTEXT] [--max-cycles MAX_CYCLES] [--list-cases] [--benchmark] [--markdown MARKDOWN] [--json JSON] [--debug] [--profile-aliases] [--alias-report ALIAS_REPORT] kernel
+<div class="language-text highlight"><pre><span></span><code><span id="__span-6-1"><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a>run_kernel [-h] [--case CASE] [--format FORMAT] [--input NAME=PATH.npy] [--output OUTPUT] [--trace TRACE] [--context CONTEXT] [--max-cycles MAX_CYCLES] [--list-cases] [--benchmark] [--markdown MARKDOWN] [--json JSON] [--debug] [--profile-aliases] [--alias-report ALIAS_REPORT] [--tables] kernel
 </span></code></pre></div>
 <table>
 <thead>
@@ -3316,6 +3316,12 @@ same label runs every case in every format.</p>
 <td><code>ALIAS_REPORT</code></td>
 <td></td>
 <td>write the alias profile as JSON instead (implies profiling; with --format all, PATH.&lt;format&gt;.json each)</td>
+</tr>
+<tr>
+<td><code>--tables</code></td>
+<td>flag</td>
+<td></td>
+<td>print each XMEM table the run used and the findings against [tables]</td>
 </tr>
 </tbody>
 </table>

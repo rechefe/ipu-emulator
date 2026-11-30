@@ -3082,9 +3082,10 @@ as a runtime loop, with a runtime branch selecting the right block.</p>
 <p>A row spans several chunks, so the max and the sum span them too. Each pass
 keeps a <strong>running</strong> per-row scalar: <code>AGG.*.FIRST</code> on the first chunk, then plain
 <code>AGG.*</code> on the rest, combining into the same accumulator slot.</p>
-<p>When <code>N</code> is not a multiple of 128 the last chunk is partial and reduces with
-<code>valid_elements = tail</code> instead of 128. When <code>N</code> <em>is</em> a multiple of 128 there is
-no tail chunk at all.</p>
+<p>The last chunk of a row is always the <strong>tail</strong> and reduces with
+<code>valid_elements = tail</code> (1 to 128) instead of 128. When <code>N</code> is a multiple of
+128 the last whole chunk is the tail, with <code>tail = 128</code>, so no chunk is loaded
+past the row.</p>
 <h2 id="the-column-kernels">The column kernels<a class="headerlink" href="#the-column-kernels" title="Permanent link">&para;</a></h2>
 <p>Column softmax is the <strong>transpose</strong> of row softmax, and the difference is
 structural rather than cosmetic.</p>
@@ -3224,7 +3225,7 @@ array of that shape and writes <code>out/y.npy</code>. See
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="October 23, 2026 20:55:31 UTC"><span class="timeago" datetime="2026-10-23T20:55:31+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="October 23, 2026 20:55:31 UTC">2026-10-23</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="November 2, 2026 14:03:24 UTC"><span class="timeago" datetime="2026-11-02T14:03:24+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="November 2, 2026 14:03:24 UTC">2026-11-02</span>
   </span>
 
     

@@ -2927,9 +2927,11 @@ register reads: <a href="../instructions/#activatequantize-activate-quantize-and
   <code>qf</code> the QF half naming the NX8 output format
   (<a href="../configuration-registers/">Configuration registers</a>). Both always name a
   half: a bare <code>CR15</code> is an assembler error.</li>
-<li><code>table_id</code> (a CR) and <code>table_offset</code> (an LR) give the row,
-  <code>CR[table_id] + LR[table_offset]</code>
-  (<a href="../../../requirements/open-questions/#conflicts-between-existing-documents">OQ-8</a>).</li>
+<li><code>table_id</code> (a CR holding a table ID, 0-15) and <code>table_offset</code> (an LR) give
+  the row: row <code>LR[table_offset]</code> of table <code>CR[table_id]</code>
+  (<a href="../../../requirements/memory-access/#address">Memory access</a>). The
+  emulator resolves the ID once a table set is bound
+  (<code>ReferenceModel.bind_tables</code>); with none bound, the CR holds a flat row.</li>
 </ul>
 <p><strong>Operation.</strong> The instruction reads the forwarded <code>R_ACC</code> (this word's ACC
 result, <a href="../../../explanation/timing-model/#rule-3">timing model</a>) and leaves it
@@ -2977,8 +2979,8 @@ computes the function the test declares as loaded:</p>
 </span></code></pre></div>
 <h2 id="ldlut"><code>LD.LUT</code><a class="headerlink" href="#ldlut" title="Permanent link">&para;</a></h2>
 <p><strong>Syntax:</strong> <code>LD.LUT lut_addr table_id table_offset</code>.</p>
-<p><code>LD.LUT</code> copies the first 128 bytes (1024 bits) of row
-<code>CR[table_id] + LR[table_offset]</code> into LUT segment <code>lut_addr</code> (0–4; 5–7 are
+<p><code>LD.LUT</code> copies the first 128 bytes (1024 bits) of
+row <code>LR[table_offset]</code> of table <code>CR[table_id]</code> into LUT segment <code>lut_addr</code> (0–4; 5–7 are
 reserved). Segments 0–3 hold table bits; segment 4 holds the last 256 table
 bits and the 46-bit LUT metadata (<code>max_exp_num</code>, <code>neg_c</code>, <code>pos_c</code>,
 <code>range_mode</code>, <code>neg_mode</code>, <code>pos_mode</code>). It reads no row metadata and scales
@@ -3000,7 +3002,7 @@ format is published (<code>ipu_isa/lut.py</code>):</p>
 <p><code>ACTIVATE.EXACT</code> applies the exact Python activation (<code>apply_activation</code> in
 <code>src/ipu-emu/src/ipu_emu/activations.py</code>) to the active elements of the
 forwarded <code>R_ACC</code> and stores the row as 128 FP32 values at
-<code>CR[table_id] + LR[table_offset]</code>, inactive lanes 0. It has the 13 functions
+row <code>LR[table_offset]</code> of table <code>CR[table_id]</code>, inactive lanes 0. It has the 13 functions
 of the <code>ActivationFn</code> operand (<code>ACTIVATION_FN_NAMES</code>): <code>identity</code>, <code>relu</code>,
 <code>relu6</code>, <code>sigmoid</code>, <code>tanh</code>, <code>gelu</code>, <code>softplus</code>, <code>elu</code>, <code>exp2</code>, <code>reciprocal</code>,
 <code>rsqrt</code>, <code>silu</code> and <code>window</code>. Unlike <code>ACTIVATE.QUANTIZE</code>, <code>rsqrt</code> of an input
@@ -3050,7 +3052,7 @@ The defaults are placeholders until calibration: <code>a = 0.0</code>, <code>b =
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="October 23, 2026 22:14:22 UTC"><span class="timeago" datetime="2026-10-23T22:14:22+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="October 23, 2026 22:14:22 UTC">2026-10-23</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="November 3, 2026 19:33:52 UTC"><span class="timeago" datetime="2026-11-03T19:33:52+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="November 3, 2026 19:33:52 UTC">2026-11-03</span>
   </span>
 
     

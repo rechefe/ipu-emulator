@@ -3123,12 +3123,12 @@ by <a href="../../../src/ipu-gen/src/ipu_gen/sv_package.py"><code>sv_package.py<
 <tr>
 <td><code>table_id</code></td>
 <td><a href="../../reference/isa/operand-types/#cridx"><code>CrIdx</code></a></td>
-<td><code>CR0</code>-<code>CR15</code>. Base row in XMEM. The CTRL stage resolves it.</td>
+<td><code>CR0</code>-<code>CR15</code>. Holds the table ID (<code>0</code>-<code>15</code>) of the table. The CTRL stage resolves the row address <code>{table_id, table_offset}</code> (<a href="../ARCH-ipu-top/#9-memory-model">IPU ARCH 9</a>).</td>
 </tr>
 <tr>
 <td><code>table_offset</code></td>
 <td><a href="../../reference/isa/operand-types/#lridx"><code>LrIdx</code></a></td>
-<td><code>LR0</code>-<code>LR15</code>. Row offset in XMEM. The CTRL stage resolves it.</td>
+<td><code>LR0</code>-<code>LR15</code>. Row offset in the table. The CTRL stage resolves it.</td>
 </tr>
 </tbody>
 </table>
@@ -3380,13 +3380,13 @@ range is <code>-2</code> to <code>2^range_exp = 2</code>.
 <td><code>table_id</code></td>
 <td><a href="../../reference/isa/operand-types/#cridx"><code>CrIdx</code></a></td>
 <td>Store</td>
-<td><code>CR0</code>-<code>CR15</code>. Base row in XMEM. The CTRL stage resolves it.</td>
+<td><code>CR0</code>-<code>CR15</code>. Holds the table ID (<code>0</code>-<code>15</code>) of the table. The CTRL stage resolves the row address <code>{table_id, table_offset}</code> (<a href="../ARCH-ipu-top/#9-memory-model">IPU ARCH 9</a>).</td>
 </tr>
 <tr>
 <td><code>table_offset</code></td>
 <td><a href="../../reference/isa/operand-types/#lridx"><code>LrIdx</code></a></td>
 <td>Store</td>
-<td><code>LR0</code>-<code>LR15</code>. Row offset in XMEM. The CTRL stage resolves it.</td>
+<td><code>LR0</code>-<code>LR15</code>. Row offset in the table. The CTRL stage resolves it.</td>
 </tr>
 </tbody>
 </table>
@@ -3402,7 +3402,7 @@ range is <code>-2</code> to <code>2^range_exp = 2</code>.
 </span><span id="__span-8-9"><a id="__codelineno-8-9" name="__codelineno-8-9" href="#__codelineno-8-9"></a>
 </span><span id="__span-8-10"><a id="__codelineno-8-10" name="__codelineno-8-10" href="#__codelineno-8-10"></a>aaq_out.scale            = scale                        // section 4.3.2.1
 </span><span id="__span-8-11"><a id="__codelineno-8-11" name="__codelineno-8-11" href="#__codelineno-8-11"></a>aaq_out.dynamic_exponent = dynamic ? (fe == 2) : 0            // section 4.3.2.3
-</span><span id="__span-8-12"><a id="__codelineno-8-12" name="__codelineno-8-12" href="#__codelineno-8-12"></a>XMEM[table_id + table_offset] = aaq_out                 // 4.3.3: store
+</span><span id="__span-8-12"><a id="__codelineno-8-12" name="__codelineno-8-12" href="#__codelineno-8-12"></a>XMEM[{table_id, table_offset}] = aaq_out                 // 4.3.3: store
 </span></code></pre></div>
 <h4 id="example_2">Example<a class="headerlink" href="#example_2" title="Permanent link">&para;</a></h4>
 <div class="language-text highlight"><pre><span></span><code><span id="__span-9-1"><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a>ACTIVATE.QUANTIZE relu CR15.L CR15.H CR13 LR0;;
@@ -4080,7 +4080,7 @@ negative, so the block selects <strong><code>fe1</code></strong>.</p>
 <hr />
 <h4 id="433-store">4.3.3 Store<a class="headerlink" href="#433-store" title="Permanent link">&para;</a></h4>
 <p>Writes the quantized result, on <code>output data</code>, to XMEM row
-<code>table_id + table_offset</code>.</p>
+<code>{table_id, table_offset}</code>: row <code>table_offset</code> of the table <code>table_id</code>.</p>
 <p><a href="../ARCH-ipu-top/#72-row-layout">IPU ARCH 7.2</a> defines the row layout.</p>
 <blockquote>
 <p><strong>Note:</strong> The AaQ-Str stage gets the XMEM write address explicitly.</p>
@@ -4128,7 +4128,7 @@ negative, so the block selects <strong><code>fe1</code></strong>.</p>
 <tr>
 <td>LUT load source</td>
 <td><code>input_data[31:0]</code>.</td>
-<td>The first 128 bytes of the XMEM row at <code>table_id + table_offset</code>.</td>
+<td>The first 128 bytes of the XMEM row at <code>{table_id, table_offset}</code>: row <code>table_offset</code> of the table <code>table_id</code>.</td>
 </tr>
 </tbody>
 </table>
@@ -4154,7 +4154,7 @@ negative, so the block selects <strong><code>fe1</code></strong>.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="October 31, 2026 16:35:15 UTC"><span class="timeago" datetime="2026-10-31T16:35:15+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="October 31, 2026 16:35:15 UTC">2026-10-31</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="November 3, 2026 19:33:52 UTC"><span class="timeago" datetime="2026-11-03T19:33:52+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="November 3, 2026 19:33:52 UTC">2026-11-03</span>
   </span>
 
     
@@ -4164,7 +4164,7 @@ negative, so the block selects <strong><code>fe1</code></strong>.</p>
     <span class="md-icon" title="Created">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M14.47 15.08 11 13V7h1.5v5.25l3.08 1.83c-.41.28-.79.62-1.11 1m-1.39 4.84c-.36.05-.71.08-1.08.08-4.42 0-8-3.58-8-8s3.58-8 8-8 8 3.58 8 8c0 .37-.03.72-.08 1.08.69.1 1.33.32 1.92.64.1-.56.16-1.13.16-1.72 0-5.5-4.5-10-10-10S2 6.5 2 12s4.47 10 10 10c.59 0 1.16-.06 1.72-.16-.32-.59-.54-1.23-.64-1.92M18 15v3h-3v2h3v3h2v-3h3v-2h-3v-3z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="October 31, 2026 16:35:15 UTC"><span class="timeago" datetime="2026-10-31T16:35:15+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="October 31, 2026 16:35:15 UTC">2026-10-31</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="November 3, 2026 19:33:52 UTC"><span class="timeago" datetime="2026-11-03T19:33:52+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="November 3, 2026 19:33:52 UTC">2026-11-03</span>
   </span>
 
     

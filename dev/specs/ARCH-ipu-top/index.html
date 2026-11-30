@@ -3876,8 +3876,11 @@ the constant <code>0.0</code> and <code>CR1</code> is the constant <code>1.0</co
 <p>A <code>CR</code> that holds an integer is 32 bits in two's complement. An <code>LR</code> or <code>COND</code>
 operand that names a half (<code>CRn.L</code> or <code>CRn.H</code>) reads it sign-extended.</p>
 <h2 id="9-memory-model">9. Memory Model<a class="headerlink" href="#9-memory-model" title="Permanent link">&para;</a></h2>
-<p>Every XMEM access names a base <code>CR</code> and an offset <code>LR</code>:</p>
-<div class="language-text highlight"><pre><span></span><code><span id="__span-2-1"><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>row_address = CR[base] + LR[offset]
+<p>Every XMEM access names a base <code>CR</code> and an offset <code>LR</code>. The <code>CR</code> holds a bare
+table ID, never an offset, and any <code>CR</code> can name a table (<code>CR0</code> holds the ID <code>0</code>
+and <code>CR1</code> the ID <code>1</code>). The row address is the concatenation of the table ID
+and the offset, not a sum:</p>
+<div class="language-text highlight"><pre><span></span><code><span id="__span-2-1"><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>row_address = {table_id, offset}     // table_id = CR[base][3:0], offset = LR[offset]
 </span></code></pre></div>
 <table>
 <thead>
@@ -3891,12 +3894,12 @@ operand that names a half (<code>CRn.L</code> or <code>CRn.H</code>) reads it si
 <tr>
 <td><code>table_id</code></td>
 <td>4</td>
-<td>Table that holds the array.</td>
+<td>Table that holds the array. The four low bits of the base <code>CR</code>.</td>
 </tr>
 <tr>
 <td><code>offset</code></td>
 <td>20</td>
-<td>Row in the table.</td>
+<td>Row in the table. The offset <code>LR</code>.</td>
 </tr>
 </tbody>
 </table>
@@ -3952,6 +3955,10 @@ and the table set of the inactive context.</p>
     I--&gt;&gt;H: KERNEL_DONE</code></pre>
 <p><a href="../../requirements/execution-flow/">Execution flow</a> defines the commands and the
 state transitions.</p>
+<p><strong>Kernel start.</strong> A kernel start sets <code>R_MASK</code> to all ones unless the kernel is
+launched to keep it (<a href="../../requirements/open-questions/">OQ-50</a>). It writes no
+other register: LR, the vector registers and the accumulator keep what the
+previous kernel left, so the new kernel writes a register before it reads it. The CRs are the host's: the kernel's CR bank.</p>
 <blockquote>
 <p><strong>TBD - ask Aviv:</strong> after the <code>HALT</code> instruction retires, does the kernel end
 (the IPU goes to <code>IDLE</code>, or the armed kernel starts), or does the IPU enter
@@ -4042,7 +4049,7 @@ read-out.</p>
 <tr>
 <td>Row address</td>
 <td><code>table_id</code> and <code>offset</code> (section 9).</td>
-<td>A flat row number, <code>0</code>-<code>16383</code> in NX8. A base <code>CR</code> with <code>table_id</code> bits set is out of range.</td>
+<td>With a table set bound (<code>ReferenceModel.bind_tables</code>), as the spec: the base <code>CR</code> holds a table ID <code>0</code>-<code>15</code>, and the row is the table's first row plus the offset. An ID that is not bound, or an offset past the table's rows, faults F-6. With no table set bound, which is the reset state and what the conformance suite and the RTL testbenches run, the base <code>CR</code> holds a flat row number <code>0</code>-<code>16383</code> in NX8 and the row is <code>CR[base] + LR[offset]</code>. A base <code>CR</code> with <code>table_id</code> bits set is then out of range.</td>
 </tr>
 <tr>
 <td>Dynamic format</td>
@@ -4053,6 +4060,11 @@ read-out.</p>
 <td><code>NaN</code> in NX8</td>
 <td>Section 7.1.</td>
 <td>No <code>NaN</code> code.</td>
+</tr>
+<tr>
+<td>Kernel start</td>
+<td>Section 10: <code>R_MASK</code> becomes all ones; the other registers keep their values.</td>
+<td>The emulator has no kernel start. The harness writes <code>R_MASK</code> and fills the LRs and the data registers with seeded garbage at each launch (<code>ipu_harness.kernel_start</code>).</td>
 </tr>
 </tbody>
 </table>
@@ -4083,7 +4095,7 @@ read-out.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="October 31, 2026 16:35:15 UTC"><span class="timeago" datetime="2026-10-31T16:35:15+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="October 31, 2026 16:35:15 UTC">2026-10-31</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="November 3, 2026 19:33:52 UTC"><span class="timeago" datetime="2026-11-03T19:33:52+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="November 3, 2026 19:33:52 UTC">2026-11-03</span>
   </span>
 
     

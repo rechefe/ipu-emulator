@@ -5478,20 +5478,20 @@ for i in 0..7: dest_byte[i] = clamp(dest_byte[i] + byte_val, 0, 255)</code></p>
 <tr>
 <td><code>offset</code></td>
 <td><a href="../operand-types/#lridx"><code>LrIdx</code></a></td>
-<td><code>offset</code>: <strong><code>LR0</code></strong>…<strong><code>LR15</code></strong> — offset register, in XMEM rows.</td>
+<td><code>offset</code>: <strong><code>LR0</code></strong>…<strong><code>LR15</code></strong> — offset register: the row in the table, counted in XMEM rows.</td>
 </tr>
 <tr>
 <td><code>base</code></td>
 <td><a href="../operand-types/#cridx"><code>CrIdx</code></a></td>
-<td><code>base</code>: <strong><code>CR0</code></strong>…<strong><code>CR15</code></strong> — base address register, in XMEM rows.</td>
+<td><code>base</code>: <strong><code>CR0</code></strong>…<strong><code>CR15</code></strong> — holds the table ID (0–15) of the table that is read. Any CR can name a table.</td>
 </tr>
 </tbody>
 </table>
 <p><strong>General description:</strong>
 Load data from memory into a multiplication stage register.</p>
 <p><strong>Pseudo code:</strong>
-<code>dest = Memory[row(offset + base)]  # one row = 128 elements: 128 B in NX8 mode, 512 B in FP32 mode
-dest.metadata = Metadata[row(offset + base)]  # NX8: scale, dynamic_exponent; FP32: 0</code></p>
+<code>dest = Memory[row(base, offset)]  # one row = 128 elements: 128 B in NX8 mode, 512 B in FP32 mode
+dest.metadata = Metadata[row(base, offset)]  # NX8: scale, dynamic_exponent; FP32: 0</code></p>
 <p><strong>Example of usage:</strong>
 <div class="language-asm highlight"><pre><span></span><code><span id="__span-13-1"><a id="__codelineno-13-1" name="__codelineno-13-1" href="#__codelineno-13-1"></a><span class="nf">SET</span><span class="w"> </span><span class="no">LR0</span><span class="w"> </span><span class="no">CR1</span><span class="c1">;;</span>
 </span><span id="__span-13-2"><a id="__codelineno-13-2" name="__codelineno-13-2" href="#__codelineno-13-2"></a><span class="nf">LD.MULT</span><span class="w"> </span><span class="no">R0</span><span class="w"> </span><span class="no">LR0</span><span class="w"> </span><span class="no">CR0</span><span class="c1">;;</span>
@@ -5514,12 +5514,12 @@ dest.metadata = Metadata[row(offset + base)]  # NX8: scale, dynamic_exponent; FP
 <tr>
 <td><code>offset</code></td>
 <td><a href="../operand-types/#lridx"><code>LrIdx</code></a></td>
-<td>offset: Offset register (LR0–LR15), in XMEM rows.</td>
+<td>offset: Offset register (LR0–LR15): the row in the table, counted in XMEM rows.</td>
 </tr>
 <tr>
 <td><code>base</code></td>
 <td><a href="../operand-types/#cridx"><code>CrIdx</code></a></td>
-<td>base: Base address register (CR0–CR15), in XMEM rows.</td>
+<td>base: Table ID register (CR0–CR15): holds the table ID (0–15) of the table that is read.</td>
 </tr>
 <tr>
 <td><code>index</code></td>
@@ -5531,8 +5531,8 @@ dest.metadata = Metadata[row(offset + base)]  # NX8: scale, dynamic_exponent; FP
 <p><strong>General description:</strong>
 Load with cyclic addressing into R_CYCLIC.</p>
 <p><strong>Pseudo code:</strong>
-<code>R_CYCLIC[index .. index+127] = Memory[row(offset + base)]   # index ∈ {0, 128, 256, 384}
-R_CYCLIC.metadata[index / 128] = Metadata[row(offset + base)]  # NX8; 0 in FP32 mode</code></p>
+<code>R_CYCLIC[index .. index+127] = Memory[row(base, offset)]   # index ∈ {0, 128, 256, 384}
+R_CYCLIC.metadata[index / 128] = Metadata[row(base, offset)]  # NX8; 0 in FP32 mode</code></p>
 <p><strong>Register reads:</strong> <code>offset</code> (<code>LR</code>): <a href="../../../explanation/timing-model/#rule-1">after LR writes</a>; <code>base</code> (<code>CR</code>): <a href="../../../explanation/timing-model/#slot-order">cycle start</a>; <code>index</code> (<code>LR</code>): <a href="../../../explanation/timing-model/#rule-1">after LR writes</a>.</p>
 <h3 id="ldmask-load-mask-register"><code>LD.MASK</code> — Load Mask Register<a class="headerlink" href="#ldmask-load-mask-register" title="Permanent link">&para;</a></h3>
 <p><strong>Syntax:</strong> <code>LD.MASK offset base</code></p>
@@ -5551,19 +5551,19 @@ R_CYCLIC.metadata[index / 128] = Metadata[row(offset + base)]  # NX8; 0 in FP32 
 <tr>
 <td><code>offset</code></td>
 <td><a href="../operand-types/#lridx"><code>LrIdx</code></a></td>
-<td>offset: Offset register (LR0–LR15), in XMEM rows.</td>
+<td>offset: Offset register (LR0–LR15): the row in the table, counted in XMEM rows.</td>
 </tr>
 <tr>
 <td><code>base</code></td>
 <td><a href="../operand-types/#cridx"><code>CrIdx</code></a></td>
-<td>base: Base address register (CR0–CR15), in XMEM rows.</td>
+<td>base: Table ID register (CR0–CR15): holds the table ID (0–15) of the table that is read.</td>
 </tr>
 </tbody>
 </table>
 <p><strong>General description:</strong>
 Load mask data from memory.</p>
 <p><strong>Pseudo code:</strong>
-<code>R_MASK = Memory[row(offset + base) .. +128B]  # reads only the row's first 128 B, in both modes -- the mask is 1 bit/element and does not scale with element width</code></p>
+<code>R_MASK = Memory[row(base, offset) .. +128B]  # reads only the row's first 128 B, in both modes -- the mask is 1 bit/element and does not scale with element width</code></p>
 <p><strong>Register reads:</strong> <code>offset</code> (<code>LR</code>): <a href="../../../explanation/timing-model/#rule-1">after LR writes</a>; <code>base</code> (<code>CR</code>): <a href="../../../explanation/timing-model/#slot-order">cycle start</a>.</p>
 <hr />
 <h2 id="mult-instructions">MULT Instructions<a class="headerlink" href="#mult-instructions" title="Permanent link">&para;</a></h2>
@@ -6176,12 +6176,12 @@ for i in mask..7:
 <tr>
 <td><code>table_id</code></td>
 <td><a href="../operand-types/#cridx"><code>CrIdx</code></a></td>
-<td>table_id: CR0–CR15 holding the base row</td>
+<td>table_id: CR0–CR15 holding the table ID (0–15) of the table that is read</td>
 </tr>
 <tr>
 <td><code>table_offset</code></td>
 <td><a href="../operand-types/#lridx"><code>LrIdx</code></a></td>
-<td>table_offset: LR0–LR15 holding the row offset (the row is CR[table_id] + LR[table_offset])</td>
+<td>table_offset: LR0–LR15 holding the row offset in the table (the row is row LR[table_offset] of table CR[table_id])</td>
 </tr>
 </tbody>
 </table>
@@ -6191,7 +6191,7 @@ Load the first 128 bytes (1024 bits) of one XMEM row into LUT segment <code>lut_
 <p>The architecture specs read the LUT from <code>R_ACC</code>; the emulator reads XMEM (ADR 0007, OQ-39). A word with <code>LD.LUT</code> and any <code>LD.*</code> of the LOAD slot is an assembler error: they share the XMEM read port.</p>
 </blockquote>
 <p><strong>Pseudo code:</strong>
-<code>row = CR[table_id] + LR[table_offset]
+<code>row = row LR[table_offset] of table CR[table_id]
 LUT.segment[lut_addr] = Memory[row][0 .. 127]  # 1024 bits, both modes</code></p>
 <p><strong>Example of usage:</strong>
 <div class="language-asm highlight"><pre><span></span><code><span id="__span-31-1"><a id="__codelineno-31-1" name="__codelineno-31-1" href="#__codelineno-31-1"></a><span class="nf">LD.LUT</span><span class="w"> </span><span class="mi">0</span><span class="w"> </span><span class="no">CR4</span><span class="w"> </span><span class="no">LR0</span><span class="c1">;;</span>
@@ -6229,17 +6229,17 @@ LUT.segment[lut_addr] = Memory[row][0 .. 127]  # 1024 bits, both modes</code></p
 <tr>
 <td><code>table_id</code></td>
 <td><a href="../operand-types/#cridx"><code>CrIdx</code></a></td>
-<td>table_id: CR0–CR15 holding the base row</td>
+<td>table_id: CR0–CR15 holding the table ID (0–15) of the table that is written</td>
 </tr>
 <tr>
 <td><code>table_offset</code></td>
 <td><a href="../operand-types/#lridx"><code>LrIdx</code></a></td>
-<td>table_offset: LR0–LR15 holding the row offset</td>
+<td>table_offset: LR0–LR15 holding the row offset in the table</td>
 </tr>
 </tbody>
 </table>
 <p><strong>General description:</strong>
-Activate the forwarded R_ACC (this cycle's ACC result), quantize the active elements to one NX8 row in the format the QF half <code>qf</code> names, and store the 128-byte row and its metadata (scale, dynamic exponent) at XMEM row CR[table_id] + LR[table_offset]. Inactive elements are written 0. In FP32 mode the activated row is stored as 512 bytes of FP32, inactive lanes 0, and <code>qf</code> is ignored. R_ACC is not modified.</p>
+Activate the forwarded R_ACC (this cycle's ACC result), quantize the active elements to one NX8 row in the format the QF half <code>qf</code> names, and store the 128-byte row and its metadata (scale, dynamic exponent) at XMEM row LR[table_offset] of table CR[table_id]. Inactive elements are written 0. In FP32 mode the activated row is stored as 512 bytes of FP32, inactive lanes 0, and <code>qf</code> is ignored. R_ACC is not modified.</p>
 <blockquote>
 <p>Special cases follow the architecture spec: reciprocal and rsqrt of a subnormal input add epsilon = 2^-127 with the input's sign; rsqrt of a negative input is NaN, which cannot be quantized (emulator error); exp2 of a positive input is an emulator error. ±inf saturates to the largest magnitude; a saturation sets QUANT_SATURATION. <code>generic</code> computes the function the test declares as loaded with <code>LD.LUT</code>.</p>
 </blockquote>
@@ -6248,7 +6248,7 @@ Activate the forwarded R_ACC (this cycle's ACC result), quantize the active elem
 NX8: (bytes, scale, dynamic_exponent) = quantize(y, QF[qf])  # ARCH-stage-aaq-str §4.3.2
      Memory[row] = bytes; Metadata[row] = (scale, dynamic_exponent)
 FP32: Memory[row] = y as 128 FP32 (inactive lanes 0)
-where row = CR[table_id] + LR[table_offset]</code></p>
+where row = row LR[table_offset] of table CR[table_id]</code></p>
 <p><strong>Example of usage:</strong>
 <div class="language-asm highlight"><pre><span></span><code><span id="__span-32-1"><a id="__codelineno-32-1" name="__codelineno-32-1" href="#__codelineno-32-1"></a><span class="nf">ACTIVATE.QUANTIZE</span><span class="w"> </span><span class="no">relu</span><span class="w"> </span><span class="no">CR15.L</span><span class="w"> </span><span class="no">CR14.L</span><span class="w"> </span><span class="no">CR2</span><span class="w"> </span><span class="no">LR0</span><span class="c1">;;</span>
 </span></code></pre></div></p>
@@ -6286,19 +6286,19 @@ where row = CR[table_id] + LR[table_offset]</code></p>
 <tr>
 <td><code>table_id</code></td>
 <td><a href="../operand-types/#cridx"><code>CrIdx</code></a></td>
-<td>table_id: CR0–CR15 holding the base row</td>
+<td>table_id: CR0–CR15 holding the table ID (0–15) of the table that is written</td>
 </tr>
 <tr>
 <td><code>table_offset</code></td>
 <td><a href="../operand-types/#lridx"><code>LrIdx</code></a></td>
-<td>table_offset: LR0–LR15 holding the row offset</td>
+<td>table_offset: LR0–LR15 holding the row offset in the table</td>
 </tr>
 </tbody>
 </table>
 <p><strong>General description:</strong>
-Emulator-only. Apply the exact Python activation to the active elements of the forwarded R_ACC and store the row as 128 FP32 values (512 bytes) at XMEM row CR[table_id] + LR[table_offset]; inactive lanes are written 0. Valid in FP32 mode only: a program that uses it is rejected when loaded into an NX8-mode IPU. R_ACC is not modified.</p>
+Emulator-only. Apply the exact Python activation to the active elements of the forwarded R_ACC and store the row as 128 FP32 values (512 bytes) at XMEM row LR[table_offset] of table CR[table_id]; inactive lanes are written 0. Valid in FP32 mode only: a program that uses it is rejected when loaded into an NX8-mode IPU. R_ACC is not modified.</p>
 <p><strong>Pseudo code:</strong>
-<code>row = CR[table_id] + LR[table_offset]
+<code>row = row LR[table_offset] of table CR[table_id]
 Memory[row] = activation(R_ACC[i]) as FP32 for active i, 0 for inactive i
 rsqrt(x) = 0 for x &lt;= 0; window(x) = 1 for a &lt;= x &lt; b, else 0. α for elu and the window bounds are emulator settings (docs/content/reference/isa/activate-quantize.md).</code></p>
 <p><strong>Example of usage:</strong>

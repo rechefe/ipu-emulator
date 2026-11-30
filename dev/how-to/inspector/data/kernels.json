@@ -11,7 +11,7 @@
    "case": "e4",
    "source_path": "kernels/conformance/vector_tour/vector_tour.asm",
    "format": "nx8",
-   "total_cycles": 33
+   "total_cycles": 32
   },
   {
    "id": "tour_e5",
@@ -23,7 +23,7 @@
    "case": "e5",
    "source_path": "kernels/conformance/vector_tour/vector_tour.asm",
    "format": "nx8",
-   "total_cycles": 33
+   "total_cycles": 32
   },
   {
    "id": "tour_e3",
@@ -35,7 +35,7 @@
    "case": "e3",
    "source_path": "kernels/conformance/vector_tour/vector_tour.asm",
    "format": "nx8",
-   "total_cycles": 33
+   "total_cycles": 32
   },
   {
    "id": "tour_dynamic",
@@ -47,7 +47,7 @@
    "case": "dynamic",
    "source_path": "kernels/conformance/vector_tour/vector_tour.asm",
    "format": "nx8",
-   "total_cycles": 33
+   "total_cycles": 32
   },
   {
    "id": "fc_e4",
