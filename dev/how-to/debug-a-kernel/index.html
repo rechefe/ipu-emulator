@@ -2987,7 +2987,7 @@ largest error.</p>
     each word runs, so the panes show the state that word reads.</p>
 </li>
 <li>
-<p>Check the scalars in CR/LR (<code>4</code>). Each region base and parameter is in the
+<p>Check the scalars in CR/LR (<code>4</code>). Each region's table ID and each parameter is in the
     CR the kernel's <a href="../../reference/glossary/">ABI</a> names (<code>[abi]</code> in
     <code>kernel.toml</code>). An LR that drives an address or a loop count must hold the
     value you expect.</p>
@@ -2995,7 +2995,8 @@ largest error.</p>
 <li>
 <p>Check the vectors in Pipeline Registers (<code>1</code>) and the data in XMEM (<code>3</code>).
     Press <code>F2</code> in XMEM and request the region, for example <code>row CR3 0 128 f32</code>
-    for an output region whose base row is in <code>CR3</code>. Press <code>f</code> to cycle the
+    for an output region whose table ID is in <code>CR3</code> (a run that binds tables
+    reads a CR base as the table's first row; an immediate is a row). Press <code>f</code> to cycle the
     tab's format until it matches the run's mode:</p>
 <table>
 <thead>
@@ -3160,7 +3161,7 @@ of kernels, and explains how to record a trace of your own case.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="October 23, 2026 20:55:31 UTC"><span class="timeago" datetime="2026-10-23T20:55:31+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="October 23, 2026 20:55:31 UTC">2026-10-23</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="November 4, 2026 02:52:41 UTC"><span class="timeago" datetime="2026-11-04T02:52:41+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="November 4, 2026 02:52:41 UTC">2026-11-04</span>
   </span>
 
     
