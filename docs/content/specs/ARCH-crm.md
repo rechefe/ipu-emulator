@@ -47,76 +47,49 @@ The CRM (Cache Replacement Management) performs the following tasks:
 | IPU handshake | Bidirectional | In: the IPU address and table ID of each access. Out: publish bank state. |
 | External Memory Interface | Bidirectional | Read and write interface for prefetch data and for write-back. |
 
-## 4. Tables
+## 4. Channels
 
-### 4.1 Table Types
+### 4.1 Channels Configurtion
 
-- 8 tables for each configuration.
-    each table has the property 
+| Field | Bits | Description |
+|-------|------|-------------|
+| `table_id` | 4 | The table that this channel handles |
+| `type` |  | `read`, `write` and `scratchpad`. |
+| `dram_base_address` | 26 | Resolution of 1KB. |
+| `table_size` | 24 | Resolution of 128 element. |
+| `xmem_bank_list[16]` | 4 | Ordered array of banks. |
+| `channel_inherit_list[16]` | 4 | Ordered array of channels, one for each bank in `xmem_bank_list`. The channel that inherits the bank, or `no_name` when the bank is not inherited. |
+| `xmem_num_of_banks` | 5 | Number of banks. |
+| `external_memory_en` | 1 | Enables read and write to external memory: prefetch for a read and write-back. |
+| `num_loops` | 8? | Number of times to read the table.|
+| `jump_back` | 13 | The number of addresses that the IPU can go back after it reads an address. Example: `read_addr = 100` and `jump_back = 10`. The IPU cannot access addresses `0`-`90`. `jump_back` can be `INF`: the IPU can go back to any address of the table. |
+| `num_bits` | 4 | The number of bits for each element. It is the compressed format of the elements that the IPU transfers. |
+
+### 4.2 Bank Configuration
+
+| Field | Bits | Description |
+|-------|------|-------------|
+| `last_channel_used` |  | The last channel that uses the bank in this kernel. After this table, no table in this kernel uses the bank. |
+
+### 4.3 Channel Types
+
+-  15 Channels for each configuration.
+    each Channel has the property 
         `external_memory_en`
->snooping releate to any indication form the ipu regarding relasing of banks 
-- Each table handles one data flow that relates to the active kernel.
-- There are several types of tables:
-    - **read-only:** Reads data from external memory and stores it in the
-      dedicated banks of the cache. Uses cache snooping for bank release.
+- Each channel handles one data flow that relates to the active kernel.
+- There are several types of channels:
+    
+    - **read:** Reads data from the dedicated banks of the table. Uses cache snooping for bank release.
+    if external_memory_en = 1 pre-fetch data form external memory.
 
-        | `external_memory_en` | Description |Full residency |
-        |------|-------------|------|
-        | `0` | Data already exist and can be release there is no furher use  | T |
-        | `1` | prefetch from external memory, bank release by snooping. | T/F |
-
-
-    - **write-only:** write data form cache to extrenal memory use snooping for bank release.
-   
-
-        | `external_memory_en` | Description |Full residency |
-        |------|-------------|------|
-        | `0` | Not supported  |  |
-        | `1` | write-back to external memory, bank release by snooping. | T/F |
-
-
-
-    - **read_after_write:** a table that first act like as write-only table and them switch mid kernel to read-only
-
-        Only these combinations are supported:
-
-        | Write `external_memory_en` | Read `external_memory_en` | Description |Full residency |
-        |------|------|-------------|------|
-        | `0` | `0` | The data stays in the cache. No write to external memory. The read releases the banks by snooping. | T |
-        | `1` | `0` | The data stays in the cache. A write-through also writes it to external memory. The read releases the banks by snooping. | T |
-        | `1` | `1` | Write-back to external memory, bank release by snooping. The read prefetches the data from external memory, bank release by snooping. | F |
+    - **write:** Write data to the dedicated banks of the table. Uses cache snooping for release .
+    if external_memory_en = 1 write-back data form external memory.
 
     - **scratchpad:** The IPU uses this table for temporary data. The IPU
       writes and reads it with random access. The CRM does no prefetch,
       write-back or snooping on this table. The table must be fully in the
       cache.
-
-        > **Note:** The CRM does not need to know about this table. We
-        > configure it in the CRM for good measure.
-
-
-### 4.2 Table Configurtion
-
-> **TBD:** State the number of tables and how the host writes them.
-
-| Field | Bits | Description |
-|-------|------|-------------|
-| `type` |  | `read-only`, `write-only`, `read-after-write`, `scratchpad`. |
-| `dram_base_address` | 32 | Resolution of 1KB. |
-| `table_size` |  | Resolution of 128 element. |
-| `xmem_bank_list[16]` | | Ordered array of banks. |
-| `table_inherit_list[16]` |  | Ordered array of table IDs, one for each bank in `xmem_bank_list`. Each table ID is the table that this table inherits the bank from, or `no_name` when the bank is not inherited. |
-| `xmem_num_of_banks` | 4 | Number of banks. |
-| `external_memory_en` |  | Enables read and write to external memory: prefetch for a read and write-back. |
-| `num_loops` |  | Number of times to read the table.|
-| `jump_back` |  | The number of addresses that the IPU can go back after it reads an address. Example: `read_addr = 100` and `jump_back = 10`. The IPU cannot access addresses `0`-`90`. `jump_back` can be `INF`: the IPU can go back to any address of the table. |
-| `num_bits` | 4 | The number of bits for each element. It is the compressed format of the elements that the IPU transfers. |
-
-### 4.3 Bank Configuration
-
-| Field | Bits | Description |
-|-------|------|-------------|
-| `last_table_used` |  | The last table that uses the bank in this kernel. After this table, no table in this kernel uses the bank. |
+        > **Note:** we could have configure it as a read/write with jumpback inf and external_memory_en = 0. but we keep this config for good practice.
 
 
 ## 5. CRM Operations
@@ -124,7 +97,7 @@ The CRM (Cache Replacement Management) performs the following tasks:
 ### 5.1 TAG and Bank State
 
 ```text
-TAG = [table_id, virtual_address[31:10]]
+TAG = [table_id, virtual_address[23:10]]
 ```
 
 `virtual_address` is in the context of the IPU and its per table
@@ -134,51 +107,75 @@ Each bank has this state:
 | Field | Description |
 |-------|-------------|
 | `tag` | The TAG of the page that the bank holds. `FREE` when the bank holds no page. |
-| `table_id` | The table that uses the bank. |
-| `table_state` | The state of the table in `table_id` for the bank: `used` or `free`. |
+| `loop_count` | starting from 0 to num_loops - 1  |
+| `channel_id` | The table that uses the bank. |
+| `in_use` | the bank is in use by the channel_id  |
+
+
+<!--| `table_state` | The state of the table in `table_id` for the bank: `used` or `free`. | -->
 
 The operations use these values:
 
 ```text
-page_number  = virtual_address[31:10]
+page_number  = virtual_address[23:10]
 bank(page_number) = xmem_bank_list[page_number % xmem_num_of_banks]
 ```
 
-### 5.2 Read-Only Table
+### 5.2 Read Table
 
 #### 5.2.1 CRM Side
 
-**Prefetch:**
+**Prefetch and tagging:**
 
 The CRM does this logic for each page:
 
+
 ```text
-if (bank(page_number).tag == FREE)
-    if (external_memory_en == 1)
-        prefetch the page from external memory into the bank
-    data_valid = 1
-    if (data_valid = 1)
-        bank(page_number).tag = TAG                      // TAG of the page
+    for l in num_loop:
+        for p in page_num:
+            if(bank(p).channel_id == my_channel_id)
+                if (bank(p).tag == FREE )
+                    if (external_memory_en == 1)
+                        prefetch the page from external memory into the bank
+
+                    bank(p).tag = TAG                  
+                    bank(p).loop_count = l   
 ```
 
 The CRM does this sequence `num_loops` times.
 
+
+
 **Snooping:**
 
+The CRM does this logic for each bank:
 ```text
-if (snoop_address)
-    bank(page_number).tag = FREE  
+
+    if ({bank.tag,FFFF} < snoop_address && bank.loop_count == table_snoop_loop )
+        bank.tag = FREE
+        if (bank.loop_count == num_loops)
+            bank.in_use = False
     
-if (hint)
-    all banks = FREE                   // TAG of the page
+    if (loop_jump && bank.loop_count == table_snoop_loop )
+        bank.tag = FREE      
+        table_snoop_loop++  
+
+     if (hint)
+        bank.tag = FREE
+        bank.in_use = False
+    
+
 ```
 
 The CRM keeps a snoop address for the table. The CRM uses the snoop address to release banks.
 snoop_address = virtual_address - jump_back
 The IPU cannot access an address below `snoop_address` again. Thus, the CRM can release these addresses.
+
+loop_jump: when (biggest_address - jump_back > virtual_address) this is true clean all bank.
+
 > **Note:** The CRM releases a full bank only. Thus, the CRM releases a bank only when `snoop_address` crosses the end of that bank.
 
-The CRM also monitors a hint from the IPU. The CRM uses this hint to release all the banks of the table.
+The CRM also monitors a hint from the IPU. The CRM uses this hint to release all the banks of the channel.
 
 
 #### 5.2.2 IPU Side
@@ -189,22 +186,36 @@ The CRM also monitors a hint from the IPU. The CRM uses this hint to release all
 if (bank(page_number).tag != TAG)
     IPU_stall
 ```
-
-### 5.3 Write-Only Table
+### 5.3 Write Table
 
 #### 5.3.1 CRM Side
 
-**Bank claim:**
+****tagging:**:**
 
 The CRM does this logic for each page in that order:
 
+for p in page_num:
+    if(bank(p).channel_id == my_channel_id)
+        if (bank(p).tag == FREE)
+            bank(p).tag = TAG                  
+       
+**Snooping:**
 ```text
-if (bank(page_number).tag == FREE)
-    data_valid = 1
-    bank(page_number).tag = TAG                      // TAG of the page
+    
+    if ({bank.tag,FFFF} < snoop_address )
+        if(external_memory_en == 1 )
+            write to external memory
+        bank.tag = FREE
+        bank.in_use = False
+    
+     if (hint)
+        if(external_memory_en == 1 )
+            write to external memory
+        bank.tag = FREE
+        bank.in_use = False
+        
 ```
 
-**Snooping:**
 
 The CRM keeps a snoop address for the table. The CRM uses the snoop address to release banks.
 snoop_address = virtual_address - jump_back
@@ -224,17 +235,53 @@ if (bank(page_number).tag != TAG)
     IPU_stall
 ```
 
-### 5.4 Read-After-Write Table
+### 5.4 Scratchpad Table
+****tagging:**:**
 
-The table first operates as a write-only table (section 5.3). The write
-phase ends when the IPU writes `last_address` and the write-back is
-complete. Then the table operates as a read-only table (section 5.2).
+The CRM does this logic for each page in that order:
+```
+for p in page_num:
+    if(bank(p).channel_id == my_channel_id)
+        if (bank(p).tag == FREE)
+            bank(p).tag = TAG                 
+```
 
-### 5.5 Scratchpad Table
+**Snooping:**
+```text
+    if (hint)
+        bank.tag = FREE
+        bank.in_use = False
+        if(bank.channel_id = last_channel_used[bank])
+            bank.channel_id = no_name
+          
 
-The CRM does no operation on this table.
+```
 
-### 5.6 Compression and Expansion
+### 5.6 Bank ownership transfer
+
+Each bank has one owner channel at a time. `bank.channel_id` holds the owner.
+A channel does tagging only on the banks that it owns (sections 5.2 to 5.4).
+
+When the owner channel is done with a bank, it sets `bank.in_use = False`.
+Then the CRM transfers the bank to the next channel.
+
+The CRM does this logic for each bank:
+
+```text
+for bank in banklist:
+    if (bank.in_use == False && channel_inherit_list[bank] == bank.channel_id)
+        bank.channel_id = my_channel_id
+        bank.in_use = True
+
+
+    if (owner == bank.last_channel_used)
+        bank.channel_id = owner of the bank in the next configuration
+        bank.in_use = True
+```
+
+The CRM does not change the data in the bank at a transfer.
+
+### 5.7 Compression and Expansion
 
 In external memory, each element has `num_bits` bits. In the cache, each
 element has 8 bits.
@@ -254,9 +301,4 @@ The CRM adds `8 - num_bits` zero bits at the LSB of each element.
 ```text
 cache_element = {external_element, (8 - num_bits)'b0}
 ```
-
-
-
 ---
-
-b 
