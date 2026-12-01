@@ -3,8 +3,8 @@
 The old harness let a kernel's case hand over a complete, pre-built XMEM image
 (the names in ``FORBIDDEN``). Every kernel now declares its inputs as tensors
 in ``kernel.toml`` and the harness places and packs each region. This test
-fails on any of those names in a checked-in file outside the history:
-``planning/`` and the ADRs (``docs/adr/``), which record the decision.
+fails on any of those names in a checked-in file outside the history: the
+ADRs (``docs/adr/``), which record the decision.
 
 It walks the checkout, not the runfiles (the data file below is a symlink into
 it), so it is tagged ``external`` and not cached.
@@ -25,7 +25,6 @@ FORBIDDEN = tuple(
 SKIPPED_DIRS = frozenset(
     {
         ".git",
-        "planning",
         "docs/adr",
         "node_modules",
         "__pycache__",
@@ -103,8 +102,6 @@ def test_no_whole_image_names_outside_the_history():
 def test_a_planted_name_is_found(tmp_path):
     (tmp_path / "kernels").mkdir()
     (tmp_path / "kernels" / "app.py").write_text(f"class X({FORBIDDEN[0]}):\n    pass\n")
-    (tmp_path / "planning").mkdir()
-    (tmp_path / "planning" / "note.md").write_text(FORBIDDEN[1])
     (tmp_path / "docs" / "adr").mkdir(parents=True)
     (tmp_path / "docs" / "adr" / "0001.md").write_text(FORBIDDEN[2])
     assert forbidden_uses(tmp_path) == [f"kernels/app.py:1: {FORBIDDEN[0]}"]

@@ -49,9 +49,9 @@ plain query at an FFN1 shape is refused: the activation is part of the query.
 
 The single-stream `matmul_*_x128` shapes run over all 4 pixel streams in one
 invocation, against one shared weight matrix. The 12 kernels are entries of
-`kernels/projections/registry.toml` over three templates: `proj_p4` (one token
-group, the activation a parameter), `proj_p4_2tg` and `proj_p4_2tg_silu` (two
-token groups). Each runs as `//kernels/projections:<kernel>`. The family also
+`kernels/projections/registry.toml` over two templates: `proj_p4` (one token
+group) and `proj_p4_2tg` (two token groups), the activation a parameter of
+both. Each runs as `//kernels/projections:<kernel>`. The family also
 holds the four packed linears (`op = "packed_linear"`), which run on the
 MobileViT packed layout: see
 [Normalization and shaping](normalization-and-shaping.md#the-mobilevit-packed-layout).

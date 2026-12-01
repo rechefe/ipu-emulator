@@ -60,15 +60,6 @@ def fill_nx8_cyclic(state: IpuState, values) -> None:
         state.regfile.set_register_bytes("r_cyclic_meta", k, row.metadata.to_bytes(2, "little"))
 
 
-def fill_nx8_ra(state: IpuState, values) -> None:
-    """Fill R0 ++ R1 (256 elements) with *values*, quantized row by row, and their metadata."""
-    values = list(values) + [0] * (256 - len(values))
-    for k in range(2):
-        row = encode_row(values[k * 128 : (k + 1) * 128], E4)
-        state.regfile.set_register_bytes("r", k, row.elements)
-        state.regfile.set_register_bytes("r_meta", k, row.metadata.to_bytes(2, "little"))
-
-
 def acc_lanes(state: IpuState) -> tuple[float, ...]:
     """R_ACC as 128 FP32 values."""
     return struct.unpack("<128f", state.regfile.get_r_acc_bytes())
