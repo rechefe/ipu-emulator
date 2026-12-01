@@ -50,7 +50,7 @@ neighbouring rows are not strictly comparable. The final check measured
   - `Ipu.close()` and `Cycle.close()` remove the IMEM write observer and release
     the engine.
   - `run_until_complete` and `run_with_debug` close the engine they build.
-  - `ReferenceModel.close()` (API 2.1.0) closes the engine and the commit
+  - `ReferenceModel.close()` (API 2.3.0) closes the engine and the commit
     recording, and detaches the alias profile, which keeps its counts. A closed
     model can still read and write registers and memory; `step`, `run` and
     `debug_run` raise `ConfigurationError("the model is closed")`.
@@ -94,7 +94,7 @@ neighbouring rows are not strictly comparable. The final check measured
   detach, then check that the state's XMEM is freed with the collector off.
 - `test_alias_profile.test_profiled_xmem_is_freed_without_the_cycle_collector`
   becomes `..._once_detached`: it detaches the profile first.
-- `test_reference_api_contract` gets the 2.1.0 snapshot (2.0.0 plus `close`)
+- `test_reference_api_contract` gets the 2.3.0 snapshot (2.2.0 plus `close`)
   and `test_a_closed_model_is_freed_on_release_and_runs_no_more`.
 - New tests:
   - `test_fused_mult_acc`: the fused and the general path give the same state,
