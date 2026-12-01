@@ -67,7 +67,11 @@ a separate promise.
   CR (`LD.LUT`, `ACTIVATE.QUANTIZE`, `ACTIVATE.EXACT`) holds a table ID 0-15,
   and an ID that is not bound or an offset past the table's rows faults F-6.
   With none bound, the reset state, a CR holds a flat row as before. 2.2.0
-  also added the field `XmemAccess.storage_row` (default `None`).
+  also added the field `XmemAccess.storage_row` (default `None`). 2.3.0
+  added `close()`, which releases the model's engine, its commit recording and
+  its alias profile, so the model and its XMEM are freed on release without
+  the cyclic garbage collector; a closed model's registers and memory stay
+  readable, and `step()`, `run()` and `debug_run()` raise `ConfigurationError`.
   Nothing earlier changed.
 
 `debug_run()` is the one escape hatch for tools such as the debugger: its
