@@ -59,7 +59,7 @@ The CRM (Cache Replacement Management) performs the following tasks:
 | `dram_base_address` | 26 | Resolution of 1KB. |
 | `table_size` | 24 | Resolution of 128 elements. |
 | `xmem_bank_list[16]` | 4 | Ordered array of banks. |
-| `channel_inherit_list[16]` | 4 | Ordered array of channels, one for each bank in `xmem_bank_list`. The channel that inherits the bank, or `no_name` when the bank is not inherited. |
+| `channel_inherit_list[16]` | 4 | Ordered array of channels, one for each bank in `xmem_bank_list`. The channel that this channel inherits the bank from, or `no_name` when the bank is not inherited. |
 | `xmem_num_of_banks` | 5 | Number of banks. |
 | `external_memory_en` | 1 | Enables read and write to external memory: prefetch for a read and write-back. |
 | `num_loops` | 8? | Number of times to read the table. |
@@ -85,9 +85,9 @@ The CRM (Cache Replacement Management) performs the following tasks:
       If `external_memory_en = 1`, writes back data to external memory.
 
     - **scratchpad:** The IPU uses this table for temporary data. The IPU
-      writes and reads it with random access. The CRM does no prefetch,
-      write-back or snooping on this table. The table must be fully in the
-      cache.
+      writes and reads it with random access. The CRM does no prefetch and
+      no write-back on this table. The hint releases the banks. The table
+      must be fully in the cache.
 
         > **Note:** We could have configured it as a read/write with `jump_back = INF` and `external_memory_en = 0`, but we keep this configuration for good practice.
 
@@ -119,6 +119,7 @@ page_number       = virtual_address[23:10]
 bank(page_number) = xmem_bank_list[page_number % xmem_num_of_banks]
 snoop_address     = virtual_address - jump_back
 loop_jump         = (biggest_address - jump_back > virtual_address)
+last_page_of_bank = (bank.tag.page + xmem_num_of_banks >= page_num)
 ```
 
 | Name | Description |
@@ -129,6 +130,8 @@ loop_jump         = (biggest_address - jump_back > virtual_address)
 | `table_snoop_loop` | The loop that the CRM does the snooping for. |
 | `loop_jump` | When it is true, the CRM cleans all the banks. |
 | `hint` | A hint from the IPU. The CRM uses this hint to release all the banks of the channel. |
+| `bank.tag.page` | The page number in the tag of the bank. |
+| `last_page_of_bank` | The bank holds the last page of the channel that uses this bank. |
 
 > **Note:** The CRM releases a full bank only. Thus, the CRM releases a bank only when `snoop_address` crosses the end of that bank.
 
@@ -157,12 +160,12 @@ for l in num_loops:
 The CRM does this logic for each bank:
 
 ```text
-if ({bank.tag,FFFF} < snoop_address && bank.loop_count == table_snoop_loop)
-    bank.tag = FREE
-    if (bank.loop_count == num_loops)
+if ({bank.tag.page, 3FF} < snoop_address && bank.loop_count == table_snoop_loop)
+    if (bank.loop_count == num_loops && last_page_of_bank)
         bank.in_use = False
         if (bank.channel_id == last_channel_used[bank])
             bank.channel_id = no_name
+    bank.tag = FREE
 
 if (loop_jump && bank.loop_count == table_snoop_loop)
     bank.tag = FREE
@@ -202,13 +205,14 @@ for p in page_num:
 **Snooping:**
 
 ```text
-if ({bank.tag,FFFF} < snoop_address)
+if ({bank.tag.page, 3FF} < snoop_address)
     if (external_memory_en == 1)
         write to external memory
+    if (last_page_of_bank)
+        bank.in_use = False
+        if (bank.channel_id == last_channel_used[bank])
+            bank.channel_id = no_name
     bank.tag = FREE
-    bank.in_use = False
-    if (bank.channel_id == last_channel_used[bank])
-        bank.channel_id = no_name
 
 if (hint)
     if (external_memory_en == 1)
@@ -359,7 +363,8 @@ sequenceDiagram
     Note over CRM: snoop_address goes above the last address of the bank
     CRM->>BANK: Read the page
     CRM->>EXT: Write the page (write-back)
-    CRM->>BANK: bank.tag = FREE, bank.in_use = False
+    CRM->>BANK: bank.tag = FREE
+    Note over CRM,BANK: After the last page that uses the bank, bank.in_use = False
 ```
 
 ### 6.3 Bank Ownership Transfer
@@ -376,13 +381,13 @@ sequenceDiagram
     Note over CRM,BANK: bank.channel_id = A and bank.tag is FREE
     CRM->>BANK: bank.tag = TAG of channel A
     IPU->>BANK: Writes of the page
-    Note over CRM: Snooping or hint for channel A
+    Note over CRM: Snooping of the last page that uses the bank, or hint, for channel A
     CRM->>BANK: bank.tag = FREE, bank.in_use = False
     Note over CRM,BANK: Ownership transfer. The data stays in the bank
     CRM->>BANK: bank.channel_id = B, bank.in_use = True
     CRM->>BANK: bank.tag = TAG of channel B (no prefetch)
     IPU->>BANK: Reads of the data that channel A wrote
-    Note over CRM: Snooping or hint for channel B
+    Note over CRM: Snooping of the last page that uses the bank, or hint, for channel B
     CRM->>BANK: bank.tag = FREE, bank.in_use = False
     CRM->>BANK: bank.channel_id = no_name
 ```
