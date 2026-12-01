@@ -1,6 +1,8 @@
 # maxpool2d_window: centred stride-1 KxK max-pool of [C, H, W], FP32, with K a
-# run-time loop bound (E07-14). Was a whole-image kernel. The
-# unrolled maxpool2d_nms7/nms9 entries take K = 7 and 9 at a lower cost.
+# run-time loop bound (E07-14). Was a whole-image kernel. Separable: a
+# horizontal max per padded row into the scratch plane h, built from R_CYCLIC
+# reads at shifts 0..3 only (F-10), then a vertical max over h. The unrolled
+# maxpool2d_nms7/nms9 entries take K = 7 and 9 at a lower cost.
 [kernel]
 op = "maxpool2d"
 formats = ["fp32"]
@@ -21,11 +23,12 @@ padding     = { type = "int", min = 0, max = 63 }     # kernel_size // 2
 centred   = "1 / (1 - (2 * padding + 1 - kernel_size) * (2 * padding + 1 - kernel_size))"
 tiles     = "ceil(width / (129 - kernel_size))"          # TILES_PER_ROW
 plane     = "(height + kernel_size - 1) * tiles"         # IN_PLANE_STRIDE (rows)
-seed_slot = "384"                                        # R_CYCLIC slot 3
-dx_bound  = "kernel_size - 1"                            # pre-increment bound
+full      = "(kernel_size - 1) // 3"                     # F: horizontal passes at shifts 0..3
+tail      = "kernel_size - 1 - 3 * ((kernel_size - 1) // 3)"  # e: the last pass's last shift (0..2)
+mid       = "(kernel_size - 3 * ((kernel_size - 1) // 3)) // 2"  # (e + 1) // 2: its middle shift
 qf        = "case_qf"                                    # the case's QF half (0: FP32 ignores it)
 
-# Placed from row 0: x, seed, y (the old image: input, seed row, output).
+# Placed from row 0: x, tmp, h, y.
 [inputs.x]
 shape = ["channels", "height", "width"]
 pack = "halo_tiled"                                      # ../pack.py
@@ -34,29 +37,35 @@ pack = "halo_tiled"                                      # ../pack.py
 shape = ["channels", "height", "width"]
 pack = "tiled"                                           # ../pack.py
 
-[scratch.seed]                                           # resident -FLT_MAX row
+[scratch.tmp]                                            # W_n between horizontal passes
 shape = [1, 128]
-fill = -3.4028234663852886e38
 after = "x"
+
+[scratch.h]                                              # one channel's horizontal maxima
+shape = ["plane", 128]
+after = "tmp"
 
 [abi]
 x           = "CR2"
 y           = "CR3"
-seed        = "CR4"
+tmp         = "CR4"
 tiles       = "CR5"
 plane       = "CR6"
 height      = "CR7"
 channels    = "CR8"
 kernel_size = "CR9"
-seed_slot   = "CR10"
-dx_bound    = "CR11"
+h           = "CR10"
+full        = "CR11"
+tail        = "CR12"
+mid         = "CR13"
 qf          = "CR14"
 
 # The XMEM tables (ipu_harness.tables): how the program walks each region.
 [tables]
-x = { jump_back = "max(0, height - 3)", pending = "repetitions not derived as a formula of the parameters" }
+x = {}
 y = {}
-seed = {}
+tmp = {}
+h = { repetitions = "2 * channels", jump_back = "max(0, (kernel_size - 1) * tiles - 1)" }   # per channel: written once, then read K rows a tile
 
 [golden]
 op = "maxpool2d"
