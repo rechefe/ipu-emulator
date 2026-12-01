@@ -65,7 +65,7 @@ block-beta
 | Block | Role | Defined in |
 |-------|------|------------|
 | RISC-V | The host. Loads kernels, and controls and debugs the IPU. | Section 12 |
-| XMEM | The IPU's external memory. | [Cache Unit Specification](cache-unit.md) |
+| XMEM | The IPU's external memory. | [CRM ARCH](ARCH-crm.md) |
 | Control | Holds the PC, the IMEM banks, the CR banks and the LR file. Fetches words, resolves branches and operand values, and executes the LR slots. | [Control Stage ARCH](ARCH-stage-ctrl.md) |
 | Mult and Load | Loads XMEM rows and multiplies vectors. | [MULT Stage ARCH](ARCH-stage-mult.md) |
 | Accumulator | Combines the multiply result into `R_ACC`. | [ACC Stage ARCH](ARCH-stage-acc.md) |

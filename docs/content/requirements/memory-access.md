@@ -28,7 +28,7 @@ The tag of an access is `{ctx, table_id, page}`, where `ctx` is `active_ctx`. An
 | Valid | The bank holds a tag. The IPU can load from it or store to it. | Yes, on a tag match |
 | Draining | The IPU flushed the bank. The DMA writes it to DRAM. | No |
 
-Each table has a `jump_back` parameter. When an access reaches row `jump_back` or beyond in a bank, the kernel does not access the previous bank of the table again. That access is the jump-back point of the previous bank. The cache unit specification, sections 9.1 and 9.2, defines the rule.
+Each table has a `jump_back` parameter. When an access reaches row `jump_back` or beyond in a bank, the kernel does not access the previous bank of the table again. That access is the jump-back point of the previous bank. The [CRM ARCH](../specs/ARCH-crm.md), sections 5.2 and 5.3, defines the rule.
 
 ## Cache agent
 

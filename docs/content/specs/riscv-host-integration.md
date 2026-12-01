@@ -23,7 +23,7 @@ Today the Python emulator is driven *directly* from Python: a test or app
 harness builds an `IpuState`, loads a program, sets `CR` registers, and calls
 `run_until_complete()`. The real hardware works differently — the
 [Control Stage ARCH](ARCH-stage-ctrl.md) and the
-[Cache Unit spec](cache-unit.md) both describe an **external RISC-V host** that
+[CRM ARCH](ARCH-crm.md) both describe an **external RISC-V host** that
 configures and sequences the IPU over an **APB** slave port: it writes the
 instruction memory and the `CR` file (inactive banks), triggers bank swaps,
 starts/stops the core, and reads back status.
@@ -75,7 +75,7 @@ would on hardware.
 - Modeling the full APB wire protocol (`psel`/`penable`/`pready` handshakes).
   We model the *register semantics* the APB slave exposes, addressed as a flat
   MMIO window; APB timing is out of scope.
-- DMA / CRM cache-unit modeling (see [cache-unit.md](cache-unit.md)). The
+- DMA / CRM cache-unit modeling (see [ARCH-crm.md](ARCH-crm.md)). The
   control block focuses on CTRL-stage configuration and sequencing.
 - Replacing the existing direct-Python harness. `run_until_complete()` and the
   debug CLI keep working; the host path is additive.

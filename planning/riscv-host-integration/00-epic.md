@@ -11,7 +11,7 @@ generated documentation.
 
 This realizes, in the emulator, the host model already described in the
 [Control Stage spec](../../docs/content/specs/stage-control.md) and the
-[Cache Unit spec](../../docs/content/specs/cache-unit.md): an external RISC-V host
+[CRM ARCH](../../docs/content/specs/ARCH-crm.md): an external RISC-V host
 that configures the IPU, programs instruction memory, and starts/stops the core
 over a host bus.
 
