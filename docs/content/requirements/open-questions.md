@@ -8,7 +8,7 @@ Questions OQ-18 onwards concern the emulator and the ISA definition, not only th
 
 | ID | Question | Proposal | Owner |
 |---|---|---|---|
-| OQ-1 | Which illegal states does the IPU detect, and what does each do? | The [fault list](faults.md#fault-list), rows F-1 to F-9, and the [arithmetic events](faults.md#arithmetic-events) | Yuval Harary |
+| OQ-1 | Which illegal states does the IPU detect, and what does each do? | The [fault list](faults.md#fault-list), rows F-1 to F-11, and the [arithmetic events](faults.md#arithmetic-events) | Yuval Harary |
 | OQ-2 | What does a word do when its fault enable bit is clear? | Decide per fault. For F-1, the slot with the reserved encoding executes as `NOP`. | Yuval Harary |
 
 ## Conflicts between existing documents

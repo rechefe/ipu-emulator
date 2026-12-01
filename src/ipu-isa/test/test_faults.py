@@ -19,9 +19,9 @@ from ipu_isa.tags import Tag
 from ipu_isa.view import isa, load_isa
 
 
-def test_nine_faults_in_priority_order():
+def test_eleven_faults_in_priority_order():
     assert list(FAULTS) == list(FaultId)
-    assert [int(fault_id) for fault_id in FAULTS] == list(range(1, 10))
+    assert [int(fault_id) for fault_id in FAULTS] == list(range(1, 12))
     for fault_id, info in FAULTS.items():
         assert info.id is fault_id
         assert fault_id.label == f"F-{int(fault_id)}"
@@ -121,7 +121,10 @@ EXPECTED_INSTRUCTION_FAULTS = {
     "LD.MULT.CYCLIC": ("F-4", "F-6", "F-7"),
     "LD.MASK": ("F-6", "F-7"),
     "LD.LUT": ("F-1", "F-6", "F-7"),  # lut_addr: codes 5..7 reserved
-    "MULT.RC.VV": ("F-1",),  # ra is a MultStageReg
+    "MULT.RC.VV": ("F-1", "F-10"),  # ra is a MultStageReg
+    "MULT.RC.VE": ("F-10",),
+    "MULT.RC.VS": ("F-10",),
+    "MULT.VE": ("F-11",),
     "ACC.STRIDE": ("F-1",),  # HorizontalStride/VerticalStride reserved3, ElementsInRow code 3
     "ACC.RESHAPE": ("F-5",),
     "ACTIVATE.QUANTIZE": ("F-1", "F-6", "F-7"),  # AaqActivationFn: code 7 reserved
@@ -153,5 +156,5 @@ def test_instruction_faults():
     assert {m: actual[m] for m in EXPECTED_INSTRUCTION_FAULTS} == EXPECTED_INSTRUCTION_FAULTS
     # HALT, NOP, the MULT/ACC instructions without reserved codes, and the
     # emulator-only ACTIVATE.EXACT, BREAK and BREAK.IFEQ raise none.
-    for mnemonic in ("HALT", "NOP", "ACC.ADD", "MULT.VE", "ACTIVATE.EXACT", "BREAK", "BREAK.IFEQ"):
+    for mnemonic in ("HALT", "NOP", "ACC.ADD", "MULT.EE", "ACTIVATE.EXACT", "BREAK", "BREAK.IFEQ"):
         assert actual[mnemonic] == ()

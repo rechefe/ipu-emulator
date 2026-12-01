@@ -4,6 +4,7 @@ its fault ID and the faulting word's PC, and the state records the halt.
 F-4, F-5 and F-6 from the handlers are also checked where their instructions
 are tested (``test_execute.py``); F-3 in ``test_cycle.py`` and
 ``test_timing_lr_views.py``. F-7 and F-8 are not modelled; F-9 is E04-21.
+F-10 and F-11 (the MULT operand windows, ADR 0008) are tested here.
 """
 
 from __future__ import annotations
@@ -18,6 +19,7 @@ from ipu_emu.errors import ConfigurationError, EmulatorError, EmulatorFault, XMe
 from ipu_emu.ipu import Ipu, plans_for
 from ipu_emu.ipu_state import HaltRecord
 from ipu_isa.faults import ArithmeticEvent, FaultId
+from ipu_isa.formats import ElementFormat
 from ipu_isa.slots import Slot
 
 
@@ -174,6 +176,95 @@ def test_an_acc_stride_past_r_acc_is_an_error_before_any_write():
     assert bytes(state.regfile.get_r_acc_bytes()) == before
 
 
+# --- F-10 and F-11: the MULT operand windows (ADR 0008) --------------------
+
+_MODES = [ElementFormat.NX8, ElementFormat.FP32]
+
+#: Each MULT.RC.* form, with rc_idx in LR1 and mask_shift in LR2 (0).
+_RC_FORMS = [
+    "MULT.RC.VV LR1 R0 0 LR2 CR15.L CR14.L ;;",
+    "MULT.RC.VE LR1 CR1 0 LR2 CR15.L CR14.L ;;",
+    "MULT.RC.VS LR1 0 LR2 CR15.L CR14.L ;;",
+]
+
+#: R_CYCLIC starts MULT accepts: within 3 of a multiple of 16 (mod 512).
+_RC_OK = [0, 1, 2, 3, 13, 14, 15, 16, 19, 29, 112, 125, 128, 493, 499, 509, 510, 511, 512, 515]
+#: Starts more than 3 from every multiple of 16 (mod 512).
+_RC_BAD = [4, 5, 7, 8, 11, 12, 20, 28, 132, 500, 504, 508, 516, 1036]
+
+
+def _window_state(asm: str, lr1: int, fmt: ElementFormat):
+    """*asm* then HALT, with LR1 = *lr1* set by the word's own LR slot (forwarded)."""
+    state = make_state(f"SET LR1 CR2 ; {asm}\nHALT ;;", cr={2: lr1}, fmt=fmt)
+    return state
+
+
+@pytest.mark.parametrize("fmt", _MODES, ids=str)
+@pytest.mark.parametrize("asm", _RC_FORMS, ids=lambda a: a.split()[0])
+@pytest.mark.parametrize("start", _RC_OK)
+def test_an_r_cyclic_start_within_3_of_a_multiple_of_16_runs(asm, start, fmt):
+    state = _window_state(asm, start, fmt)
+    assert run_until_complete(state) == 2
+    assert state.halt == HaltRecord("halt", 1, None) and not state.faults.sticky
+
+
+@pytest.mark.parametrize("fmt", _MODES, ids=str)
+@pytest.mark.parametrize("asm", _RC_FORMS, ids=lambda a: a.split()[0])
+@pytest.mark.parametrize("start", _RC_BAD)
+def test_any_other_r_cyclic_start_is_f10(asm, start, fmt):
+    state = _window_state(asm, start, fmt)
+    before = bytes(state.regfile.mutable("mult_res"))
+    fault = fault_of(state)
+    assert (fault.fault, fault.pc) == (FaultId.F10, 0)
+    assert f"R_CYCLIC start {start % 512} (mod 16 = {start % 16})" in fault.detail
+    # Precise: the word's LR write is undone and MULT_RES is untouched.
+    assert state.regfile.get_lr(1) == 0
+    assert bytes(state.regfile.mutable("mult_res")) == before
+    assert state.faults.sticky == {FaultId.F10}
+
+
+@pytest.mark.parametrize("fmt", _MODES, ids=str)
+@pytest.mark.parametrize("ra_idx", [0, 128, 256, 384])
+def test_mult_ve_at_r0_or_r1_runs(ra_idx, fmt):
+    state = _window_state("MULT.VE LR1 CR1 0 LR2 CR15.L CR14.L ;;", ra_idx, fmt)
+    assert run_until_complete(state) == 2 and not state.faults.sticky
+
+
+@pytest.mark.parametrize("fmt", _MODES, ids=str)
+@pytest.mark.parametrize("ra_idx", [1, 3, 16, 64, 127, 129, 255, 257])
+def test_any_other_mult_ve_ra_idx_is_f11(ra_idx, fmt):
+    state = _window_state("MULT.VE LR1 CR1 0 LR2 CR15.L CR14.L ;;", ra_idx, fmt)
+    fault = fault_of(state)
+    assert (fault.fault, fault.pc) == (FaultId.F11, 0)
+    assert f"ra_idx {ra_idx % 256};" in fault.detail
+    assert state.regfile.get_lr(1) == 0
+    assert state.faults.sticky == {FaultId.F11}
+
+
+@pytest.mark.parametrize("fmt", _MODES, ids=str)
+@pytest.mark.parametrize("ra_idx", [1, 127, 129, 255])
+def test_mult_ee_takes_any_ra_idx(ra_idx, fmt):
+    state = _window_state("MULT.EE LR1 CR1 0 LR2 CR15.L CR14.L ;;", ra_idx, fmt)
+    assert run_until_complete(state) == 2 and not state.faults.sticky
+
+
+def test_the_window_rule_reads_the_forwarded_lr():
+    # LR1 holds 5 at cycle start; the word's own SET makes it 3, which MULT reads.
+    state = make_state("SET LR1 CR2 ; MULT.RC.VS LR1 0 LR2 CR15.L CR14.L ;;\nHALT ;;", cr={2: 3})
+    state.regfile.set_lr(1, 5)
+    assert run_until_complete(state) == 2
+
+
+def test_f6_outranks_f10_in_one_word():
+    state = make_state(
+        "LD.MULT R0 LR0 CR3 ; MULT.RC.VS LR1 0 LR2 CR15.L CR14.L ;;\nHALT ;;",
+        cr={3: 0xFFFFFFFF},
+    )
+    state.regfile.set_lr(1, 4)
+    fault = fault_of(state)
+    assert fault.fault is FaultId.F6
+
+
 # --- enable bits and sticky flags (E04-22) ---------------------------------
 
 
@@ -226,7 +317,10 @@ def test_f9_disabled_runs_past_the_limit_and_sets_the_flag():
     assert state.faults.sticky == {FaultId.F9}
 
 
-@pytest.mark.parametrize("fault", [FaultId.F2, FaultId.F3, FaultId.F4, FaultId.F5, FaultId.F6])
+@pytest.mark.parametrize(
+    "fault",
+    [FaultId.F2, FaultId.F3, FaultId.F4, FaultId.F5, FaultId.F6, FaultId.F10, FaultId.F11],
+)
 def test_disabling_an_undecided_fault_is_refused_at_setup(fault):
     state = make_state("HALT ;;")
     with pytest.raises(ConfigurationError, match=f"{fault.label} cannot be disabled.*OQ-2"):

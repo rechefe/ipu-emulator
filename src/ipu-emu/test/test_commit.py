@@ -41,11 +41,11 @@ HEADER = Draft202012Validator(load_schema("trace"))
 # bump the version in its $id (Q11: minor for an added optional field, major
 # otherwise) and then update this table.
 SNAPSHOT = {
-    "commit_record": "1.1.0",
+    "commit_record": "1.2.0",
     "trace": "1.0.0",
 }
 SNAPSHOT_SHA256 = {
-    "commit_record": "797255cc505dcc70c0f27e5794761ef95bb56097a8ebaead8714e465f5b0cadd",
+    "commit_record": "1d4603294616f1cd90dedad88070dd6fdd1460dbc501c2502b6808e8683fecc3",
     "trace": "90e26dc04251f4d85de0d750b2cf2a0f9cba7ca1ff97a9c3f10d0e712ff342ee",
 }
 
