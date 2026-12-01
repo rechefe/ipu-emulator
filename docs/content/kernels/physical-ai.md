@@ -16,7 +16,7 @@ repo).
 
 | Model | One run is | Our cycles | SOL | Utilization |
 |---|---|---|---|---|
-| SmolVLA | one action chunk: 3 SigLIP images, the connector, the 16-layer VLM prefix (241 tokens), the 16-layer action expert over 10 flow steps (50 tokens) | 3,299.2 M | 3,240.1 M | **98.2%** |
+| SmolVLA | one action chunk: 3 SigLIP images, the connector, the 16-layer VLM prefix (241 tokens), the 16-layer action expert over 10 flow steps (50 tokens) | 3,299.3 M | 3,240.1 M | **98.2%** |
 | DP3 | one inference: the point encoder once and 10 UNet denoising steps | 71.3 M | 92.1 M (standard MAC count) | 129.1% of the standard count, **98.9%** of the real-tap SOL |
 
 DP3 exceeds 100 percent of its standard SOL because DP3's convolutions are
@@ -51,7 +51,7 @@ Cycles and SOL in millions; the rows are grouped by stage.
 | Expert gate / up + gated down + residual | 279.3 | 276.5 | 99.0% | 8.4% |
 | Expert RMSNorms (folded), final norm and RoPE | 0.4 | - | - | 0.0% |
 | Expert step I/O (action in / out, time MLP) | 6.4 | 6.3 | 97.9% | 0.2% |
-| **Total per action chunk** | **3,299.2** | **3,240.1** | **98.2%** | |
+| **Total per action chunk** | **3,299.3** | **3,240.1** | **98.2%** | |
 
 SigLIP is 77 percent of the cycles (three cameras of 1024 tokens), the
 action expert 13 percent, the VLM prefix 10 percent. Every projection runs at
@@ -872,6 +872,12 @@ Tolerance tiers: `FP32_LONG` for `pointnet_layer`, `EXACT` for `maxpool_points`.
   for 720 to 320 at 50 tokens, 2.9 percent over a plain `cm_out`
   (`gemm_tm/test_kv_cache.py`). No chain test runs it into the attention
   kernels yet.
+  The appended keys still need RoPE (positions 241..290) and the prefix keys
+  must not be rotated twice: run the channel-major `rope` over all three key
+  tiles of the cache with host cos / sin tables that hold cos = 1, sin = 0 at
+  the prefix positions (`x * 1 - y * 0` returns `x` exactly in FP32), 1,925
+  cycles a layer. The cross-attention layers re-project the cached K without
+  RoPE, as SmolVLA does.
 - **Expert self-attention is capped at 76 percent lanes.** 291 keys fill 3
   key tiles of 128 lanes (`291 / 384`); `attn_scores_tm` runs at 72 percent
   there, the lowest row of the SmolVLA table.
