@@ -195,7 +195,7 @@ INSTRUCTIONS: dict[str, tuple[str, tuple[ElementFormat, ...]]] = {
     "ADDB": ("ADDB LRD0 LR3 ;;\nADDB LRD2 CR5 ;;", _NARROW),
     "ADDBI": ("ADDBI LRD0 200 ;;\nADDBI LRD2 7 ;;", _NARROW),
     "MULT.RC.VV": (
-        "MULT.RC.VV LR0 R0 0 LR2 CR15.L CR14.L ;;\nMULT.RC.VV LR4 R1 1 LR0 CR15.L CR14.L ;;",
+        "MULT.RC.VV LR0 R0 0 LR2 CR15.L CR14.L ;;\nMULT.RC.VV LR3 R1 1 LR0 CR15.L CR14.L ;;",
         _DATAPATH,
     ),
     "MULT.RC.VE": (
@@ -203,11 +203,11 @@ INSTRUCTIONS: dict[str, tuple[str, tuple[ElementFormat, ...]]] = {
         _DATAPATH,
     ),
     "MULT.RC.VS": (
-        "MULT.RC.VS LR0 0 LR2 CR15.L CR14.L ;;\nMULT.RC.VS LR4 1 LR0 CR15.L CR14.L ;;",
+        "MULT.RC.VS LR0 0 LR2 CR15.L CR14.L ;;\nMULT.RC.VS LR3 1 LR0 CR15.L CR14.L ;;",
         _DATAPATH,
     ),
     "MULT.VE": (
-        "MULT.VE LR0 CR11 0 LR2 CR15.L CR14.L ;;\nMULT.VE LR1 CR1 1 LR0 CR15.L CR14.L ;;",
+        "MULT.VE LR0 CR11 0 LR2 CR15.L CR14.L ;;\nMULT.VE LR6 CR1 1 LR0 CR15.L CR14.L ;;",
         _DATAPATH,
     ),
     "MULT.EE": (
@@ -432,6 +432,20 @@ def fault_cases() -> list[Case]:
             scalars,
             fault_enables={"F-9": False},
             max_cycles=20,
+        ),
+        Case(
+            "fault_f10_rc_window",
+            "F-10: an R_CYCLIC start of 5, more than 3 from a multiple of 16",
+            "MULT.RC.VS LR4 0 LR2 CR15.L CR14.L ;;\nHALT ;;\n",
+            nx8,
+            scalars,
+        ),
+        Case(
+            "fault_f11_ve_ra_idx",
+            "F-11: a MULT.VE ra_idx of 1, neither R0 nor R1",
+            "MULT.VE LR1 CR1 0 LR2 CR15.L CR14.L ;;\nHALT ;;\n",
+            nx8,
+            scalars,
         ),
     ]
 

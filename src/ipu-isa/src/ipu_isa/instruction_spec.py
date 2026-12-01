@@ -539,7 +539,7 @@ INSTRUCTION_SPEC = {
                     "in NX8 mode the elements are decoded with the QF half `qf` and their rows' metadata."
                 ),
                 operands=[
-                    "`rc_idx`: **`LR0`**…**`LR15`** — base ELEMENT index into **`R_CYCLIC`** (cyclic, mod 512 elements; same unit as `LD.MULT.CYCLIC`'s `index`).",
+                    "`rc_idx`: **`LR0`**…**`LR15`** — base ELEMENT index into **`R_CYCLIC`** (cyclic, mod 512 elements; same unit as `LD.MULT.CYCLIC`'s `index`). The start modulo 16 must be 0–3 or 13–15, within 3 of a multiple of 16; any other start is fault F-10.",
                     "`ra`: **`R0`** | **`R1`** — multiplicand mult-stage register (same cycle as `LD.MULT` into **`R0`**/**`R1`** is allowed).",
                     "`mask_offset`: immediate mask slot **`0`**…**`7`** — selects one of eight 128-bit masks in **`R_MASK`**.",
                     _MASK_SHIFT_DOC,
@@ -579,7 +579,7 @@ INSTRUCTION_SPEC = {
                     "in NX8 mode the vector elements are decoded with the QF half `qf`."
                 ),
                 operands=[
-                    "`rc_idx`: **`LR0`**…**`LR15`** — base ELEMENT index into **`R_CYCLIC`** (cyclic, mod 512 elements; same unit as `LD.MULT.CYCLIC`'s `index`).",
+                    "`rc_idx`: **`LR0`**…**`LR15`** — base ELEMENT index into **`R_CYCLIC`** (cyclic, mod 512 elements; same unit as `LD.MULT.CYCLIC`'s `index`). The start modulo 16 must be 0–3 or 13–15, within 3 of a multiple of 16; any other start is fault F-10.",
                     "`src`: **`LR0`**…**`LR15`** | **`CR0`**…**`CR15`** — if an LR, its stored value selects the scalar from R0/R1 (0..127 → `R0[idx]`, 128..255 → `R1[idx - 128]`, decoded with `qf` and that row's metadata); if a CR, the CR is a MULT constant (NX8: the constant layout, with its own scale and type; FP32: float32 bits; CR0 = 0.0, CR1 = 1.0; see `CrIdx` and [CR scalars](../../explanation/element-formats.md#cr-scalars)).",
                     "`mask_offset`: immediate mask slot **`0`**…**`7`** — selects one of eight 128-bit masks in **`R_MASK`**.",
                     _MASK_SHIFT_DOC,
@@ -620,7 +620,7 @@ INSTRUCTION_SPEC = {
                     "in NX8 mode the elements are decoded with the QF half `qf`."
                 ),
                 operands=[
-                    "`rc_idx`: **`LR0`**…**`LR15`** — base ELEMENT index into **`R_CYCLIC`** (cyclic, mod 512 elements; same unit as `LD.MULT.CYCLIC`'s `index`).",
+                    "`rc_idx`: **`LR0`**…**`LR15`** — base ELEMENT index into **`R_CYCLIC`** (cyclic, mod 512 elements; same unit as `LD.MULT.CYCLIC`'s `index`). The start modulo 16 must be 0–3 or 13–15, within 3 of a multiple of 16; any other start is fault F-10.",
                     "`mask_offset`: immediate mask slot **`0`**…**`7`** — selects one of eight 128-bit masks in **`R_MASK`**.",
                     _MASK_SHIFT_DOC,
                     _DS_DOC,
@@ -666,7 +666,7 @@ INSTRUCTION_SPEC = {
                     "in NX8 mode the Ra elements are decoded with the QF half `qf`."
                 ),
                 operands=[
-                    "`ra_idx`: **`LR0`**…**`LR15`** — base element offset into combined Ra (`R0` ++ `R1`, 256 elements, cyclic mod 256).",
+                    "`ra_idx`: **`LR0`**…**`LR15`** — base element offset into combined Ra (`R0` ++ `R1`, 256 elements, cyclic mod 256). Its value modulo 256 must be `0` (`R0`) or `128` (`R1`); any other is fault F-11.",
                     _CONSTANT_DOC,
                     "`mask_offset`: immediate mask slot **`0`**…**`7`** — selects one of eight 128-bit masks in **`R_MASK`**.",
                     _MASK_SHIFT_DOC,

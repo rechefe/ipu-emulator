@@ -3,8 +3,8 @@
 An enabled fault halts the run and records its code and PC (E04-19). A
 disabled one only sets its sticky flag, and the word goes on: F-1's slot runs
 as NOP (the proposal on record in OQ-2), and a run past F-9's limit continues.
-What a word does when F-2 to F-6 is disabled is open (OQ-2), so disabling one
-is refused at setup rather than modelled by guess. F-7 and F-8 are not
+What a word does when F-2 to F-6, F-10 or F-11 is disabled is open (OQ-2), so
+disabling one is refused at setup rather than modelled by guess. F-7 and F-8 are not
 modelled: their bits may be cleared and change nothing.
 """
 
@@ -18,7 +18,17 @@ from ipu_isa.faults import FaultId
 __all__ = ["UNDECIDED", "FaultControl"]
 
 #: Faults whose behaviour when disabled OQ-2 has not decided.
-UNDECIDED = frozenset({FaultId.F2, FaultId.F3, FaultId.F4, FaultId.F5, FaultId.F6})
+UNDECIDED = frozenset(
+    {
+        FaultId.F2,
+        FaultId.F3,
+        FaultId.F4,
+        FaultId.F5,
+        FaultId.F6,
+        FaultId.F10,
+        FaultId.F11,
+    }
+)
 
 
 def _all_enabled() -> dict[FaultId, bool]:
@@ -46,8 +56,8 @@ class FaultControl:
         """Set or clear one enable bit.
 
         Raises:
-            ConfigurationError: Clearing F-2 to F-6, whose disabled behaviour
-                is not defined (OQ-2).
+            ConfigurationError: Clearing F-2 to F-6, F-10 or F-11, whose
+                disabled behaviour is not defined (OQ-2).
         """
         if not enabled and fault in UNDECIDED:
             raise ConfigurationError(_undecided(fault))
@@ -58,7 +68,7 @@ class FaultControl:
         that bypassed :meth:`set_enabled`).
 
         Raises:
-            ConfigurationError: F-2 to F-6 is disabled.
+            ConfigurationError: F-2 to F-6, F-10 or F-11 is disabled.
         """
         for fault in sorted(UNDECIDED):
             if not self.enable.get(fault, True):

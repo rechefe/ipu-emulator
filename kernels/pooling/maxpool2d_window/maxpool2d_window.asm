@@ -9,24 +9,30 @@
     radius 4), and any other stride-1 local-maximum pool. kernel.toml's derived
     value centred refuses an even K and a padding other than K//2.
 
-    K IS A RUN-TIME BOUND, NOT AN UNROLL:
-      The taps are two nested loops (dy outer, dx inner) reading CR9 = K, so one
-      assembled binary serves every window size. The 3x3 convolution kernel can
-      afford to unroll its nine taps because nine is fixed; here K reaches 9 or
-      more and, more to the point, R_CYCLIC holds only four 128-element slots --
-      so K rows cannot be resident at once for K > 4 and the rows have to be
-      streamed one at a time anyway.
+    K IS A RUN-TIME BOUND, NOT AN UNROLL: one assembled binary serves every
+    window size (the unrolled maxpool2d_nms7/nms9 entries are faster).
 
-      Only ONE rotating slot is therefore used (slot 0): load padded row y+dy,
-      take its K horizontal taps, load the next. Slot 3 holds a resident
-      -FLT_MAX row (see below) and slots 1 and 2 are unused.
+    SEPARABLE, AND EVERY R_CYCLIC READ STARTS 0..3 PAST A SLOT (F-10):
+      A MULT.RC.* window may start only within 3 of a multiple of 16 (the
+      FPGA's rule, ADR 0008), so a row cannot be read at shifts 4..12 and the
+      K horizontal taps cannot all be read from one loaded row once K > 4.
+      The max is taken in two phases per channel instead:
 
-    SEEDING THE MAXIMUM:
-      The tap loop is uniform -- every tap is an ACC.MAX -- so R_ACC has to be
-      seeded before the first one rather than by peeling a tap the loop bounds
-      cannot express. One resident row of -FLT_MAX, loaded into R_CYCLIC slot 3
-      once at startup, gives an ACC.MAX.FIRST word per output tile that costs a
-      single cycle and cannot win any subsequent maximum.
+      1. HORIZONTAL, once per padded input row (every row of the plane, each
+         tile alike): H[i] = max over dx in [0, K) of row i shifted by dx.
+         Let W_n be the max over a window of n. Reading W_n at shifts 0..3
+         gives W_(n+3) (the four windows [s, s+n) overlap into [0, n+3)), so
+         F = (K-1)//3 full passes take the row from W_1 to W_(1+3F), each
+         stored to the scratch row tmp and loaded again; a last pass reads
+         that at shifts 0, (e+1)//2 and e, with e = K-1-3F in 0..2 (three
+         windows [s, s+n) whose union is [0, n+e) for any n >= 1), and
+         stores W_K into the scratch plane H. (With F = 0 the last pass reads
+         the input row itself; with K = 1 it is a copy.)
+
+      2. VERTICAL, per output tile: out[y, t] = max over dy of H[y+dy, t],
+         every tap at shift 0. Row y is read once as ACC.MAX.FIRST and again
+         by the dy loop (a maximum does not change by taking an element
+         twice), so the loop runs K >= 1 times with no guard and no seed row.
 
     HALO TILING (what makes the horizontal shift work at a tile edge):
       A spatial row is cut into tiles of TC = 128 - (K-1) output columns, each
@@ -34,102 +40,123 @@
 
         element e of tile t = input column (t*TC + e - P)
 
-      Output lane j (0..TC-1) is column t*TC + j, and tap dx reads element
-      j + dx -- so every tap of every valid lane is satisfied from within the
-      one row, with no neighbouring-tile dependency. The largest element any
-      valid lane reads is (TC-1) + (K-1) = 127, exactly the last element of the
-      slot. Columns outside the image are stored as -FLT_MAX, which IS the
-      window's border: the identity of a maximum can never win (../pack.py:
-      halo_tiled lays the input out, tiled reads the output back).
+      Output lane j (0..TC-1) is column t*TC + j and reads elements j..j+K-1
+      <= 127 of its own tile row. Each pass keeps that: W_n at lane j uses
+      elements up to j+n-1, so the lanes past 127-(n-1) hold values of no
+      column (the next slot's) and no valid lane reads them. Columns outside
+      the image are stored as -FLT_MAX, which IS the window's border: the
+      identity of a maximum can never win (../pack.py: halo_tiled lays the
+      input out, tiled reads the output back).
 
     VERTICAL BORDER COSTS NOTHING:
       Each input plane carries P rows of -FLT_MAX above and below (the plane is
-      H + 2P spatial rows). Output row y then reads padded rows y .. y+K-1
-      unconditionally -- there is no top/bottom special case anywhere.
+      H + 2P spatial rows), and H keeps that layout. Output row y then reads
+      H rows y .. y+K-1 unconditionally.
 
-    THE TWO LOOP BOUNDS ARE NOT THE SAME NUMBER, AND THAT IS DELIBERATE:
-      BLT.S reads its register from the start-of-word SNAPSHOT. The dx counter is
-      incremented in the same word as its own BLT.S, so the branch sees the
-      PRE-increment value and must compare against K-1 (CR11). The dy counter is
-      incremented several words before its BLT.S, so that branch sees the
-      POST-increment value and compares against K (CR9). Making both compare
-      against K would run one tap too many per row.
+    TIMING: R_CYCLIC's CONTENTS are read from the start-of-word snapshot, so a
+    load needs one word before its first tap (the BEQ / BLT.S words below
+    double as that word). A store (ACTIVATE.EXACT) is read back by the next
+    word's load. BLT.S/BEQ read their registers from the start-of-word
+    snapshot: every counter is incremented at least one word before its
+    branch, so each compares its post-increment value.
 
     ABI (kernel.toml [abi]; CR0/CR1 are READ-ONLY hardware constants):
       CR0  = 0                        CR1  = 1  (-> 1.0 scalar; every +1)
       CR2  = INPUT_BASE   (rows)      CR3  = OUTPUT_BASE (rows)
-      CR4  = SEED_ROW     (rows)      -- one row of -FLT_MAX (scratch seed)
+      CR4  = TMP_ROW      (rows)      -- one scratch row: W_n between passes
       CR5  = TILES_PER_ROW -- tile-loop bound AND the row step between dy taps
-      CR6  = IN_PLANE_STRIDE = (H + 2P) * TILES_PER_ROW
+      CR6  = IN_PLANE_STRIDE = (H + 2P) * TILES_PER_ROW (also H's rows)
       CR7  = HEIGHT (output rows == input rows)
       CR8  = CHANNELS                 CR9  = K   (dy bound)
-      CR10 = 384 (R_CYCLIC slot-3 index, where the -FLT_MAX seed lives)
-      CR11 = K - 1 (dx bound)
+      CR10 = H_BASE       (rows)      -- the scratch plane H, one channel's
+      CR11 = F = (K-1)//3 (full horizontal passes)
+      CR12 = e = K-1-3F   (the last pass's last shift)
+      CR13 = (e+1)//2     (the last pass's middle shift)
       CR15.L = the default DS (ds(128)); CR14 = the QF
 
     LR uses 3 sub-slots; ";;" ends a VLIW word, ";" separates sub-instructions.
     Slot order within a word is LR -> LOAD -> MULT -> ACC -> AAQ -> AAQ_EXACT ->
-    COND. That is why a load can share a word with the LR add that positions it
-    (LDR offsets read LIVE), why R_CYCLIC needs one word of separation before
-    the multiply that consumes it (its CONTENTS are read from the snapshot),
-    and why the store's row counter is incremented in the word AFTER the store.
+    COND, so a load or a tap can share a word with the LR add that positions
+    it (LR offsets and the rc index are read LIVE).
 ========================================================================== -#}
 
-{%- set lr_zero  = "LR0"  -%}  {#- 0: mask_shift, slot-0 index, seed-row offset -#}
+{%- set lr_zero  = "LR0"  -%}  {#- 0: mask_shift, slot-0 index, tmp offset -#}
 {%- set lr_c     = "LR1"  -%}  {#- channel counter -#}
 {%- set lr_out   = "LR2"  -%}  {#- running OUTPUT row counter (one row per store) -#}
 {%- set lr_cbase = "LR3"  -%}  {#- first input row of this channel's plane -#}
 {%- set lr_y     = "LR4"  -%}  {#- output spatial row -#}
-{%- set lr_rowb  = "LR5"  -%}  {#- input row of padded row y, tile 0 -#}
+{%- set lr_i     = "LR5"  -%}  {#- phase 1: plane row; phase 2: H row of row y, tile 0 -#}
 {%- set lr_t     = "LR6"  -%}  {#- tile counter AND within-row row offset -#}
-{%- set lr_addr  = "LR7"  -%}  {#- walking input row address (steps by TPR per dy) -#}
-{%- set lr_dy    = "LR8"  -%}  {#- vertical tap index -#}
-{%- set lr_dx    = "LR9"  -%}  {#- horizontal tap index -#}
-{%- set lr_rc    = "LR10" -%}  {#- R_CYCLIC read index; equals dx within slot 0 -#}
-{%- set lr_seed  = "LR11" -%}  {#- 384: slot-3 index, the resident -FLT_MAX row -#}
+{%- set lr_addr  = "LR7"  -%}  {#- input / H row address -#}
+{%- set lr_n     = "LR8"  -%}  {#- phase 1: full passes done; phase 2: dy taps done -#}
+{%- set lr_rc    = "LR9"  -%}  {#- R_CYCLIC read index (slot 0 + shift) -#}
+{%- set tap = "CR1 0 " ~ lr_zero ~ " CR15.L " ~ cr.qf ~ ".L" -%}
 
     SET {{lr_zero}}  CR0 ;
     SET {{lr_c}}     CR0 ;
     SET {{lr_out}}   CR0 ;;
-    SET {{lr_cbase}} CR0 ;
-    SET {{lr_seed}}  CR10 ;;                             {#- 384 -#}
-    LD.MULT.CYCLIC {{lr_zero}} CR4 {{lr_seed}} ;;   {#- slot3 <- -FLT_MAX, resident -#}
+    SET {{lr_cbase}} CR0 ;;
 
 chan_loop:
+    SET {{lr_i}} CR0 ;;
+
+{#- ---- phase 1: H[i] = max over dx of plane row i shifted by dx ----------- -#}
+h_row:
+    ADD {{lr_addr}} {{lr_cbase}} {{lr_i}} ;
+    SET {{lr_n}} CR0 ;
+    LD.MULT.CYCLIC {{lr_addr}} CR2 {{lr_zero}} ;;        {#- slot0 <- W_1 = input row -#}
+    BEQ {{lr_n}} CR11 h_last ;;                          {#- F = 0: the last pass reads it -#}
+
+h_full:                                                  {#- slot0 holds W_n: W_(n+3) -#}
+    MULT.RC.VE {{lr_zero}} {{tap}} ; ACC.MAX.FIRST ;;
+    ADD {{lr_rc}} {{lr_zero}} CR1 ;
+    MULT.RC.VE {{lr_rc}} {{tap}} ; ACC.MAX ;;
+    ADD {{lr_rc}} {{lr_rc}} CR1 ;
+    MULT.RC.VE {{lr_rc}} {{tap}} ; ACC.MAX ;;
+    ADD {{lr_rc}} {{lr_rc}} CR1 ;
+    MULT.RC.VE {{lr_rc}} {{tap}} ; ACC.MAX ;;
+    ACTIVATE.EXACT identity CR15.L CR4 {{lr_zero}} ;;    {#- tmp <- W_(n+3) -#}
+    ADD {{lr_n}} {{lr_n}} CR1 ;
+    LD.MULT.CYCLIC {{lr_zero}} CR4 {{lr_zero}} ;;        {#- slot0 <- tmp -#}
+    BLT.S {{lr_n}} CR11 h_full ;;
+
+h_last:                                                  {#- slot0 holds W_(1+3F): W_K -#}
+    MULT.RC.VE {{lr_zero}} {{tap}} ; ACC.MAX.FIRST ;;
+    SET {{lr_rc}} CR13 ;
+    MULT.RC.VE {{lr_rc}} {{tap}} ; ACC.MAX ;;
+    SET {{lr_rc}} CR12 ;
+    MULT.RC.VE {{lr_rc}} {{tap}} ; ACC.MAX ;;
+    ACTIVATE.EXACT identity CR15.L CR10 {{lr_i}} ;;      {#- H[i] -#}
+    ADD {{lr_i}} {{lr_i}} CR1 ;;
+    BLT.S {{lr_i}} CR6 h_row ;;
+
+{#- ---- phase 2: out[y, t] = max over dy of H[y+dy, t] --------------------- -#}
     SET {{lr_y}} CR0 ;
-    ADD {{lr_rowb}} {{lr_cbase}} CR0 ;;                  {#- rowb = this channel's plane base -#}
+    SET {{lr_i}} CR0 ;;
 
 row_loop:
     SET {{lr_t}} CR0 ;;
 
 tile_loop:
-    ADD {{lr_addr}} {{lr_rowb}} {{lr_t}} ;
-    SET {{lr_dy}} CR0 ;;                                 {#- padded row y, tile t -#}
-    MULT.RC.VE {{lr_seed}} CR1 0 {{lr_zero}} CR15.L {{ cr.qf }}.L ; ACC.MAX.FIRST ;;
-                                                         {#- R_ACC = -FLT_MAX -#}
+    ADD {{lr_addr}} {{lr_i}} {{lr_t}} ;
+    SET {{lr_n}} CR0 ;
+    LD.MULT.CYCLIC {{lr_addr}} CR10 {{lr_zero}} ;;       {#- slot0 <- H[y, t] -#}
+    SET {{lr_rc}} CR0 ;;                                 {#- (the load's separation word) -#}
+    MULT.RC.VE {{lr_zero}} {{tap}} ; ACC.MAX.FIRST ;;
 
 dy_loop:
-    LD.MULT.CYCLIC {{lr_addr}} CR2 {{lr_zero}} ;
-    SUB {{lr_rc}} {{lr_zero}} CR1 ;
-    SET {{lr_dx}} CR0 ;;                                 {#- slot0 <- padded row y+dy -#}
-    ADD {{lr_addr}} {{lr_addr}} CR5 ;
-    ADD {{lr_dy}} {{lr_dy}} CR1 ;;                       {#- next row; slot0 visible NEXT word -#}
-                                                         {#- rc = -1: the live +1 below lands first -#}
+    LD.MULT.CYCLIC {{lr_addr}} CR10 {{lr_zero}} ;
+    ADD {{lr_n}} {{lr_n}} CR1 ;;                         {#- slot0 <- H[y+dy, t] -#}
+    ADD {{lr_addr}} {{lr_addr}} CR5 ;;                   {#- next row; slot0 visible NEXT word -#}
+    MULT.RC.VE {{lr_zero}} {{tap}} ; ACC.MAX ;
+    BLT.S {{lr_n}} CR9 dy_loop ;;
 
-dx_loop:
-    ADD {{lr_rc}} {{lr_rc}} CR1 ;
-    ADD {{lr_dx}} {{lr_dx}} CR1 ;
-    MULT.RC.VE {{lr_rc}} CR1 0 {{lr_zero}} CR15.L {{ cr.qf }}.L ; ACC.MAX ;
-    BLT.S {{lr_dx}} CR11 dx_loop ;;                        {#- pre-increment: bound is K-1 -#}
-
-    BLT.S {{lr_dy}} CR9 dy_loop ;;                         {#- post-increment: bound is K -#}
-
-    ACTIVATE.EXACT identity CR15.L CR3 {{lr_out}} ;; {#- OUT[c, y, tile] -#}
+    ACTIVATE.EXACT identity CR15.L CR3 {{lr_out}} ;;     {#- OUT[c, y, tile] -#}
     ADD {{lr_out}} {{lr_out}} CR1 ;
     ADD {{lr_t}} {{lr_t}} CR1 ;;
     BLT.S {{lr_t}} CR5 tile_loop ;;
 
-    ADD {{lr_rowb}} {{lr_rowb}} CR5 ;                    {#- next spatial row: += TPR -#}
+    ADD {{lr_i}} {{lr_i}} CR5 ;                          {#- next spatial row: += TPR -#}
     ADD {{lr_y}} {{lr_y}} CR1 ;;
     BLT.S {{lr_y}} CR7 row_loop ;;
 

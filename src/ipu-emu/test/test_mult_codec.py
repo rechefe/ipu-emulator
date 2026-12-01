@@ -25,9 +25,10 @@ from ipu_isa.geometry import LANES
 from ipu_isa.nx8 import Nx8Format, decode_element, metadata_word
 
 RING_LANES = 512
-#: Element indices that make the R_CYCLIC and Ra windows wrap across rows.
+#: An R_CYCLIC start whose window crosses a slot boundary (450 mod 16 = 2, a
+#: start MULT accepts: F-10), and the MULT.VE window at R1 (0 or 128 only: F-11).
 RC_IDX = 450
-RA_IDX = 200
+RA_IDX = 128
 #: CRs the programs read.
 SCALAR_CR = 3
 #: LRs the programs read: the index operand, the (zero) mask shift, the LR scalar index.
@@ -197,8 +198,9 @@ def test_nx8_constant_layout_by_hand():
 def test_an_nx8_product_beyond_fp32_is_an_infinity():
     """Row scales put NX8 products past FP32's range: MULT stores the IEEE infinity (OQ-18)."""
     word = constant(0x00, 254, 4)  # 2^127
-    model, got, ops = _run(MODES[0], "MULT.VE LR0 CR3 0 LR2 CR15.L CR14.L", RA_IDX, "big", word)
-    window = ops["ra"][(RA_IDX + np.arange(LANES)) % (2 * LANES)]
+    # R0's window: this seed's R1 row has no element large enough to overflow.
+    model, got, ops = _run(MODES[0], "MULT.VE LR0 CR3 0 LR2 CR15.L CR14.L", 0, "big", word)
+    window = ops["ra"][:LANES]
     expected = model.mult_res(window * ops["cr"])
     assert np.isinf(expected).any() and np.isfinite(expected).any()
     np.testing.assert_array_equal(got, expected)

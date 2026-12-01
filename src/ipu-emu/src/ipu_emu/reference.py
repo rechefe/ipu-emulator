@@ -244,8 +244,8 @@ class ReferenceModel:
             enabled: Whether it halts the IPU.
 
         Raises:
-            ConfigurationError: Clearing F-2 to F-6, whose disabled behaviour
-                is not defined (OQ-2).
+            ConfigurationError: Clearing F-2 to F-6, F-10 or F-11, whose
+                disabled behaviour is not defined (OQ-2).
         """
         self._state.faults.set_enabled(fault, enabled)
 

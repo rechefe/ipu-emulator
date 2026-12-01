@@ -35,6 +35,10 @@ Status: **Proposed**. Owner: Yuval Harary.
 | F-7 | A load addresses a write-only table, or a store addresses a read-only table. | Cache agent | Halt |
 | F-8 | A word stalls for longer than a programmable limit. | Cache agent | Halt. A limit of 0 disables the check. |
 | F-9 | A kernel runs for more cycles than a programmable limit. | CTRL | Halt. A limit of 0 disables the check. |
+| F-10 | A `MULT.RC.*` R_CYCLIC start (modulo 512) is more than 3 from a multiple of 16. | CTRL | Halt |
+| F-11 | The `ra_idx` of `MULT.VE` (modulo 256) is not 0 or 128. | CTRL | Halt |
+
+F-10 and F-11 are the FPGA's MULT operand windows ([ADR 0008](https://github.com/rechefe/ipu-emulator/blob/master/docs/adr/0008-mult-operand-windows-are-faults.md)): the architecture spec allows only these windows ([MULT stage, 3.2](../specs/ARCH-stage-mult.md#32-operand-addressing)), and the FPGA's MULT has no rotator for any other. An R_CYCLIC start is allowed when its value modulo 16 is 0 to 3 or 13 to 15.
 
 Reserved encodings for F-1, from the instruction reference:
 
@@ -51,9 +55,9 @@ The fault list and this table are mirrored as data in `ipu_isa.faults`, which de
 
 ## In the emulator
 
-The emulator raises `ipu_emu.errors.EmulatorFault` for a fault. The exception carries the fault (`FaultId`) and the PC of the faulting word. The cycle that raises it first records `IpuState.halt` as `HaltRecord("fault", pc, fault)`. A `HALT` word records `HaltRecord("halt", pc, None)`. `run_until_complete` re-raises the fault, unless it is called with `raise_on_fault=False`. Faults are precise (IPU-FLT-3): a faulting word changes no register, XMEM byte, PC or statistic, only the halt record and the sticky flag. F-1 and F-3 are found before any slot runs; F-4 to F-6 by a check phase after the LR slot (whose results the other slots see forwarded), which undoes the LR writes on a fault. When one word raises several faults, the lowest number is recorded (IPU-FLT-8).
+The emulator raises `ipu_emu.errors.EmulatorFault` for a fault. The exception carries the fault (`FaultId`) and the PC of the faulting word. The cycle that raises it first records `IpuState.halt` as `HaltRecord("fault", pc, fault)`. A `HALT` word records `HaltRecord("halt", pc, None)`. `run_until_complete` re-raises the fault, unless it is called with `raise_on_fault=False`. Faults are precise (IPU-FLT-3): a faulting word changes no register, XMEM byte, PC or statistic, only the halt record and the sticky flag. F-1 and F-3 are found before any slot runs; F-4 to F-6, F-10 and F-11 by a check phase after the LR slot (whose results the other slots see forwarded), which undoes the LR writes on a fault. When one word raises several faults, the lowest number is recorded (IPU-FLT-8).
 
-`IpuState.faults` (`ipu_emu.fault_control.FaultControl`) holds each fault's enable bit, all set at construction, and the sticky flags, which every fault sets, enabled or not (IPU-FLT-5, IPU-FLT-6). With F-1 disabled, the slot with the reserved encoding runs as `NOP` and the rest of the word retires (the proposal in OQ-2). With F-9 disabled, the run goes on past its limit. Clearing the bit of F-2 to F-6 raises `ConfigurationError`, because OQ-2 does not say what the word then does; clearing F-7 or F-8 changes nothing, as neither is modelled.
+`IpuState.faults` (`ipu_emu.fault_control.FaultControl`) holds each fault's enable bit, all set at construction, and the sticky flags, which every fault sets, enabled or not (IPU-FLT-5, IPU-FLT-6). With F-1 disabled, the slot with the reserved encoding runs as `NOP` and the rest of the word retires (the proposal in OQ-2). With F-9 disabled, the run goes on past its limit. Clearing the bit of F-2 to F-6, F-10 or F-11 raises `ConfigurationError`, because OQ-2 does not say what the word then does; clearing F-7 or F-8 changes nothing, as neither is modelled.
 
 | Fault | In the emulator |
 |---|---|
@@ -66,6 +70,8 @@ The emulator raises `ipu_emu.errors.EmulatorFault` for a fault. The exception ca
 | F-7 | Not modelled. The emulator has no table configuration, so no table is read-only or write-only. |
 | F-8 | Not modelled. The emulator has no stall model (Q59, [OQ-28](open-questions.md#emulator-and-isa)). |
 | F-9 | A run reaches `IpuState.cycle_limit` (default 1 000 000; a runner's `max_cycles` replaces it for that run; 0 disables the check). The fault's PC is the word that would have run next. |
+| F-10 | A `MULT.RC.VV`, `MULT.RC.VE` or `MULT.RC.VS` whose `rc_idx` LR value, after the word's LR slot (forwarded), modulo 512, has a value modulo 16 of 4 to 12. |
+| F-11 | A `MULT.VE` whose `ra_idx` LR value, after the word's LR slot (forwarded), modulo 256, is not 0 or 128. `MULT.EE` reads one element and accepts any `ra_idx`. |
 
 ## Arithmetic events
 
