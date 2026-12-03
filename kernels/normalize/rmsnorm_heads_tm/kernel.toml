@@ -1,0 +1,82 @@
+# rmsnorm_heads_tm: per-head RMSNorm over head_dim 64 (QK-norm: RDT-1B's
+# q_norm / k_norm) on token-major q or k, two heads a row, FP32. head_dim 128
+# / 256 (Qwen3) run on rmsnorm_rows as [tokens * heads, head_dim].
+[kernel]
+op = "rmsnorm_heads_tm"
+formats = ["fp32"]
+tables = "tables.py:tables"
+
+[params]
+tokens   = { type = "int", min = 1 }
+heads    = { type = "int", min = 2, multiple_of = 2 }
+head_dim = { type = "int", choices = [64], default = 64 }
+eps      = { type = "float", min = 0.0, default = 1e-6 }
+
+[derived]
+rows   = "tokens * heads / 2"
+groups = "ceil(rows / 64)"
+first  = "rows - 64 * (groups - 1)"
+bounds = "halves(2 * first - 2, 126)"
+glens  = "halves(first, 64)"
+ds64   = "halves(ds(64))"
+ds_qf  = "halves(ds(128), case_qf)"
+
+[inputs.x]
+shape = ["tokens", "heads * 64"]
+
+[inputs.w]
+shape = ["head_dim"]
+range = [0.5, 1.5]
+
+[outputs.y]
+shape = ["tokens", "heads * 64"]
+
+[scratch.work]
+shape = [2, 128]                        # row 0: ws (setup), then inv'; row 1: H
+
+[scratch.consts]
+shape = [2, 128]
+bytes = "gen.py:consts"
+
+[scratch.mask]
+shape = [1, 128]
+bytes = "gen.py:mask"
+
+[abi]
+x      = "CR2"
+y      = "CR3"
+w      = "CR4"
+work   = "CR5"
+consts = "CR6"
+mask   = "CR7"
+bounds = "CR8"
+glens  = "CR9"
+rows   = "CR10"
+ds64   = "CR11"
+ds_qf  = "CR15"
+
+[golden]
+reference = "reference.py:reference"
+tolerance = { fp32 = "FP32_LONG" }      # 64-term sums, rsqrt
+
+[cases.default]                         # RDT-1B q: 67 tokens x 32 heads
+tokens = 67
+heads = 32
+generator = "gen.py:spread"
+
+[cases.shapes]                          # one row; group seams (64 / 65 rows); 3 groups
+tokens = [1, 32, 65, 129]
+heads = 2
+generator = "gen.py:spread"
+
+[cases.eps]
+tokens = 3
+heads = 4
+eps = 0.25
+generator = "gen.py:spread"
+
+[benchmark]
+per = "tokens"
+points = [
+    { tokens = 67, heads = 32 },
+]
