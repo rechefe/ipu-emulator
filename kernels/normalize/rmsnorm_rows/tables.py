@@ -61,22 +61,31 @@ def _sweep(gb, n, tiles):
 def tables(plan):
     p = plan.params
     tokens, tiles, weight = p["tokens"], -(-p["features"] // 128), p["weight"]
-    x, y, w, work = [], [], [], []
+    modulate = p.get("modulate", False)
+    weight = weight or modulate
+    x, y, w, work, consts = [], [], [], [], [0, 1]
     for start, n in _groups(tokens):
         gb = start * tiles
         p1 = _sweep(gb, n, tiles)
         x += [gb, *p1[:-1], gb, *_sweep(gb, n, tiles)]
         y += [gb + t * tiles + j for j in range(tiles) for t in range(n)]
         work += [0] * 4 + ([1] * (2 * n * tiles) if weight else [])
-        if weight:
+        if modulate:
+            w += [0, tiles]  # G: 1 + scale_0, shift_0
+            for j in range(tiles):
+                w += [tiles + j + 1, j + 1]  # B_{n-1}: shift_{j+1}, C_{n-1}: 1 + scale_{j+1}
+            consts.append(0)  # the header puts eps * F back
+        elif weight:
             w += list(range(tiles + 1))
     past = max(x) + 1 - tokens * tiles
     out = {
         "x": declare(x, max(0, past)),
         "y": declare(y),
         "work": declare(work),
-        "consts": declare([0, 1]),
+        "consts": declare(consts),
     }
-    if weight:
+    if modulate:
+        out["ws"] = declare(w, max(0, max(w) + 1 - 2 * tiles))
+    elif weight:
         out["w"] = declare(w, 1)
     return out

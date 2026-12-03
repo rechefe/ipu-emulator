@@ -1,5 +1,5 @@
 {#- ==========================================================================
-    rope_tm.asm -- y = half-split RoPE of token-major x, rotate_half as an R_CYCLIC lane shift, FP32.
+    rope_tm.asm -- y = half-split RoPE of token-major x (head_dim 2..256), rotate_half as an R_CYCLIC lane shift, FP32.
 
     Per token t and head (head_dim D, h = D / 2, d = lane % D):
         y[d] = x[d] cos[d] - x[d + h] sin[d]      d <  h
@@ -44,9 +44,13 @@
     AAQ 1 a row. MULT-bound: 3 cycles a row, which every loop word meets.
       CYCLES = 3 * rows * tokens + 4     (prologue 4; HALT shares the last
       store's word); test_rope_tm.py pins it.
+    head_dim 256 (Gemma) takes a ROW pairing instead (block at the end):
+      2 MULTs a row, the floor without a multiply-add, LOAD 2 a row (x, and
+      cos / sin re-read per head: tokens run inner). CYCLES = 2 rows tokens
+      + 5. head_dim 128 (Llama-2, Qwen3) is the shift path with h = 64.
 
-    ABI: CR2 x  CR3 y  CR4 cos  CR5 sin  CR6 mask  CR7 xfirst  CR8 = h | 384 - h
-      CR9 128 (the slot step)  CR10 yfirst - 1  CR11 xstride (S)  CR12 ystride
+    ABI: CR2 x  CR3 y  CR4 cos  CR5 sin  CR6 mask  CR7 = xfirst | xfirst + rows + 2  CR8 = h | 384 - h
+      CR9 128 (the slot step)  CR10 = yfirst - 1 | yfirst - ystride  CR11 xstride (S)  CR12 ystride
       CR13 rows - 1  CR14 tokens - 1  CR15 ds(128) | QF. Overread: the last
       token's last row prefetches cos row tokens (overhead_rows = 1).
 ========================================================================== -#}
@@ -81,11 +85,12 @@
     B {{ next }} ;;
 {%- endmacro %}
 
-{#- ---- prologue: mask, cos_0 -> R0, sin_0 -> R1, x[0, first] -> slot 0 ---- -#}
-    SET {{Z}} CR0 ; SET {{rc0}} CR0 ; SET {{cp}} CR0 ; LD.MASK {{Z}} {{cr.mask}} ;;
-    SET {{xtb}} {{cr.xfirst}} ; SET {{rcp}} {{cr.shifts}}.L ; SET {{k}} CR0 ;
-    LD.MULT R0 {{cp}} {{cr.cos}} ;;
-    SET {{rcm}} {{cr.shifts}}.H ; SET {{ytb}} {{cr.yfirst_m1}} ; LD.MULT R1 {{cp}} {{cr.sin}} ;;
+{#- ---- prologue: cos_0 -> R0, sin_0 -> R1; head_dim 256 branches off at P2,
+    the shift path loads the mask and x[0, first] -> slot 0 ------------------- -#}
+    SET {{Z}} CR0 ; SET {{rc0}} CR0 ; SET {{cp}} CR0 ; LD.MULT R0 {{cp}} {{cr.cos}} ;;
+    SET {{xtb}} {{cr.firsts}}.L ; SET {{rcp}} {{cr.shifts}}.L ; SET {{k}} CR0 ;
+    LD.MULT R1 {{cp}} {{cr.sin}} ; BEQ {{cr.shifts}}.L {{cr.slot}} pro256 ;;
+    SET {{rcm}} {{cr.shifts}}.H ; SET {{ytb}} {{cr.yfirsts}}.L ; LD.MASK {{Z}} {{cr.mask}} ;;
     LD.MULT.CYCLIC {{xtb}} {{cr.x}} {{rc0}} ; BEQ {{cr.rm1}} CR0 last_self ;;
 
 {#- ---- rows 0 .. rows - 2 of a token: cos / sin stay ----------------------- -#}
@@ -108,3 +113,60 @@ tail:
     MULT.RC.VV {{rcp}} R1 1 {{Z}} {{DS}} {{QF}} ; ACC.SUB ;;
     MULT.RC.VV {{rcm}} R1 2 {{Z}} {{DS}} {{QF}} ; ACC.ADD ;
     ACTIVATE.QUANTIZE identity {{DS}} {{QF}} {{cr.y}} {{yp}} ; HALT ;;
+
+{#- ==== head_dim 256: the partner of channel d is d +- 128, i.e. row 2p pairs
+    with row 2p + 1 at the same lane. x goes to R_CYCLIC (x0 in slot a, x1 in
+    slot b = a + 128, the next token's pair into the other two slots), cos_t
+    in R0, sin_t in R1 (both rows of a head take the same 128 angles). Tokens
+    run INNER per head, so every 4-word step loads x0, x1, cos, sin of the
+    next token: LOAD 4 = MULT 4 a step, 2 cycles a row, and moving to the
+    next head costs no word (its step loads the next head's first token).
+      s1  x0 * cos  ACC.ADD.FIRST                 (slot aold = a; a += 256)
+      s2  x1 * sin  ACC.SUB  -> y row 2p
+      s3  x1 * cos  ACC.ADD.FIRST                 (R0 <- cos_{t+1})
+      s4  x0 * sin  ACC.ADD  -> y row 2p + 1      (R1 <- sin_{t+1})
+    Registers: a = LR1, b = LR2, aold = LR3, bn = LR4, xb = LR5 (the next
+    head's first x row), yb = LR6, xp = LR7, yp = LR8, cp = LR9, xq = LR10,
+    yq = LR11. ==== -#}
+{%- set a = "LR1" %}{%- set b = "LR2" %}{%- set aold = "LR3" %}{%- set bn = "LR4" %}
+{%- set xb = "LR5" %}{%- set yb = "LR6" %}{%- set xp = "LR7" %}{%- set yq = "LR11" %}
+{%- set xq = "LR10" %}{%- set ST = cr.shifts ~ ".H" %}
+{%- macro last256(label, next) %}
+{{ label }}:
+    SET {{aold}} {{a}} ; INC.MODP2 {{a}} {{ST}} 9 ; SET {{xp}} {{xb}} ;
+    LD.MULT.CYCLIC {{xp}} {{cr.x}} {{a}} ;
+    MULT.RC.VV {{aold}} R0 0 {{Z}} {{DS}} {{QF}} ; ACC.ADD.FIRST ;;
+    ADD {{bn}} {{a}} {{cr.slot}} ; ADD {{yp}} {{yp}} {{cr.ystride}} ; ADD {{xq}} {{xp}} CR1 ;
+    LD.MULT.CYCLIC {{xq}} {{cr.x}} {{bn}} ;
+    MULT.RC.VV {{b}} R1 0 {{Z}} {{DS}} {{QF}} ; ACC.SUB ;
+    ACTIVATE.QUANTIZE identity {{DS}} {{QF}} {{cr.y}} {{yp}} ;;
+    SET {{cp}} CR0 ; ADD {{yq}} {{yp}} CR1 ; INC {{xb}} 2 ; LD.MULT R0 {{cp}} {{cr.cos}} ;
+    MULT.RC.VV {{b}} R0 0 {{Z}} {{DS}} {{QF}} ; ACC.ADD.FIRST ;;
+    SET {{b}} {{bn}} ; SET {{yp}} {{yb}} ; INC {{yb}} 2 ; LD.MULT R1 {{cp}} {{cr.sin}} ;
+    MULT.RC.VV {{aold}} R1 0 {{Z}} {{DS}} {{QF}} ; ACC.ADD ;
+    ACTIVATE.QUANTIZE identity {{DS}} {{QF}} {{cr.y}} {{yq}} ;
+    BLT.S {{xb}} {{cr.firsts}}.H {{ next }} ;;
+{%- endmacro %}
+pro256:
+    LD.MULT.CYCLIC {{xb}} {{cr.x}} {{a}} ; SET {{yp}} {{cr.yfirsts}}.H ; SET {{yb}} {{cr.yfirsts}}.H ;
+    ADD {{xq}} {{xb}} CR1 ;;
+    LD.MULT.CYCLIC {{xq}} {{cr.x}} {{b}} ; INC {{yb}} 2 ; SET {{xp}} {{xb}} ; INC {{xb}} 2 ;
+    BEQ {{cr.tm1}} CR0 l256_self ;;
+s256:
+    SET {{aold}} {{a}} ; INC.MODP2 {{a}} {{ST}} 9 ; ADD {{xp}} {{xp}} {{cr.xstride}} ;
+    LD.MULT.CYCLIC {{xp}} {{cr.x}} {{a}} ;
+    MULT.RC.VV {{aold}} R0 0 {{Z}} {{DS}} {{QF}} ; ACC.ADD.FIRST ;;
+    ADD {{bn}} {{a}} {{cr.slot}} ; ADD {{yp}} {{yp}} {{cr.ystride}} ; ADD {{xq}} {{xp}} CR1 ;
+    LD.MULT.CYCLIC {{xq}} {{cr.x}} {{bn}} ;
+    MULT.RC.VV {{b}} R1 0 {{Z}} {{DS}} {{QF}} ; ACC.SUB ;
+    ACTIVATE.QUANTIZE identity {{DS}} {{QF}} {{cr.y}} {{yp}} ;;
+    ADD {{cp}} {{cp}} CR1 ; ADD {{yq}} {{yp}} CR1 ; LD.MULT R0 {{cp}} {{cr.cos}} ;
+    MULT.RC.VV {{b}} R0 0 {{Z}} {{DS}} {{QF}} ; ACC.ADD.FIRST ;;
+    SET {{b}} {{bn}} ; LD.MULT R1 {{cp}} {{cr.sin}} ;
+    MULT.RC.VV {{aold}} R1 0 {{Z}} {{DS}} {{QF}} ; ACC.ADD ;
+    ACTIVATE.QUANTIZE identity {{DS}} {{QF}} {{cr.y}} {{yq}} ;
+    BLT.S {{cp}} {{cr.tm1}} s256 ;;
+{{ last256("l256", "s256") }}
+    HALT ;;
+{{ last256("l256_self", "l256_self") }}
+    HALT ;;

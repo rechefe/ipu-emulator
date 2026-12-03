@@ -13,6 +13,7 @@ tokens   = { type = "int", min = 1 }                 # one row group each; 128 a
 features = { type = "int", min = 1, max = 4096 }     # the normalized axis, in the lanes
 eps      = { type = "float", min = 0.0, default = 1e-5 }
 weight   = { type = "bool", default = true }         # false: no w factor (folded into the next GEMM)
+modulate = { type = "bool", default = false }        # pi0.5 adaRMS: y = n * ws[0] + ws[1] (ws[0] = 1 + scale)
 
 [derived]
 tiles      = "ceil(features / 128)"
@@ -26,6 +27,9 @@ lre0_gstep = "halves(first * tiles - 1, 128 * tiles)"
 bfull      = "halves((1 - 127 * tiles) % 65536, (1 - 128 * tiles) % 65536)"
 last_row   = "tokens * tiles - 1"
 ds_qf      = "halves(ds(128), case_qf)"
+mode0      = "0"                         # CR12: the P2 path, 0 no w, 1 w, 2 modulate
+mode1      = "1"
+mode2      = "2"
 
 [inputs.x]
 shape = ["tokens", "features"]           # row t * tiles + j, zero past features
@@ -33,7 +37,12 @@ shape = ["tokens", "features"]           # row t * tiles + j, zero past features
 [inputs.w]
 shape = ["features"]                     # tiles rows, lane f % 128
 range = [0.5, 1.5]
-when = "weight"
+when = "weight and not modulate"
+
+[inputs.ws]
+shape = [2, "features"]                  # row j: 1 + scale tile j; row tiles + j: shift tile j
+range = [0.5, 1.5]
+when = "modulate"
 
 [outputs.y]
 shape = ["tokens", "features"]
@@ -45,7 +54,7 @@ shape = [2, 128]                         # row 0: inv' then r of the group; row 
 # unweighted run never reaches, still load through CR4 (one binary for both).
 [scratch.no_w]
 shape = [1, 128]
-when = "not weight"
+when = "not weight and not modulate"
 
 [scratch.consts]
 shape = [2, 128]
@@ -54,8 +63,9 @@ bytes = "gen.py:consts"                  # eps * features, sqrt(features)
 [abi]
 x          = "CR2"
 y          = "CR3"
-w          = { register = "CR4", when = "weight" }
-no_w       = { register = "CR4", when = "not weight" }
+w          = "CR4"                       # three tensors on CR4, exclusive conditions
+ws         = "CR4"
+no_w       = "CR4"
 work       = "CR5"
 consts     = "CR6"
 t_tm1      = "CR7"
@@ -63,7 +73,9 @@ tm2_two    = "CR8"
 n0         = "CR9"
 b0         = "CR10"
 lre0_gstep = "CR11"
-weight     = "CR12"
+mode0      = { register = "CR12", when = "not weight and not modulate" }
+mode1      = { register = "CR12", when = "weight and not modulate" }
+mode2      = { register = "CR12", when = "modulate" }
 bfull      = "CR13"
 last_row   = "CR14"
 ds_qf      = "CR15"
@@ -98,6 +110,19 @@ features = [64, 960]
 weight = false
 generator = "gen.py:spread"
 
+[cases.adarms]                           # pi0.5 action expert: width 1024, 50 tokens (eps 1e-6, openpi)
+tokens = [2, 50]
+features = 1024
+eps = 1e-6
+modulate = true
+generator = "gen.py:spread"
+
+[cases.adarms_shapes]                    # n0 = 1, group seams, tails
+tokens = [1, 3, 129]
+features = [64, 300]
+modulate = true
+generator = "gen.py:spread"
+
 [cases.wide]                             # OpenVLA width
 tokens = 8
 features = 4096
@@ -117,4 +142,7 @@ points = [
     { tokens = 241, features = 960, weight = false },
     { tokens = 50, features = 720, weight = false },
     { tokens = 8, features = 4096 },
+    { tokens = 50, features = 1024, eps = 1e-6, modulate = true },
+    { tokens = 300, features = 128 },
+    { tokens = 4800, features = 128, eps = 1e-6 },
 ]

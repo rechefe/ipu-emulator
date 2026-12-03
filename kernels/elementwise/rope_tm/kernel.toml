@@ -5,13 +5,14 @@
 [kernel]
 op = "rope_tm"                          # x [tokens, width]; rope takes channel-major [heads * head_dim, tokens]
 formats = ["fp32"]
+tables = "tables.py:tables"             # head_dim 256 re-walks x per head
 
 [params]
 tokens   = { type = "int", min = 1 }
 width    = { type = "int", min = 1 }                        # features of a token's row group in x
 start    = { type = "int", min = 0, multiple_of = 128, default = 0 }   # first rotated feature
 features = { type = "int", min = 1 }                        # rotated features (whole heads)
-head_dim = { type = "int", choices = [2, 4, 8, 16, 32, 64, 128], default = 64 }
+head_dim = { type = "int", choices = [2, 4, 8, 16, 32, 64, 128, 256], default = 64 }
 
 [derived]
 rows      = "ceil(features / 128)"      # rotated rows a token
@@ -20,7 +21,8 @@ xfirst    = "start / 128"
 shifts    = "halves(head_dim / 2, 384 - head_dim / 2)"   # LOW: h, the lane shift of rotate_half; HIGH: slot 0 - h - 128 (W1 advances it)
 slot      = "128"                       # one R_CYCLIC slot, the rows' step
 ystride   = "rows"                      # compact y; in place: xstride
-yfirst_m1 = "-1"                        # in place: xfirst - 1
+firsts    = "halves(xfirst, xfirst + rows + 2)"   # LOW: x's first row; HIGH: head_dim 256's head-loop bound
+yfirsts   = "halves(65535, (0 - rows) % 65536)"  # y's first row - 1 | - ystride (in place: xfirst - 1 | xfirst - xstride)
 rm1       = "rows - 1"
 tm1       = "tokens - 1"
 ds_qf     = "halves(ds(128), case_qf)"
@@ -47,22 +49,15 @@ y         = "CR3"
 cos       = "CR4"
 sin       = "CR5"
 mask      = "CR6"
-xfirst    = "CR7"
+firsts    = "CR7"
 shifts    = "CR8"
 slot      = "CR9"
-yfirst_m1 = "CR10"
+yfirsts   = "CR10"
 xstride   = "CR11"
 ystride   = "CR12"
 rm1       = "CR13"
 tm1       = "CR14"
 ds_qf     = "CR15"
-
-[tables]
-x    = {}                               # rows first .. first + rows - 1 of each token, ascending
-y    = {}
-cos  = { overhead_rows = 1 }            # the last token prefetches cos row tokens
-sin  = {}
-mask = {}
 
 [golden]
 reference = "reference.py:reference"
@@ -106,6 +101,35 @@ features = 256
 head_dim = [2, 16, 128]
 generator = "gen.py:positions_from_241"
 
+[cases.gemma_q]                         # head_dim 256 (pi0 / pi0.5 / pi0-FAST): 8 q heads
+tokens = [1, 5]
+width = 2048
+features = 2048
+head_dim = 256
+generator = "gen.py:positions_from_241"
+
+[cases.gemma_k]                         # 1 kv head: one head of two rows
+tokens = [1, 4]
+width = 256
+features = 256
+head_dim = 256
+generator = "gen.py:positions_from_241"
+
+[cases.gemma_slice]                     # head_dim 256 inside a fused row group: k after q
+tokens = 3
+width = 2560
+start = 2048
+features = 256
+head_dim = 256
+generator = "gen.py:positions_from_241"
+
+[cases.qwen3]                           # head_dim 128, Qwen3-1.7B q (16 heads), theta host-side
+tokens = 6
+width = 2048
+features = 2048
+head_dim = 128
+generator = "gen.py:positions_from_241"
+
 [cases.vlm_q]                           # the VLM prefix: 241 tokens
 tokens = 241
 width = 960
@@ -122,4 +146,9 @@ points = [
     { tokens = 50, width = 320, features = 320 },
     { tokens = 241, width = 1600, features = 1280 },
     { tokens = 50, width = 1600, features = 1280 },
+    { tokens = 816, width = 2048, features = 2048, head_dim = 256 },
+    { tokens = 50, width = 2048, features = 2048, head_dim = 256 },
+    { tokens = 300, width = 2048, features = 2048, head_dim = 128 },
+    { tokens = 300, width = 1024, features = 1024, head_dim = 128 },
+    { tokens = 300, width = 4096, features = 4096, head_dim = 128 },
 ]

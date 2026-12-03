@@ -1,0 +1,60 @@
+# gated_residual_rows: out = r + gate (.) y on token-major rows, FP32 (pi0.5's
+# action expert: openpi _gated_residual after attention and FFN, the gate from
+# the adaRMS modulation). One binary for every shape.
+[kernel]
+op = "gated_residual_rows"
+formats = ["fp32"]
+tables = "tables.py:tables"             # tile-outer walks of y and r
+
+[params]
+tokens   = { type = "int", min = 1 }
+features = { type = "int", min = 1 }
+
+[derived]
+tiles = "ceil(features / 128)"
+back  = "1 - (tokens - 1) * tiles"      # last token of tile j -> first of j + 1
+nm1   = "tokens - 1"
+tm1   = "tiles - 1"
+ds_qf = "halves(ds(128), case_qf)"
+
+[inputs.y]
+shape = ["tokens", "features"]          # the sublayer output (o_proj / down_proj)
+
+[inputs.r]
+shape = ["tokens", "features"]          # the residual stream
+
+[inputs.gate]
+shape = ["features"]                    # tiles rows, lane f % 128
+
+[outputs.out]
+shape = ["tokens", "features"]
+
+[abi]
+y     = "CR2"
+r     = "CR3"
+gate  = "CR4"
+out   = "CR5"
+tiles = "CR6"
+back  = "CR7"
+nm1   = "CR8"
+tm1   = "CR9"
+ds_qf = "CR15"
+
+[golden]
+reference = "reference.py:reference"
+tolerance = { fp32 = "FP32_ORDER" }     # one exact product, one add
+
+[cases.default]                         # pi0.5 action expert: 50 tokens x 1024
+tokens = 50
+features = 1024
+
+[cases.shapes]                          # one token, one tile, a tail
+tokens = [1, 2, 7]
+features = [1, 128, 300]
+
+[benchmark]
+per = "tokens"
+points = [
+    { tokens = 50, features = 1024 },
+    { tokens = 51, features = 1024 },
+]

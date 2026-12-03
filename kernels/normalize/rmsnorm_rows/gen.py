@@ -22,6 +22,10 @@ def spread(plan, rng):
     scale = rng.uniform(0.05, 4.0, (t, 1))
     x = scale * (rng.standard_normal((t, f)) + rng.uniform(-1.0, 1.0, (t, 1)))
     out = {"x": x.astype(np.float32)}
-    if plan.params["weight"]:
+    if plan.params.get("modulate"):
+        scale1 = 1.0 + rng.uniform(-0.5, 0.5, f)
+        shift = rng.uniform(-0.5, 0.5, f)
+        out["ws"] = np.stack((scale1, shift)).astype(np.float32)
+    elif plan.params["weight"]:
         out["w"] = rng.uniform(0.5, 1.5, f).astype(np.float32)
     return out

@@ -78,16 +78,20 @@ def test_the_default_case_is_a_rotation(kernel, cases, run_case):
     np.testing.assert_array_equal(np.asarray(result.outputs["y"])[:, 960:], 0.0)
 
 
-@pytest.mark.parametrize(("heads", "width"), [(15, 960), (5, 320), (20, 1280)])
-def test_host_tables_from_positions_match_apply_rope(kernel, heads, width):
-    tokens, d = 50, 64
+@pytest.mark.parametrize(
+    ("heads", "d", "theta"),
+    [(15, 64, 1e4), (5, 64, 1e4), (20, 64, 1e4), (16, 128, 1e6), (8, 256, 1e4), (1, 256, 1e4)],
+)
+def test_host_tables_from_positions_match_apply_rope(kernel, heads, d, theta):
+    """SmolVLA (64), Qwen3 (128, theta 1e6) and Gemma (256) shapes."""
+    tokens, width = 50, heads * d
     positions = np.arange(241, 241 + tokens)
-    x_thd = np.random.default_rng(heads).uniform(-1, 1, size=(tokens, heads, d))
+    x_thd = np.random.default_rng(heads + d).uniform(-1, 1, size=(tokens, heads, d))
     x_thd = x_thd.astype(np.float32).astype(np.float64)
-    cos, sin = _gen().rope_tables(d, positions, theta=10000.0)
+    cos, sin = _gen().rope_tables(d, positions, theta=theta)
     step = Chain(FP32).run(
         kernel,
-        {"tokens": tokens, "width": width, "features": width},
+        {"tokens": tokens, "width": width, "features": width, "head_dim": d},
         {
             "x": x_thd.reshape(tokens, width).astype(np.float32),
             "cos": cos.astype(np.float32),
@@ -97,16 +101,37 @@ def test_host_tables_from_positions_match_apply_rope(kernel, heads, width):
     )
     assert step.result.passed, step.result.describe()
     y = np.asarray(step.result.outputs["y"], dtype=np.float64)[:, :width]
-    want = apply_rope(x_thd, positions.astype(np.float64), 10000.0).reshape(tokens, width)
+    want = apply_rope(x_thd, positions.astype(np.float64), theta).reshape(tokens, width)
     np.testing.assert_allclose(y, want, rtol=1e-5, atol=2e-6)
 
 
-def test_cycles_are_three_a_row_plus_four(kernel, cases, run_case):
+@pytest.mark.parametrize("d", [64, 256])
+def test_identity_tables_pass_x_through_bit_exact(kernel, d):
+    """The expert KV-cache trick: keys already rotated take cos = 1, sin = 0."""
+    tokens, width = 3, 2 * d
+    x = np.random.default_rng(d).uniform(-1, 1, size=(tokens, width)).astype(np.float32)
+    one, zero = np.ones((tokens, LANES), np.float32), np.zeros((tokens, LANES), np.float32)
+    step = Chain(FP32).run(
+        kernel,
+        {"tokens": tokens, "width": width, "features": width, "head_dim": d},
+        {"x": x, "cos": one, "sin": zero},
+        check=True,
+    )
+    assert step.result.passed, step.result.describe()
+    np.testing.assert_array_equal(np.asarray(step.result.outputs["y"])[:, :width], x)
+
+
+def test_cycles_follow_the_header_formula(kernel, cases, run_case):
+    """3 words a row + 4 on the shift path; 2 a row + 5 with head_dim 256."""
     for case in cases:
         result = run_case(case, FP32)
         assert result.passed, result.describe()
         p = case.values
-        want = 3 * -(-p["features"] // LANES) * p["tokens"] + 4
+        rows = -(-p["features"] // LANES)
+        if p["head_dim"] == 256:
+            want = 2 * rows * p["tokens"] + 5
+        else:
+            want = 3 * rows * p["tokens"] + 4
         assert result.cycles == want, (case.name, result.cycles, want)
 
 
