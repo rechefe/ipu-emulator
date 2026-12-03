@@ -48,7 +48,7 @@ KERNELS = {
         "pointwise_conv_tpl",
     ],
     "detect": ["channel_peak", "score_threshold"],
-    "elementwise": ["gated_residual_rows", "residual_add", "residual_add_rows", "rope", "rope_tm", "scale", "swiglu_gate"],
+    "elementwise": ["gated_residual_rows", "residual_add", "residual_add_rows", "rnn_cell_tm", "rope", "rope_tm", "scale", "swiglu_gate"],
     "linear": ["fully_connected", "gemm_tm", "gemv_act", "pointnet_layer"],
     "matmul": [
         "matmul_small",
@@ -102,6 +102,7 @@ KERNELS = {
     "softmax": [
         "softmax_columns",
         "softmax_columns_packed",
+        "softmax_groups_tm",
         "softmax_rows",
         "softmax_rows_long",
         "softmax_rows_partial",
@@ -114,6 +115,7 @@ KERNELS = {
 #: example attention uses softmax's layouts.
 FAMILY_DEPS = {
     "attention": ["softmax"],
+    "elementwise": ["linear", "normalize"],
     "linear": ["pooling"],
     "normalize": ["linear"],
 }
