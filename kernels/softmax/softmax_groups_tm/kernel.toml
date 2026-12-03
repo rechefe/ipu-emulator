@@ -1,0 +1,121 @@
+# softmax_groups_tm: softmax over contiguous groups of G lanes of token-major
+# rows (DreamerV3 categorical latents 32 x 32 with unimix, TD-MPC2 SimNorm
+# groups of 8), FP32, G in {8, 16, 32, 64, 128}. One binary for every shape,
+# G and unimix: the path is a run-time branch on CR13.H (softmax_groups_tm.asm).
+# y = softmax_G(c' x) / mix_keep + mix_floor, c' = exp2_scale / log2(e).
+[kernel]
+op = "softmax_groups"
+formats = ["fp32"]                        # exp2 / reciprocal ACTIVATE.EXACT
+tables = "tables.py:tables"
+
+[params]
+rows      = { type = "int", min = 1, max = 65536 }        # samples (tokens)
+features  = { type = "int", min = 1, max = 16384 }        # a multiple of group
+group     = { type = "int", choices = [8, 16, 32, 64, 128] }
+exp2_scale = { type = "float", default = 1.4426950216293335 }   # fp32(log2(e)): a plain softmax
+mix_keep  = { type = "float", default = 1.0 }             # 1 / (1 - unimix)
+mix_floor = { type = "float", default = 0.0 }             # unimix / group
+spread    = { type = "float", default = 4.0 }             # generator only: x ~ N(0, spread)
+
+[derived]
+ct    = "ceil(features / 128)"
+tiles = "rows * ct"
+xor   = "max(0, 1 - group // 32)"         # G <= 16: the butterfly path
+cap   = "64 * xor + group * (1 - xor)"    # tiles a batch
+gsel  = "halves(group, 128 // group)"
+dsg   = "halves(ds(group), ds(128, 1, 1, 2))"   # .L AGG over G lanes, .H pad -inf (max)
+
+[inputs.x]
+shape = ["rows", "features"]              # row r * ct + t, zero past features
+
+[outputs.y]
+shape = ["rows", "features"]              # also e between the exp and the norm pass
+
+[scratch.lv]
+shape = [128, 128]                        # XOR levels: A rows 0 .. 63, B rows 64 .. 127
+
+[scratch.stat]
+shape = [2, 128]                          # row 0 c max (AGG lanes), row 1 reciprocal sums
+
+[scratch.masks]
+shape = [2, 128]
+bytes = "masks.py:mask_rows"
+
+[scratch.ones]
+shape = [1, 128]
+fill = 1.0
+
+[abi]
+x          = "CR2"
+y          = "CR3"
+lv         = "CR4"
+stat       = "CR5"
+masks      = "CR6"
+ones       = "CR7"
+exp2_scale = "CR8"
+mix_keep   = "CR9"
+mix_floor  = "CR10"
+tiles      = "CR11"
+cap        = "CR12"
+gsel       = "CR13"
+dsg        = "CR14"
+
+[golden]
+reference = "reference.py:reference"
+tolerance = { fp32 = "TRANSCENDENT" }     # exp2 and a reciprocal
+
+[cases.default]                           # DreamerV3 categorical: 32 x 32, unimix 0.01, 4 envs
+rows = 4
+features = 1024
+group = 32
+mix_keep = 1.0101009607315063             # fp32(1 / 0.99)
+mix_floor = 0.0003124999930150807         # fp32(0.01 / 32)
+generator = "gen.py:logits"
+
+[cases.simnorm]                           # TD-MPC2 SimNorm: 512 = 64 x 8, a few trajectories
+rows = [1, 5]
+features = 512
+group = 8
+generator = "gen.py:logits"
+
+[cases.groups]                            # every G, a straddled last tile (features % 128 != 0), batches > 1
+rows = [3, 70]
+features = [128, 384]
+group = [8, 16, 32, 64, 128]
+generator = "gen.py:logits"
+
+[cases.part_tile]                         # features 96 / 160: the last tile part-filled
+rows = 3
+features = [96, 160]
+group = [16, 32]
+generator = "gen.py:logits"
+
+[cases.large_logits]                      # spread 200: exp2 would overflow without the group max
+rows = 2
+features = 256
+group = [8, 32, 128]
+spread = 200.0
+generator = "gen.py:logits"
+
+[cases.temperature]                       # exp2_scale = 2 log2(e): softmax(2 x)
+rows = 2
+features = 256
+group = [8, 64]
+exp2_scale = 2.885390043258667
+generator = "gen.py:logits"
+
+[cases.mppi]                              # TD-MPC2 MPPI batch: 563 x 512 SimNorm
+rows = 563
+features = 512
+group = 8
+generator = "gen.py:logits"
+tier = "nightly"
+
+[benchmark]
+per = "rows"
+points = [
+    { rows = 16, features = 1024, group = 32 },
+    { rows = 563, features = 512, group = 8, mix_keep = 1.0, mix_floor = 0.0 },
+    { rows = 64, features = 512, group = 16, mix_keep = 1.0, mix_floor = 0.0 },
+    { rows = 64, features = 512, group = 128, mix_keep = 1.0, mix_floor = 0.0 },
+]
