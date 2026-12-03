@@ -13,6 +13,7 @@ KERNELS = {
     "attention": [
         "attn_scores_km_16x60",
         "attn_scores_km_256x36",
+        "attn_scores_hd",
         "attn_scores_km_64x48",
         "attn_scores_tm",
         "attn_softmax_tm",
@@ -22,6 +23,7 @@ KERNELS = {
         "attn_v_bcast_36",
         "attn_v_bcast_48",
         "attn_v_bcast_60",
+        "attn_v_hd",
         "attn_v_tm",
         "gqa_attn_v",
         "gqa_scores",
