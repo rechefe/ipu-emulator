@@ -14,8 +14,9 @@ in_features  = { type = "int", min = 2, max = 16384 }    # connector: 12288
 out_features = { type = "int", min = 1, max = 16384 }    # fused qkv 1600, gate/up 5120
 has_bias     = { type = "bool", default = false }        # SigLIP and the suffix MLPs
 has_residual = { type = "bool", default = false }        # o_proj / down_proj / out_proj / fc2 + the residual add
-act_out      = { type = "int", choices = [0, 1, 2, 3], default = 0 }   # 0 none, 1 silu, 2 gelu_tanh, 3 relu
-gated        = { type = "bool", default = false }        # a = silu(g) * u from gu (SwiGLU down_proj)
+act_out      = { type = "int", choices = [0, 1, 2, 3, 4, 5], default = 0 }   # 0 none, 1 silu, 2 gelu_tanh, 3 relu, 4 gelu (erf), 5 relu6
+gated        = { type = "bool", default = false }        # a = gate(g) * u from gu (SwiGLU / GeGLU down_proj)
+gate_act     = { type = "int", choices = [0, 1, 2, 3], default = 0 }   # gated: 0 silu, 1 gelu_tanh (GeGLU), 2 gelu (erf), 3 relu
 cm_out       = { type = "bool", default = false }        # yc ["out", "cache_keys"]: keys in lanes; seed bias only, no act_out
 cache_keys   = { type = "int", min = 0, max = 65536, default = 0 }      # cm: keys of yc (0: tokens); T = ceil(/ 128) key tiles
 key_offset   = { type = "int", min = 0, max = 65535, default = 0 }      # cm: the key of token 0 (KV-cache append: 241)
@@ -51,7 +52,7 @@ cm_sel_n = "halves(0, (k_lane + 65535) % 65536)"     # .L seed (0 zero, 1 bias, 
 cm_sel_b = "halves(1, (k_lane + 65535) % 65536)"
 cm_sel_w = "halves(2, (k_lane + 65535) % 65536)"
 cm_modes0 = "halves(key_offset // 128, 0)"           # .L the first window tile, .H gated
-cm_modes1 = "halves(key_offset // 128, 1)"
+cm_modes1 = "halves(key_offset // 128, 1 + gate_act)"
 kmask_rows = "kt_all * min(1, lk + 1 - key_offset - tokens)"   # 0 (refused) when the window overruns yc
 ds_all   = "ds(128)"
 seeds00  = "halves(0, 0)"
@@ -59,7 +60,7 @@ seeds10  = "halves(1, 0)"
 seeds01  = "halves(0, 1)"
 seeds11  = "halves(1, 1)"
 modes0   = "halves(act_out, 0)"
-modes1   = "halves(act_out, 1)"
+modes1   = "halves(act_out, 1 + gate_act)"
 no_plast = "0"                                       # placeholder: CR8 is named in every case
 
 [inputs.x]
@@ -265,7 +266,7 @@ in_features = 129
 out_features = 160
 has_bias = [false, true]
 has_residual = [false, true]
-act_out = [0, 1, 2, 3]
+act_out = [0, 1, 2, 3, 4, 5]
 agg_last = 1
 generator = "gen.py:fan_in"
 
@@ -296,6 +297,25 @@ gated = true
 has_bias = [false, true]
 has_residual = [false, true]
 generator = "gen.py:gated"
+
+[cases.geglu]                            # Gemma-like GeGLU down_proj (2 x 512 -> 256), every gate_act, + residual
+tokens = 2
+in_features = 512
+out_features = 256
+gated = true
+gate_act = [0, 1, 2, 3]
+has_residual = true
+generator = "gen.py:gated"
+
+[cases.geglu_gemma]                      # Gemma 2B's down_proj 16384 -> 2048, GeGLU, + residual, one token
+tokens = 1
+in_features = 16384
+out_features = 2048
+gated = true
+gate_act = 1
+has_residual = true
+generator = "gen.py:gated"
+tier = "nightly"
 
 [cases.cm]                               # channel-major output (K/V): 1 / 2 / 3 token tiles, nt = 1, 2, 128
 tokens = [1, 2, 129, 258]

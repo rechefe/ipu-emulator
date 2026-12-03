@@ -5,9 +5,11 @@
     the VLM's and the action expert's q/k/v/o_proj and gate/up/down_proj, the
     suffix MLPs). seed = nothing, bias[o], a residual row r[t, o] (o_proj /
     down_proj / out_proj / fc2 with the residual add fused as the
-    accumulator seed) or bias + residual. a = x, or (gated) silu(g) * u read
-    from the gate/up GEMM's output (SwiGLU down_proj: the swiglu pass runs
-    here, 3 words a row). act_out: 0 none, 1 silu, 2 gelu_tanh, 3 relu. One
+    accumulator seed) or bias + residual. a = x, or (gated) gate(g) * u read
+    from the gate/up GEMM's output (SwiGLU / GeGLU down_proj: the gating
+    pass runs here, 3 words a row; gate_act 0 silu, 1 gelu_tanh (Gemma's
+    GeGLU), 2 gelu (erf), 3 relu, one pass copy each). act_out: 0 none,
+    1 silu, 2 gelu_tanh, 3 relu, 4 gelu (erf), 5 relu6. One
     binary for every shape, seed, activation and layout: all are CRs.
 
     LAYOUT (token-major, features in the lanes; kernel.toml)
@@ -59,12 +61,14 @@
               y row, the last store final). Without agg AS runs 1 word.
       token   2: R1 (weight row 0, exit test) and R2 (the first seed).
     The store and the seed loads are the only words that differ by act_out
-    and seed, so the token loop is held 16 times (one macro) and picked
+    and seed, so the token loop is held 24 times (one macro) and picked
     once at start; cm_out is one more body (no seed, no act).
 
     CYCLES (token-major) = 9 + 3 G (R + 1) + act_out + tokens * (2 + n_ve
              (in + ct_in + s) + (agg ? aw + ct_in (r + 1) : 1))
-    G = gated (the 9: start, dispatch, the last R1, HALT); test_gemm_tm pins
+    G = gated, + 4 + gate_act with a gate other than silu (the silu
+    copy's first word, gsel, the return); the 9: start, dispatch, the last
+    R1, HALT; act_out 4 / 5 take 4 / 5 dispatch words. test_gemm_tm pins
     it for every case, and the cm_out count:
       cm_out = 11 + 3 G (R + 1) + sel + SUM_kt (6 + out (ct_in (nt + 1) + 1
                + c0)), sel = 0 / 1 / 2 (zero / bias / cache), c0 = sel > 0,
@@ -148,7 +152,8 @@
 {%- set pg = "LR12" %}     {#- gated pass: g row; cm: key tile kt -#}
 {%- set pu = "LR13" %}     {#- gated pass: u row; cm: last window tile -#}
 {%- set pa = "LR14" %}     {#- gated pass: ax row; cm: first lane - 1 -#}
-{%- set srow = "LR15" %}   {#- gated pass: silu(g) row; cm: bias row -#}
+{%- set srow = "LR15" %}   {#- gated pass: gate(g) row; cm: bias row -#}
+{%- set c4 = "LR13" %}     {#- 4 (dispatch) -#}
 
 {#- the token-major token loop for one (seed, act_out); entered at r1_<k> #}
 {%- macro tm(S, fn, k) %}
@@ -253,22 +258,32 @@ as2_{{k}}:
     BEQ {{ACT}} CR0 r1_{{S}}0 ;;
     BEQ {{ACT}} CR1 r1_{{S}}1 ;;
     BEQ {{ACT}} {{c2}} r1_{{S}}2 ;;
-    B r1_{{S}}3 ;;
+    BLT.S {{ACT}} {{c4}} r1_{{S}}3 ;;
+    BEQ {{ACT}} {{c4}} r1_{{S}}4 ;;
+    B r1_{{S}}5 ;;
 {%- endmacro %}
 
     SET {{zero}} CR0 ; SET {{c128}} CR0 ; SET {{c126}} CR0 ;;
     INC {{c128}} 128 ; INC {{c126}} 126 ; SUB {{yp}} {{zero}} CR1 ;;
     SUB {{xb}} {{zero}} {{CT_IN}} ; SET {{c2}} CR0 ; SET {{pg}} CR0 ;
     BEQ {{GATED}} CR0 dispatch ;;
-{#- gated pass: ax[k] = silu(g[k]) * u[k], g / u rows 2k / 2k + 1 of gu #}
+{#- gated pass: ax[k] = gate(g[k]) * u[k], g / u rows 2k / 2k + 1 of gu;
+    the silu copy runs inline, the others (GeGLU etc.) are entered from gsel #}
+{%- macro gate_pass(name, fn, first) %}
+gate_{{name}}:
     SUB {{pa}} {{zero}} CR1 ; SET {{srow}} {{PLAST}} ;
+{%- if first %}
+    LD.MULT R0 {{pg}} {{GU}} ;
+    BNE {{GATED}} CR1 gsel ;;
+{%- else %}
     LD.MULT R0 {{pg}} {{GU}} ;;
+{%- endif %}
     INC {{srow}} 1 ; SET {{pu}} CR1 ;
     LD.MULT R1 {{pu}} {{GU}} ;
     MULT.VE {{zero}} CR1 0 {{zero}} {{DS}} {{QF}} ; ACC.ADD.FIRST ;
-    ACTIVATE.EXACT silu {{DS}} {{X}} {{srow}} ;;
+    ACTIVATE.EXACT {{fn}} {{DS}} {{X}} {{srow}} ;;
     LD.MULT.CYCLIC {{srow}} {{X}} {{zero}} ;;
-gate_loop:
+gloop_{{name}}:
     INC {{pa}} 1 ; INC {{pg}} 2 ;
     LD.MULT R0 {{pg}} {{GU}} ;
     MULT.RC.VV {{zero}} R1 0 {{zero}} {{DS}} {{QF}} ; ACC.ADD.FIRST ;
@@ -276,12 +291,18 @@ gate_loop:
     ADD {{pu}} {{pg}} CR1 ;
     LD.MULT R1 {{pu}} {{GU}} ;
     MULT.VE {{zero}} CR1 0 {{zero}} {{DS}} {{QF}} ; ACC.ADD.FIRST ;
-    ACTIVATE.EXACT silu {{DS}} {{X}} {{srow}} ;;
+    ACTIVATE.EXACT {{fn}} {{DS}} {{X}} {{srow}} ;;
     LD.MULT.CYCLIC {{srow}} {{X}} {{zero}} ;
-    BLT.S {{pa}} {{PLAST}} gate_loop ;;
+    BLT.S {{pa}} {{PLAST}} gloop_{{name}} ;;
+{%- if not first %}
+    B dispatch ;;
+{%- endif %}
+{%- endmacro %}
+{{ gate_pass("silu", "silu", true) }}
 dispatch:
-    INC {{c2}} 2 ;
+    INC {{c2}} 2 ; SET {{c4}} CR0 ;
     BLT.S {{YLAST}} CR0 cm_init ;;
+    INC {{c4}} 4 ;
     BEQ {{HAS_B}} CR0 d_nob ;;
     BEQ {{HAS_R}} CR0 d_b ;;
 {{ acts("br") }}
@@ -293,7 +314,7 @@ d_nob:
 d_n:
 {{ acts("n") }}
 {%- for S in ["n", "b", "r", "br"] %}
-{%- for fn in ["identity", "silu", "gelu_tanh", "relu"] %}
+{%- for fn in ["identity", "silu", "gelu_tanh", "relu", "gelu", "relu6"] %}
 {{ tm(S, fn, S ~ loop.index0) }}
 {%- endfor %}
 {%- endfor %}
@@ -398,5 +419,15 @@ cm_init:
 {{ cm("n") }}
 {{ cm("b") }}
 {{ cm("w") }}
+{#- gate selection (gated, gate_act > 0): CR14.H = 1 + gate_act #}
+gsel:
+    SET {{bo}} CR1 ; SET {{rp}} CR1 ;;
+    INC {{bo}} 1 ; INC {{rp}} 2 ;;
+    BEQ {{GATED}} {{bo}} gate_gelu_tanh ;;
+    BEQ {{GATED}} {{rp}} gate_gelu ;;
+    B gate_relu ;;
+{{ gate_pass("gelu_tanh", "gelu_tanh", false) }}
+{{ gate_pass("gelu", "gelu", false) }}
+{{ gate_pass("relu", "relu", false) }}
 done:
     HALT ;;

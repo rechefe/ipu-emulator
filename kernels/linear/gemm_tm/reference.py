@@ -9,17 +9,22 @@ ACTS = {
     1: F.silu,
     2: lambda v: F.gelu(v, approximate="tanh"),
     3: F.relu,
+    4: F.gelu,
+    5: F.relu6,
 }
 
+#: gate_act by its code: 0 silu (SwiGLU), 1 gelu_tanh (GeGLU, Gemma), 2 gelu (erf), 3 relu.
+GATES = {0: F.silu, 1: ACTS[2], 2: F.gelu, 3: F.relu}
 
-def gated_input(gu: torch.Tensor, in_features: int) -> torch.Tensor:
-    """``silu(g) * u`` from gemm_tm's ``gu`` layout: per token the 128-lane
+
+def gated_input(gu: torch.Tensor, in_features: int, gate_act: int = 0) -> torch.Tensor:
+    """``gate(g) * u`` from gemm_tm's ``gu`` layout: per token the 128-lane
     tiles of g and u alternate (``pack.concat_gate_up``)."""
     ct = -(-in_features // LANES)
     tiles = gu.reshape(gu.shape[0], ct, 2, LANES)
     g = tiles[:, :, 0].reshape(gu.shape[0], -1)[:, :in_features]
     u = tiles[:, :, 1].reshape(gu.shape[0], -1)[:, :in_features]
-    return F.silu(g) * u
+    return GATES[gate_act](g) * u
 
 
 def reference(
@@ -32,7 +37,7 @@ def reference(
     keys ``key_offset .. + tokens - 1``, 0 elsewhere (a fresh region; with
     ``cache_write`` those keys are the region's earlier contents)."""
     gu, b, r = rest.get("gu"), rest.get("b"), rest.get("r")
-    a = rest["x"] if gu is None else gated_input(gu, in_features)
+    a = rest["x"] if gu is None else gated_input(gu, in_features, int(rest.get("gate_act", 0)))
     y = F.linear(a, w, b)
     if r is not None:
         y = y + r
