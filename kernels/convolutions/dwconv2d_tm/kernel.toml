@@ -1,0 +1,145 @@
+# dwconv2d_tm: pixel-major (channels in the lanes) depthwise Conv2d, FP32:
+# y[p, c] = act(b[c] + SUM w[c, dh, dw] x[tap(p, dh, dw), c]), zero padding,
+# groups = channels. One binary for every shape and activation: every count
+# is a CR (dwconv2d_tm.asm).
+[kernel]
+op = "dwconv2d"
+formats = ["fp32"]
+tables = "tables.py:tables"              # the clipped windows decide the walks
+
+[params]
+channels = { type = "int", min = 1, max = 4096 }
+h_in     = { type = "int", min = 1, max = 1024 }
+w_in     = { type = "int", min = 1, max = 1024 }
+kh       = { type = "int", min = 1, max = 7 }
+kw       = { type = "int", min = 1, max = 7 }
+sh       = { type = "int", min = 1, max = 4, default = 1 }
+sw       = { type = "int", min = 1, max = 4, default = 1 }
+ph       = { type = "int", min = 0, max = 6, default = 0 }      # ph < kh (pad_ok)
+pw       = { type = "int", min = 0, max = 6, default = 0 }      # pw < kw
+act      = { type = "int", choices = [0, 1, 2], default = 0 }  # 0 none, 1 relu, 2 silu (swish)
+
+[derived]
+ct      = "ceil(channels / 128)"
+h_out   = "(h_in + 2 * ph - kh) // sh + 1"
+w_out   = "(w_in + 2 * pw - kw) // sw + 1"
+pitch   = "w_in * ct"                                        # x rows a pixel row
+pad_ok  = "1 / (1 + max(0, ph - kh + 1) + max(0, pw - kw + 1))"   # refused (not whole) unless pad < k
+fits    = "1 / (1 + max(0, (kh + sh) * pitch - 32767))"      # 16-bit halves
+bs0     = "(h_in + ph - kh) * pitch"                         # row 0's bottom slack (may be < 0)
+pct     = "halves(pitch, ct)"                                # LOW: pitch; HIGH: x rows a pixel
+steps   = "halves(sw * ct, (kw * ct - pitch + 65536) % 65536)"   # LOW: xb step; HIGH: window end - pitch
+vert    = "halves(kh * pitch - ct, sh * pitch)"              # LOW: vlr from vrow; HIGH: vrow step
+start   = "halves((65536 - ph * pitch) % 65536, (65536 - pw * ct) % 65536)"   # LOW: vrow0; HIGH: xb0
+xbl_wb  = "halves((((w_out - 1) * sw - pw) * ct + 65536) % 65536, kh * kw + 1)"   # LOW: last xb; HIGH: WB
+pm      = "halves(pitch - ct, (65535 - ph * pitch) % 65536)"   # LOW: segment end from vb; HIGH: vrow0 - 1
+mode    = "halves(ds(128), act)"
+
+[inputs.x]
+shape = ["h_in", "w_in", "channels"]     # row (h * w_in + w) * ct + j, zero past channels
+
+[inputs.wb]
+shape = ["channels", "kh * kw + 1"]      # torch's [C, 1, kh, kw] weight flattened, then the bias
+pack = "dwconv2d_tm_weights"             # pack.py: per tile the bias row, then (dh, dw)
+
+[outputs.y]
+shape = ["h_out", "w_out", "channels"]   # row (h * w_out + w) * ct + j
+
+[abi]
+x      = "CR2"
+wb     = "CR3"
+y      = "CR4"
+bs0    = "CR5"
+pct    = "CR6"
+steps  = "CR7"
+vert   = "CR8"
+start  = "CR9"
+xbl_wb = "CR10"
+pm     = "CR11"
+kw     = "CR12"
+mode   = "CR15"
+
+[golden]
+reference = "reference.py:reference"
+tolerance = { fp32 = "FP32_ORDER" }      # at most 49 terms a lane
+
+[cases.default]                          # EfficientNet MBConv dw 3x3 s1, swish, 144 channels (2 tiles)
+channels = 144
+h_in = 6
+w_in = 7
+kh = 3
+kw = 3
+ph = 1
+pw = 1
+act = 2
+generator = "gen.py:fan_in"
+
+[cases.k5_s2]                            # dw 5x5 s2 p2 (EfficientNet stage 3 / 6 downsampling)
+channels = 192
+h_in = 9
+w_in = 8
+kh = 5
+kw = 5
+sh = 2
+sw = 2
+ph = 2
+pw = 2
+act = 2
+generator = "gen.py:fan_in"
+
+[cases.k3_s2]                            # dw 3x3 s2 p1, ReLU (MobileNet-style)
+channels = 40
+h_in = 7
+w_in = 6
+kh = 3
+kw = 3
+sh = 2
+sw = 2
+ph = 1
+pw = 1
+act = 1
+generator = "gen.py:fan_in"
+
+[cases.k5_small]                         # 5x5 on a 2x3 map: every pixel clipped on all sides
+channels = 300
+h_in = 2
+w_in = 3
+kh = 5
+kw = 5
+ph = 2
+pw = 2
+generator = "gen.py:fan_in"
+
+[cases.rect]                             # rectangular kernels / strides, no pad, odd sizes
+channels = [1, 128]
+h_in = 5
+w_in = 7
+kh = [1, 3]
+kw = [3, 2]
+sw = [1, 3]
+generator = "gen.py:fan_in"
+
+[cases.one_pixel]
+channels = 129
+h_in = 1
+w_in = 1
+kh = 3
+kw = 3
+ph = 1
+pw = 1
+generator = "gen.py:fan_in"
+
+[cases.single]
+channels = 1
+h_in = 1
+w_in = 1
+kh = 1
+kw = 1
+generator = "gen.py:fan_in"
+
+[benchmark]
+per = "h_in"
+points = [
+    { channels = 144, h_in = 10, w_in = 10, kh = 3, kw = 3, ph = 1, pw = 1, act = 2 },
+    { channels = 192, h_in = 10, w_in = 10, kh = 5, kw = 5, ph = 2, pw = 2, act = 2 },
+]
