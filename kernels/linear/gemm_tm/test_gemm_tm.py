@@ -51,7 +51,21 @@ def _gelu_tanh(v):
     return 0.5 * v * (1.0 + np.tanh(np.sqrt(2.0 / np.pi) * (v + 0.044715 * v**3)))
 
 
-ACTS = {0: lambda v: v, 1: _silu, 2: _gelu_tanh, 3: lambda v: np.maximum(v, 0.0)}
+def _gelu(v):
+    from math import erf
+
+    return 0.5 * v * (1.0 + np.vectorize(erf)(v / np.sqrt(2.0)))
+
+
+ACTS = {
+    0: lambda v: v,
+    1: _silu,
+    2: _gelu_tanh,
+    3: lambda v: np.maximum(v, 0.0),
+    4: _gelu,
+    5: lambda v: np.clip(v, 0.0, 6.0),
+}
+GATES = {0: _silu, 1: _gelu_tanh, 2: _gelu, 3: ACTS[3]}
 
 
 # --- the cycle model ----------------------------------------------------------------------
@@ -71,6 +85,8 @@ def expected_cycles(p):
     ct_in, ct_out = _tiles(inp), _tiles(out)
     rows = tokens * ct_in
     pre = 3 * (rows + 1) if p["gated"] else 0
+    if p["gated"] and p.get("gate_act", 0):
+        pre += 4 + p["gate_act"]  # the silu copy's first word, gsel, B dispatch
     if p["cm_out"]:
         return pre + cm_cycles(p)
     agg = agg_of(inp, out, p["agg_last"])
@@ -106,7 +122,7 @@ def floor_cycles(p):
 
 def _params(**kw):
     base = dict(has_bias=False, has_residual=False, act_out=0, gated=False, cm_out=False)
-    base.update(cache_write=False, cache_keys=0, key_offset=0)
+    base.update(cache_write=False, cache_keys=0, key_offset=0, gate_act=0)
     base["agg_last"] = -1
     base.update(kw)
     return base
@@ -289,7 +305,10 @@ def _model(ins, p):
     inp = p["in_features"]
     if p["gated"]:
         g, u = pack.split_gu(ins["gu"], inp)
-        a, wrong_a = _silu(g) * u, {"no gate": u, "gate only": _silu(g)}
+        gate = GATES[p["gate_act"]]
+        a, wrong_a = gate(g) * u, {"no gate": u, "gate only": gate(g)}
+        if p["gate_act"]:
+            wrong_a["silu gate"] = _silu(g) * u
     else:
         a, wrong_a = np.asarray(ins["x"], np.float64), {}
     b = np.asarray(ins["b"], np.float64) if p["has_bias"] else 0.0
@@ -328,6 +347,10 @@ def _model(ins, p):
         "siglip_fc2",
         "seeds_acts[has_bias=true,has_residual=true,act_out=1]",
         "gated_small[has_bias=true,has_residual=false]",
+        "geglu[gate_act=1]",
+        "geglu[gate_act=2]",
+        "seeds_acts[has_bias=true,has_residual=false,act_out=4]",
+        "seeds_acts[has_bias=false,has_residual=true,act_out=5]",
         "suffix[in_features=720,out_features=32]",
     ],
 )
@@ -366,7 +389,7 @@ def test_both_paths_run_every_seed_and_activation(kernel, cases):
         )
     for hb in (False, True):
         for hr in (False, True):
-            assert all((hb, hr, a, 1) in seen for a in range(4)), (hb, hr)
+            assert all((hb, hr, a, 1) in seen for a in range(6)), (hb, hr)
             assert all((hb, hr, a, 0) in seen for a in (0, 3)), (hb, hr)
 
 
