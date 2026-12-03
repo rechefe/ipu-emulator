@@ -1,0 +1,126 @@
+# attn_v_hd: token-major attention output for any head_dim (48, 64, 72, 96,
+# 128, 256), FP32: o[i, D h + c] = rv[h, i] SUM_s e[h, i, s] v^T[(D g + c), s],
+# e and rv from attn_softmax_tm, V^T channel-major (gemm_tm cm_out), O
+# token-major with heads at stride D. MHA / GQA / MQA, one binary
+# (attn_v_hd.asm). attn_v_tm is the faster query-pair kernel for head_dim 64.
+[kernel]
+op = "attn_v_hd"
+formats = ["fp32"]                         # ACTIVATE.EXACT identity stores
+tables = "tables.py:tables"
+
+[params]
+heads    = { type = "int", min = 1, max = 64 }
+kv_heads = { type = "int", min = 1, max = 64 }
+head_dim = { type = "int", choices = [48, 64, 72, 96, 128, 256], default = 64 }
+lq       = { type = "int", min = 1, max = 2048 }
+lk       = { type = "int", min = 1, max = 8192 }
+
+[derived]
+group   = "heads / kv_heads"
+ktiles  = "ceil(lk / 128)"
+np      = "ceil(lq / 2)"
+w       = "min(head_dim, 128)"             # channels a virtual head
+ncb     = "head_dim / w"                   # virtual heads a head (2 at 256)
+hv      = "heads * ncb"
+nbh     = "ceil(np / 64)"                  # rv rows a head
+stlast  = "hv * lq - 1"
+tl      = "halves(ktiles - 1, lq)"
+wb      = "halves(w - 1, w - 4)"
+dt      = "halves(head_dim * ktiles, ktiles)"
+tg      = "halves(2 * ktiles, group)"
+wn      = "halves(w * ktiles, ncb)"
+hstride = "2 * np * ktiles"
+nt      = "halves(nbh, hv)"
+ds_qf   = "ds(128)"
+
+[inputs.e]
+shape = ["heads * np * ktiles * 2", 128]   # attn_softmax_tm's numerators, pair-interleaved
+
+[inputs.rv]
+shape = ["heads * nbh", 128]               # row h * nbh + i // 128, lane i % 128
+
+[inputs.v]
+shape = ["kv_heads * head_dim", "lk"]      # row (head_dim g + c) * ktiles + kt
+
+[outputs.o]
+shape = ["lq", "heads * head_dim"]         # row i * ceil(heads head_dim / 128) + j
+
+[scratch.st]                               # staging rows v * lq + i, then a zero row
+shape = ["hv * lq + 1", 128]
+
+[abi]
+e       = "CR2"
+v       = "CR3"
+o       = "CR4"
+st      = "CR5"
+rv      = "CR6"
+stlast  = "CR7"
+tl      = "CR8"
+wb      = "CR9"
+dt      = "CR10"
+tg      = "CR11"
+wn      = "CR12"
+hstride = "CR13"
+nt      = "CR14"
+ds_qf   = "CR15"
+
+[golden]
+reference = "reference.py:reference"
+tolerance = { fp32 = "FP32_LONG" }         # an lk-term fp32 sum, then * rv
+
+[cases.default]                            # SigLIP so400m: 72-wide heads straddling O row tiles
+heads = 3
+kv_heads = 3
+head_dim = 72
+lq = 5
+lk = 256
+generator = "gen.py:pv"
+
+[cases.head_dims]
+heads = 4
+kv_heads = 2
+head_dim = [48, 64, 72, 96, 128, 256]
+lq = 3
+lk = 130
+generator = "gen.py:pv"
+
+[cases.mqa]                                # Gemma: 8 / 1 x 256
+heads = 8
+kv_heads = 1
+head_dim = 256
+lq = 2
+lk = 20
+generator = "gen.py:pv"
+
+[cases.groups]
+heads = [3, 7]
+kv_heads = 1
+head_dim = [48, 96]
+lq = 2
+lk = 40
+generator = "gen.py:pv"
+
+[cases.decode]
+heads = 3
+kv_heads = 3
+head_dim = 128
+lq = 1
+lk = 300
+generator = "gen.py:pv"
+
+[cases.many_queries]                       # 130 queries: two rv rows a head
+heads = 2
+kv_heads = 1
+head_dim = 48
+lq = 130
+lk = 5
+generator = "gen.py:pv"
+
+[benchmark]
+per = "heads"
+points = [
+    { heads = 16, kv_heads = 16, head_dim = 72, lq = 256, lk = 256 },
+    { heads = 8, kv_heads = 1, head_dim = 256, lq = 816, lk = 816 },
+    { heads = 32, kv_heads = 32, head_dim = 128, lq = 1, lk = 300 },
+    { heads = 32, kv_heads = 32, head_dim = 48, lq = 49, lk = 49 },
+]
