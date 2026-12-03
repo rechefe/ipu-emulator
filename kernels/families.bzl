@@ -35,6 +35,7 @@ KERNELS = {
     "convolutions": [
         "conv1d_tm",
         "conv1x1",
+        "conv2d_tm",
         "conv3x3_relu",
         "conv3x3_relu_cin1",
         "conv_first_layer",
@@ -45,6 +46,7 @@ KERNELS = {
         "depthwise_conv_stride2_16",
         "depthwise_conv_stride2_narrow",
         "depthwise_conv_tpl",
+        "dwconv2d_tm",
         "pointwise_conv_tpl",
     ],
     "detect": ["channel_peak", "score_threshold"],
