@@ -103,7 +103,7 @@ def test_image_rows_refuses_a_wrong_count_or_field():
 @pytest.mark.parametrize(
     ("name", "entry0", "entry128"),
     [
-        ("exp2", 0x7F00, 0x7E6A),  # 1, 2^-0.5
+        ("exp2", 0x7F00, 0x7F6A),  # 1, 2^0.5 (exponent 127, mantissa 106/256)
         ("reciprocal", 0x7F00, 0x7E55),  # 1, 1/1.5
         ("rsqrt", 0x7F00, 0x7E6A),  # 1, 1/sqrt(2)
     ],

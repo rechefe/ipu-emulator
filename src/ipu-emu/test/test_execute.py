@@ -2673,7 +2673,6 @@ class TestActivateQuantize:
         with pytest.raises(EmulatorError, match="NaN"):
             _activate(_QUANTIZE.format("rsqrt"), [-1.0], ds_half=ds(1))
 
-
     @pytest.mark.parametrize(
         ("x", "bits"),
         [
