@@ -122,8 +122,8 @@ def execute_activate_quantize(
     """Execute ACTIVATE.QUANTIZE: activate R_ACC, quantize (NX8) and store one row.
 
     Raises:
-        EmulatorError: An activation raised (``exp2`` of a positive input,
-            ``generic`` with ``range_mode`` 3), or NX8 mode and an
+        EmulatorError: An activation raised (``generic`` with
+            ``range_mode`` 3), or NX8 mode and an
             activated element is NaN (NX8 has no NaN, OQ-37).
     """
     state = ipu.state

@@ -53,7 +53,8 @@ unchanged.
    evaluator" below), after the architecture spec's special cases (§4.3.1):
    `reciprocal` and `rsqrt` of a subnormal or zero input add the smallest
    epsilon, 2^-127, with the input's sign; `reciprocal(±inf)` and
-   `rsqrt(+inf)` are 0; `rsqrt` of a negative input is NaN; `exp2(-inf)` is 0.
+   `rsqrt(+inf)` are 0; `rsqrt` of a negative input, `-0` included, is NaN;
+   `exp2(-inf)` is 0, and `exp2` of a positive input follows the table rule.
 2. **Quantize** (NX8 mode) the active elements to one row in the QF half's
    format (§4.3.2): the row's `scale` comes from the largest magnitude, each
    element is rounded to nearest with ties half up, and a dynamic format picks
@@ -76,8 +77,7 @@ of the scale; a saturation sets the `QUANT_SATURATION`
 QF half is a configuration error, raised in the word's check phase: the word
 leaves the state as a fault does. A row outside XMEM is fault F-6, found in
 the same phase. A NaN to quantize in NX8 (for example `rsqrt` of a negative
-input), `exp2` of a positive input, and `generic` with `range_mode` 3
-depend on `R_ACC`, which the same word's ACC forwards. They are emulator
+input) and `generic` with `range_mode` 3 depend on `R_ACC`, which the same word's ACC forwards. They are emulator
 errors raised when `ACTIVATE.QUANTIZE` executes, after the word's LR, LOAD,
 MULT and ACC writes have landed.
 
@@ -90,9 +90,11 @@ OQ-38, OQ-47); the [AaQ spec's prototype amendment](../../specs/ARCH-stage-aaq-s
 is the definition and `ipu_isa.lut_eval` the code.
 
 - An entry is the top 17 bits of an FP32 value: `decode(entry) = {entry, 15'b0}`.
-- The result is one entry, the one at or below the input on its side of the
-  table (`floor(|x| / interval)`); there is no interpolation.
-- `reciprocal`, `rsqrt` and `exp2` reduce the input to the table's range
+- The result is one entry, the one nearest the input on its side of the
+  table (`RTN(|x| / interval)`, halves up); there is no interpolation. This is
+  how the FPGA prototype's AaQ reads the table (rechefe/ipu-fpga ADR 0004,
+  AaQ MAS section 4), so the emulator predicts it bit for bit.
+- `reciprocal`, `rsqrt` and `exp2` reduce the input to the table's octave
   (`[1, 2)`, `[1, 4)`, `[0, 1)`) and scale the entry back by a power of two; they ignore the
   metadata block. `generic` reads it: `range_mode` 0, 1 or 2 (versions 1 to
   3) over `2^(max_exp_num - 127)`, and outside the range `x` itself or the

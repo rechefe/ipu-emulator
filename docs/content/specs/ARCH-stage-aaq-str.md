@@ -635,7 +635,7 @@ Writes the quantized result, on `output data`, to XMEM row
 | Active `NaN` | `NaN` in a signed format, `0` in an unsigned format. | Emulator error. |
 | Finite element that rounds to `-0` | `S = 0`. | Keeps the input sign, so `S = 1`. |
 | `reciprocal` and `rsqrt` of `0` and `-0` | `inf`, or `-inf` for `-0`. | Follows the subnormal rows: `reciprocal` gives `2^127` or `-2^127`, and `rsqrt` gives `2^63.5`. |
-| LUT evaluation | The LUT implements the activation functions. | Stores the LUT bits and evaluates with exact math. |
+| LUT evaluation | The LUT implements the activation functions. | Evaluates `reciprocal`, `rsqrt`, `exp2` and `generic` from the loaded LUT by the prototype amendment below. |
 | Dynamic format | Any `sign` and any `num_bits >= 2 + sign`. | Only `sign = 1` and `num_bits = 8`. Other values are a configuration error. |
 | LUT load source | `input_data[31:0]`. | The first 128 bytes of the XMEM row at `{table_id, table_offset}`: row `table_offset` of the table `table_id`. |
 
@@ -678,15 +678,15 @@ bit pattern); the hardware only decodes.
 There is no interpolation. Section 4.3.1 defines `f(x) = LUT(x)` in range,
 section 4.2.3 places the entries at linear intervals, and the functions table
 names `reciprocal`, `rsqrt` and `exp2` "LUT + dedicated logic". The prototype
-reads this literally (a prototype default, Q59):
+reads this literally (a prototype default, Q59), and reads the table as the
+FPGA prototype's AaQ does (rechefe/ipu-fpga ADR 0004, AaQ MAS section 4):
 
-- `LUT(x)` is one entry, the entry at or below `|x|` on `x`'s side of the
-  table: index `floor(|x| / interval)` counted from that side's zero entry
-  (section 4.2.3). The result is that entry's value, `E[i] = decode(entry i)`.
-  The index uses `|x|` on both sides: a signed `floor(x / interval)` rounds
-  toward `-inf` and would give entry `-1` for `-interval < x < 0`, which the
-  entry-point tables of section 4.2.3 do not have. On a negative side the
-  entry read is therefore the one nearer zero.
+- `LUT(x)` is one entry, the entry nearest `|x|` on `x`'s side of the table:
+  index `RTN(|x| / interval)` counted from that side's zero entry (section
+  4.2.3), where `RTN(u) = floor(u + 1/2)` rounds to nearest with halves up.
+  The result is that entry's value, `E[i] = decode(entry i)`. The index uses
+  `|x|` on both sides, so on a negative side it counts away from that side's
+  zero entry. An index past the last entry of its side takes the last entry.
 - The dedicated logic of `reciprocal`, `rsqrt` and `exp2` is the range
   reduction below: it picks the index from the input's mantissa or fraction and
   scales the entry by a power of two. It has no FP32 add, subtract or
@@ -696,37 +696,45 @@ reads this literally (a prototype default, Q59):
 
 These ignore the metadata block. Their table contents and the reduction to
 `[1, 2)`, `[1, 4)` and `[0, 1)` are a prototype addition, pending a decision
-(the spec says only "LUT + dedicated logic"); they are kept unchanged and
-isolated (`ipu_isa.lut_eval.reciprocal`/`rsqrt`/`exp2`, RTL
-`ipu_lut_reduce`). Section 4.3.1 special cases apply first:
+(the spec says only "LUT + dedicated logic"); they are kept isolated
+(`ipu_isa.lut_eval.reciprocal`/`rsqrt`/`exp2`). Section 4.3.1 special cases
+apply first:
 
 | Function | Input | Result |
 |---|---|---|
-| all | NaN | the input, quiet |
+| all | NaN | the input |
 | `reciprocal` | `±inf` | `+0.0` |
 | `reciprocal`, `rsqrt` | zero or subnormal, sign bit clear | evaluate `x + 2^-127` |
 | `reciprocal` | zero or subnormal, sign bit set | evaluate `x - 2^-127` |
 | `rsqrt` | `+inf` | `+0.0` |
-| `rsqrt` | negative, nonzero, `-inf` included | NaN (`0x7FC00000`) |
+| `rsqrt` | negative, `-0` and `-inf` included | NaN (`0x7FC00000`) |
 | `exp2` | `-inf` | `+0.0` |
-| `exp2` | positive, `+inf` included | emulator error; the RTL applies the formula |
+| `exp2` | `+inf` | entry 0 scaled past every octave: `+inf` for a positive entry |
+| `exp2` | positive, finite | the table rule below (section 4.3.1 leaves it undefined) |
 
 `x ± 2^-127` is exact. For the evaluated `x`, write `|x| = 2^e * (1 + f)`
 with `f` in `[0, 1)` (a subnormal is normalized first).
 
 | Function | Table entry `k` | Index `i` | Result |
 |---|---|---|---|
-| `reciprocal` | `1 / (1 + k/256)` | `floor(256 * f)` | `sign(x) * scale(E[i], -e)` |
-| `rsqrt` | `k < 128`: `1/sqrt(1 + k/128)`; `k ≥ 128`: `1/sqrt(2 + (k-128)/64)` | `128*q + floor(128 * f)` | `scale(E[i], -m)` |
-| `exp2` | `2^(-k/256)` | `floor(256 * h)` | `scale(E[i], -m)` |
+| `reciprocal` | `1 / (1 + k/256)` | `RTN(256 * f)` | `sign(x) * scale(E[i], -e)` |
+| `rsqrt` | `k < 128`: `1/sqrt(1 + k/128)`; `k ≥ 128`: `1/sqrt(2 + (k-128)/64)` | `128*q + RTN(128 * f)` | `scale(E[i], -m)` |
+| `exp2` | `2^(k/256)` | `RTN(256 * h)` | `scale(E[i], m)` |
 
 - `rsqrt`: `e = 2m + q` with `q` in {0, 1} (`m = floor(e/2)`, also for
   negative `e`). Then `x = 2^(2m) * (1+f)` or `2^(2m) * 2(1+f)`, so the two
   table halves cover `[1, 2)` and `[2, 4)`.
-- `exp2`: `a = -x ≥ 0`, `m = floor(a)`, `h = a - m` in `[0, 1)`, both exact.
-  `2^x = 2^-m * 2^-h`.
+- `exp2`: `m = floor(x)`, `h = x - m` in `[0, 1)`, both exact.
+  `2^x = 2^m * 2^h`.
 - The index is the top mantissa bits of `x` (`reciprocal`, `rsqrt`) or the
-  top 8 fraction bits of `a` (`exp2`).
+  top 8 fraction bits of `h` (`exp2`), rounded.
+- Index carry: when the index rounds up out of its octave, it reads the next
+  octave's first entry. `reciprocal` reads entry 0 with `e + 1`; `rsqrt`
+  reads entry 128 from 127 (no change of `m`) or entry 0 from 255 with
+  `m + 1`; `exp2` reads entry 0 with `m + 1`.
+- A NaN entry gives itself, sign and payload unchanged. An infinite or zero
+  entry gives the infinity or zero of the result's sign (for `reciprocal` of
+  a negative input, the entry's sign flipped).
 - `scale(y, s) = RNE(y * 2^s)` to FP32, an exponent adjustment: exact unless
   the result is subnormal or out of range, where it rounds to nearest even, to
   zero or to infinity.
@@ -739,21 +747,21 @@ with `f` in `[0, 1)` (a subnormal is normalized first).
 
 | `range_mode` | In range | Entry `k` holds | Index `i` |
 |---|---|---|---|
-| 0 (version 1) | `0 ≤ x < R` (`-0.0` included) | `f(k * R/256)` | `floor(abs(x) * 256/R)` |
-| 1 (version 2) | `-R < x ≤ 0` (`+0.0` included) | `f(-k * R/256)` | `floor(abs(x) * 256/R)` |
-| 2 (version 3) | `-R < x < R` | `k < 127`: `f(-R + (k+1) * R/128)`; `k = 127`: `f(-0)`; `k ≥ 128`: `f((k-128) * R/128)` | `j = floor(abs(x) * 128/R)`; sign bit clear: `128 + j`; set: `127 - j` |
+| 0 (version 1) | `0 ≤ x < R` (`-0.0` included) | `f(k * R/256)` | `min(RTN(abs(x) * 256/R), 255)` |
+| 1 (version 2) | `-R < x ≤ 0` (`+0.0` included) | `f(-k * R/256)` | `min(RTN(abs(x) * 256/R), 255)` |
+| 2 (version 3) | `-R < x < R` | `k < 127`: `f(-R + (k+1) * R/128)`; `k = 127`: `f(-0)`; `k ≥ 128`: `f((k-128) * R/128)` | `j = min(RTN(abs(x) * 128/R), 127)`; sign bit clear: `128 + j`; set: `127 - j` |
 | 3 | undefined | | emulator error; the RTL treats it as 2 |
 
-In range the result is `E[i]`. On a negative side the entry read is the one
-nearer zero (`-j * interval`), as the index counts from that side's zero
-entry (see "Lookup"). `R` is a power of two, so the index is the top bits of `abs(x)`'s
-fixed-point value. The entry order is `ipu_isa.lut.entry_points`.
+In range the result is `E[i]`, the entry nearest `x` on its side (see
+"Lookup"). `R` is a power of two, so the index is the top bits of
+`abs(x)`'s fixed-point value, rounded. The entry order is
+`ipu_isa.lut.entry_points`.
 
 Out of range, `pos_mode` and `neg_mode` choose between `x` itself and
 `decode(pos_c)` or `decode(neg_c)`: the positive side for `x ≥ R` (versions 1
 and 3) or `x > 0` (version 2), the negative side for `x < 0` (version 1) or
 `x ≤ -R` (versions 2 and 3). `±inf` is out of range on its side. A NaN input
-is returned quiet.
+gives itself.
 
 ### Default tables
 
@@ -763,7 +771,7 @@ loads the one it uses, and one LUT holds one function at a time.
 
 | Table | Used by | Entries | Metadata |
 |---|---|---|---|
-| `exp2` | softmax (`exp(x) = exp2(x * log2(e))`, `x ≤ 0` after the max subtraction) | `2^(-k/256)` | all 0 |
+| `exp2` | softmax (`exp(x) = exp2(x * log2(e))`, `x ≤ 0` after the max subtraction) | `2^(k/256)` | all 0 |
 | `reciprocal` | softmax normalisation | `1 / (1 + k/256)` | all 0 |
 | `rsqrt` | LayerNorm | as the table above | all 0 |
 | `gelu` (`generic`) | MLP | version 3, `R = 8` (`max_exp_num = 130`), exact `x * Φ(x)` | `pos_mode = 0` (identity), `neg_mode = 1`, `neg_c = 0` |

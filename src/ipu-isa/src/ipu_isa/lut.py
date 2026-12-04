@@ -210,7 +210,7 @@ def _rsqrt_entry(k: int) -> float:
 
 #: The entry ``k`` of each fixed-range table (its metadata is all 0).
 _FIXED_TABLES: Final[dict[str, Callable[[int], float]]] = {
-    "exp2": lambda k: 2.0 ** (-k / ENTRIES),
+    "exp2": lambda k: 2.0 ** (k / ENTRIES),
     "reciprocal": lambda k: 1.0 / (1.0 + k / ENTRIES),
     "rsqrt": _rsqrt_entry,
 }
@@ -226,7 +226,7 @@ GELU_RANGE_EXP: Final = 3
 def default_image(name: str) -> tuple[bytes, ...]:
     """The five rows of the default table *name*, for ``LD.LUT 0``-``4``.
 
-    ``exp2`` holds ``2^(-k/256)``, ``reciprocal`` ``1 / (1 + k/256)``,
+    ``exp2`` holds ``2^(k/256)``, ``reciprocal`` ``1 / (1 + k/256)``,
     ``rsqrt`` ``1/sqrt(1 + k/128)`` then ``1/sqrt(2 + (k-128)/64)``, all with
     metadata 0. ``gelu`` (for ``generic``) is version 3 over ``R = 8`` of the
     exact ``x * Phi(x)``, identity above the range and 0 below it.

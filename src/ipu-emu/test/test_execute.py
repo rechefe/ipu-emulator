@@ -2629,7 +2629,7 @@ class TestActivateQuantize:
             ("reciprocal", 4.0, 0x3E800000),  # E[0] = 1, scaled by 2^-2
             ("reciprocal", 3.0, 0x3EAA8000),  # E[128] = 2/3 to 17 bits (0x3F2A8000), / 2
             ("reciprocal", -3.0, 0xBEAA8000),  # the input's sign
-            ("reciprocal", 1.302734375, 0x3F450000),  # half way past E[77]: E[77] itself
+            ("reciprocal", 1.302734375, 0x3F440000),  # half way past E[77]: E[78], halves up
             ("reciprocal", float("inf"), 0),
             ("reciprocal", float("-inf"), 0),
             ("reciprocal", 0.0, 0x7F000000),  # 1 / (0 + 2^-127) = 2^127
@@ -2639,11 +2639,14 @@ class TestActivateQuantize:
             ("rsqrt", 0.5, 0x3FB50000),  # e = -1: m = -1, q = 1
             ("rsqrt", float("inf"), 0),
             ("rsqrt", -1.0, 0x7FC00000),  # NaN
+            ("rsqrt", -0.0, 0x7FC00000),  # -0 is negative: NaN
             ("exp2", -3.0, 0x3E000000),  # m = 3, h = 0
             ("exp2", -0.5, 0x3F350000),  # E[128] = 2^-0.5 to 17 bits
             ("exp2", 0.0, 0x3F800000),
             ("exp2", -0.0, 0x3F800000),
             ("exp2", float("-inf"), 0),
+            ("exp2", 0.5, 0x3FB50000),  # positive: E[128] = sqrt(2), no error
+            ("exp2", float("inf"), 0x7F800000),
         ],
     )
     def test_lut_functions_read_the_loaded_default_table(self, fn, x, bits):
@@ -2670,15 +2673,13 @@ class TestActivateQuantize:
         with pytest.raises(EmulatorError, match="NaN"):
             _activate(_QUANTIZE.format("rsqrt"), [-1.0], ds_half=ds(1))
 
-    def test_exp2_of_a_positive_input_is_an_emulator_error(self):
-        with pytest.raises(EmulatorError, match="exp2 of a positive input"):
-            _activate(_QUANTIZE.format("exp2"), [0.5], ds_half=ds(1), lut=default_image("exp2"))
 
     @pytest.mark.parametrize(
         ("x", "bits"),
         [
             (1.0, 0x3F578000),  # entry 144 = gelu(1.0) to 17 bits
-            (1.06, 0x3F578000),  # entry 144 still: no interpolation toward entry 145
+            (1.03, 0x3F578000),  # entry 144 still: no interpolation toward entry 145
+            (1.06, 0x3F690000),  # nearer entry 145 = gelu(1.0625)
             (-0.5, 0xBE1E0000),  # entry 119 = gelu(-0.5)
             (100.0, 0x42C80000),  # above the range: x itself (pos_mode 0)
             (-9.0, 0),  # below the range: neg_c = 0 (neg_mode 1)

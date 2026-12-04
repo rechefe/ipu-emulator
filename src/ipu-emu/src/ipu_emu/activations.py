@@ -201,16 +201,12 @@ def _reciprocal(x: float, lut: lut_eval.Lut) -> float:
 def _rsqrt(x: float, lut: lut_eval.Lut) -> float:
     if math.isinf(x) and x > 0:
         return 0.0
-    if x < 0:
+    if math.copysign(1.0, x) < 0:  # negative, -0.0 included
         return fp32.to_float(_RSQRT_NAN)  # quantizing it raises: NX8 has no NaN (ADR 0007)
     return fp32.to_float(lut_eval.rsqrt(_plus_epsilon(x), lut))
 
 
 def _exp2(x: float, lut: lut_eval.Lut) -> float:
-    if x > 0:
-        raise EmulatorError(f"exp2 of a positive input ({x!r}) is not supported (ARCH §4.3.1)")
-    if math.isinf(x):
-        return 0.0
     return fp32.to_float(lut_eval.exp2(_bits(x), lut))
 
 
@@ -243,8 +239,8 @@ def apply_aaq_activation(fn_id: int, x: float, lut: lut_eval.Lut | None = None) 
     after the ``ARCH-stage-aaq-str.md`` §4.3.1 special cases: ``reciprocal``
     and ``rsqrt`` of a subnormal (or zero) input evaluate ``x ± 2^-127`` by the
     input's sign; of ``+inf`` they are 0 (``reciprocal`` of ``-inf`` too);
-    ``rsqrt`` of a negative input is NaN; ``exp2(-inf)`` is 0. A NaN input
-    stays NaN (quantizing it raises).
+    ``rsqrt`` of a negative input, ``-0.0`` included, is NaN; ``exp2(-inf)``
+    is 0. A NaN input stays NaN (quantizing it raises).
 
     Args:
         fn_id: The activation's encoding, 0-6.
@@ -255,9 +251,8 @@ def apply_aaq_activation(fn_id: int, x: float, lut: lut_eval.Lut | None = None) 
         The activated value, an FP32 value.
 
     Raises:
-        EmulatorError: ``exp2`` of a positive input; ``generic`` with
-            ``range_mode`` 3; a LUT function with no *lut*; an encoding with no
-            function (7).
+        EmulatorError: ``generic`` with ``range_mode`` 3; a LUT function with
+            no *lut*; an encoding with no function (7).
     """
     if math.isnan(x):
         return x
