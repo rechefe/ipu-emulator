@@ -148,8 +148,8 @@ forwarded `R_ACC` and stores the row as 128 FP32 values at
 row `LR[table_offset]` of table `CR[table_id]`, inactive lanes 0. It has the 13 functions
 of the `ActivationFn` operand (`ACTIVATION_FN_NAMES`): `identity`, `relu`,
 `relu6`, `sigmoid`, `tanh`, `gelu`, `softplus`, `elu`, `exp2`, `reciprocal`,
-`rsqrt`, `silu` and `window`. Unlike `ACTIVATE.QUANTIZE`, `rsqrt` of an input
-at or below 0 is 0, and `exp2` takes any input.
+`rsqrt`, `silu` and `window`. Unlike `ACTIVATE.QUANTIZE`, the functions are
+exact, and `rsqrt` of an input at or below 0 is 0.
 
 It is in its own emulator-only slot, `AAQ_EXACT`, which runs after ACC.
 It is for FP32 kernels that need a function the hardware list lacks: the

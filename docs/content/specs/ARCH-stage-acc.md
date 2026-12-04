@@ -432,8 +432,9 @@ BYPASS;;      // send the multiply result to the AaQ stage
 
 ### FP32 operations
 
-Every FP32 addition, subtraction and multiplication in MULT, ACC, `AGG` and
-the AaQ LUT evaluator is one IEEE 754 binary32 operation:
+Every FP32 addition, subtraction and multiplication in MULT, ACC and `AGG`
+is one IEEE 754 binary32 operation (the AaQ LUT evaluator has none: it scales
+a table entry by a power of two):
 
 - Round to nearest, ties to even.
 - Subnormal inputs and results are kept. Nothing flushes to zero.

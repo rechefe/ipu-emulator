@@ -2,8 +2,8 @@
 
 ``ARCH-stage-acc.md``, "Prototype amendment: FP32 arithmetic and the AGG
 trees", defines one IEEE 754 binary32 addition, subtraction and
-multiplication for MULT, ACC, ``AGG`` and the AaQ LUT evaluator: round to
-nearest even, subnormals kept, and this NaN rule:
+multiplication for MULT, ACC and ``AGG`` (the AaQ LUT evaluator uses only
+:func:`scale`): round to nearest even, subnormals kept, and this NaN rule:
 
 ======================================  ======================================
 Case                                    Result
