@@ -1117,9 +1117,14 @@ depthwise layers of EfficientNet-B3 (300x300) 10% to 45%: 10% at 40 channels,
 
 ### Known limits and open items
 
-- **Narrow conv stages.** `conv2d_tm` at 64 channels runs about 48% and the
-  `cin` = 3 stem 34%; the weight row serves one output row (one accumulator),
-  so LOAD binds, and 64 output channels fill half the lanes.
+- **Narrow conv stages.** `conv2d_tm` at 64 channels fills half the lanes
+  (48%); `conv2d_tm_c64` packs two pixels a row (layout P64) and reaches
+  73.9% of a 75% ceiling at 3x3. The `cin` = 3 stem runs as `gemm_tm` over
+  host im2col patches (`12 + 133 pixels`, 54.4%). ResNet-18 at 224: 69.8% ->
+  85.9% (15.27M cycles).
+- **P64 neighbours.** No 3x3 s2 maxpool on pixel-major data, so nothing yet
+  writes P64 after the stem; `groupnorm_mish_tm` assumes one pixel a row and
+  cannot normalize a P64 map; no fused residual add + ReLU.
 - **Depthwise 10-45%** (`dwconv2d_tm`): two LOADs a tap, MULT at most 50%
   busy, times the lane fill. Keeping tap weights resident does not reach
   past 60% (3x3) / 53% (5x5) even with every lane full: MULT reads only
@@ -1135,8 +1140,33 @@ depthwise layers of EfficientNet-B3 (300x300) 10% to 45%: 10% at 40 channels,
 - **`rmsnorm_heads_tm` is `head_dim` 64 only**, and `rnn_cell_tm`'s gate rows
   need the host permutation above; DreamerV3 (2023) needs `layernorm_rows`
   between the GEMM and the cell.
-- **Not yet end to end.** These kernels have per-kernel formulas and the
-  attention chain (`kernels/attention/test_attn_tm_models_chain.py`) and RNN
-  chain tests, but no whole-model cycle table like SmolVLA's. There is still no
-  layout kernel between the channel-major K^T / V^T and the token-major
-  outputs beyond `gemm_tm`'s `cm_out`.
+- **`gemm_tm` `out_features` <= 16384.** Gemma-2B's fused gate|up
+  (2048 -> 32768) needs two calls, and the gated down projection reads one
+  `gu` buffer: whether two calls can fill it is not checked yet.
+- **No transpose kernel.** Between the channel-major K^T / V^T and token-major
+  data there is only `gemm_tm`'s `cm_out` (the KV-cache path is chain-tested
+  in `kernels/attention/test_kv_cache_chain.py`).
+
+### Whole-model tables
+
+Cycles from each kernel's pinned formula (`expected_cycles`), utilization =
+MACs / (128 cycles), 1 GHz. Host work (im2col, embeddings, masks, scheduler
+updates) is not counted.
+
+| Model | Stage | Cycles | % of SOL |
+|---|---|--:|--:|
+| pi0 | SigLIP So400m x 3 cameras (256 tokens each) | 2,612M | 98.8 |
+| | Gemma-2B prefix (816 tokens, 18 layers) | 13,170M | 98.8 |
+| | Gemma-300M expert x 10 flow steps (51 tokens) | 1,534M | 98.3 |
+| | **total: 0.058 inferences/s, 2.9 actions/s** | **17,316M** | **98.8** |
+| pi0.5 | prefix 968 tokens, adaRMS expert (50 tokens) | 19,847M | 98.9 |
+| Diffusion Policy (robomimic, 2 cameras, crop 76) | ResNet-18/GN encoder per image | 1.80M | 84.8 |
+| | ConditionalUnet1D [512, 1024, 2048], per step | 7.10M | 98.9 |
+| | **total, 100 DDPM steps: 1.40 inferences/s** | **716.8M** | **98.7** |
+| | total, 10 DDIM steps: 12.8 inferences/s | 78.2M | 97.6 |
+
+pi0's time is the Gemma-2B prefix (76%), mostly its GeGLU MLP; Diffusion
+Policy's is the UNet (99%). Ops without a kernel: the flow Euler update
+`x += dt v`, pi0.5's adaRMS scale/shift/gate split, Diffusion Policy's
+pixel-major maxpool, spatial-softmax expectation (a per-row weighted
+`global_avgpool_tm`) and GroupNorm on P64 (together about 0.6% of an image).
