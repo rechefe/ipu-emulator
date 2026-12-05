@@ -168,6 +168,10 @@ MODELS = {
     "RDT image cross": (32, 32, 64, 67, 4374, True, False),
     "CogACT DiT-S": (4, 4, 96, 17, 17, False, False),
     "Octo-base": (12, 12, 64, 660, 660, True, False),
+    # Learned-query pooling: lq learned queries cross-attend to the tokens (no new kernel).
+    "SigLIP so400m MAP head, 1 probe": (16, 16, 72, 1, 729, False, False),
+    "HPT stem pooling, 16 latents": (8, 8, 64, 16, 49, False, False),
+    "ACT decoder cross, 100 queries": (8, 8, 64, 100, 302, False, False),
 }
 
 

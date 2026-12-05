@@ -21,6 +21,10 @@ Host helpers (plain numpy, float64 in, float32-ready out):
   a conv folded into its weight and bias: ``w' = w * g / sqrt(var + eps)``,
   ``b' = (b - mean) * g / sqrt(var + eps) + beta``.
 * :func:`pack_wb` -- ``(w [cout, cin, kh, kw], b [cout] or None)`` -> ``wb``.
+* :func:`im2col` -- the image's patches ``[h_out * w_out, cin * kh * kw]`` in
+  ``wb``'s column order, so ``patches @ wb[:, :-1].T + wb[:, -1]`` is the conv
+  (pixel-major): the cin = 3 stem as a token-major GEMM with the 147 patch
+  features in the reduction (one token a pixel, cout in the lanes).
 """
 
 from __future__ import annotations
@@ -57,6 +61,26 @@ def pack_wb(w: Array, b: Array | None = None) -> Array:
     cout = w.shape[0]
     bias = np.zeros(cout) if b is None else np.asarray(b, dtype=np.float64)
     return np.concatenate([w.reshape(cout, -1), bias[:, None]], axis=1)
+
+
+def im2col(x: Array, kh: int, kw: int, stride: tuple[int, int], pad: tuple[int, int]) -> Array:
+    """``x [h_in, w_in, cin]`` -> ``[h_out * w_out, cin * kh * kw]``: per output
+    pixel (row-major) its zero-padded window, flattened (i, dh, dw) as torch
+    flattens a Conv2d weight. ``stride = (sh, sw)``, ``pad = (ph, pw)``."""
+    (sh, sw), (ph, pw) = stride, pad
+    x = np.asarray(x, dtype=np.float64)
+    h_in, w_in, cin = x.shape
+    h_out = (h_in + 2 * ph - kh) // sh + 1
+    w_out = (w_in + 2 * pw - kw) // sw + 1
+    xp = np.zeros((h_in + 2 * ph + kh, w_in + 2 * pw + kw, cin))
+    xp[ph : ph + h_in, pw : pw + w_in] = x
+    cols = np.empty((h_out, w_out, cin, kh, kw))
+    for dh in range(kh):
+        for dw in range(kw):
+            cols[..., dh, dw] = xp[dh : dh + sh * h_out : sh, dw : dw + sw * w_out : sw][
+                :h_out, :w_out
+            ]
+    return cols.reshape(h_out * w_out, cin * kh * kw)
 
 
 def split_wb(wb: Array, cin: int, kh: int, kw: int) -> tuple[Array, Array]:
