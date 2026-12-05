@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796362789108,
+  "lastUpdate": 1796473177286,
   "repoUrl": "https://github.com/rechefe/ipu-emulator",
   "entries": {
     "Times and memory (smaller is better)": [
@@ -3038,6 +3038,112 @@ window.BENCHMARK_DATA = {
             "value": 8320,
             "unit": "s",
             "extra": "nightly run 47258074353; whole job 8356 s"
+          },
+          {
+            "name": "ci/default_tier_wall_s",
+            "value": 1262,
+            "unit": "s",
+            "extra": "ci run 46499758618; whole job 1282 s"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "name": "Eyal Rechef",
+            "username": "rechefe",
+            "email": "103856782+rechefe@users.noreply.github.com"
+          },
+          "committer": {
+            "name": "GitHub",
+            "username": "web-flow",
+            "email": "noreply@github.com"
+          },
+          "id": "7cefae4644f674e3be95fce5e31e8f36a9da4364",
+          "message": "Merge pull request #295 from rechefe/kernels/inputs-off-cr0\n\nKernels read their inputs through their own CR, not CR0",
+          "timestamp": "2026-11-30T19:51:11Z",
+          "url": "https://github.com/rechefe/ipu-emulator/commit/7cefae4644f674e3be95fce5e31e8f36a9da4364"
+        },
+        "date": 1796473176551,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "assemble/all_kernels",
+            "value": 0.656787,
+            "unit": "s",
+            "extra": "files=129 words=8260"
+          },
+          {
+            "name": "assemble/render_s",
+            "value": 0.005097,
+            "unit": "s",
+            "extra": "files=132 words=8286"
+          },
+          {
+            "name": "assemble/parse_s",
+            "value": 0.687657,
+            "unit": "s",
+            "extra": "files=132 words=8286"
+          },
+          {
+            "name": "assemble/encode_s",
+            "value": 0.226888,
+            "unit": "s",
+            "extra": "files=132 words=8286"
+          },
+          {
+            "name": "emulator/ipu_state_construct_ms",
+            "value": 0.025839,
+            "unit": "ms",
+            "extra": "IpuState(), mean of 20"
+          },
+          {
+            "name": "emulator/ipu_state_tracemalloc_peak_mb",
+            "value": 0.06123,
+            "unit": "MB",
+            "extra": "the first IpuState() in a fresh interpreter"
+          },
+          {
+            "name": "emulator/ipu_state_rss_delta_mb",
+            "value": 0.125,
+            "unit": "MB",
+            "extra": "the first IpuState() in a fresh interpreter"
+          },
+          {
+            "name": "import/ipu_as",
+            "value": 0.106473,
+            "unit": "s",
+            "extra": "import ipu_as.lark_tree; best of 5; interpreter startup 0.013 s"
+          },
+          {
+            "name": "import/ipu_emu",
+            "value": 0.120995,
+            "unit": "s",
+            "extra": "import ipu_emu; best of 5; interpreter startup 0.013 s"
+          },
+          {
+            "name": "import/ipu_harness",
+            "value": 0.213149,
+            "unit": "s",
+            "extra": "import ipu_harness.runner; best of 5; interpreter startup 0.013 s"
+          },
+          {
+            "name": "kernel/identity/peak_rss_mb",
+            "value": 235.640625,
+            "unit": "MB",
+            "extra": "default case; cycles=17 run=0.002 s"
+          },
+          {
+            "name": "kernel/matmul_720x240_x128/peak_rss_mb",
+            "value": 243.753906,
+            "unit": "MB",
+            "extra": "default case; cycles=179282 run=24.913 s"
+          },
+          {
+            "name": "ci/full_suite_wall_s",
+            "value": 5070,
+            "unit": "s",
+            "extra": "nightly run 47511506802; whole job 5115 s"
           },
           {
             "name": "ci/default_tier_wall_s",
