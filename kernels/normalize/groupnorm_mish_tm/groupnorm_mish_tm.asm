@@ -89,14 +89,29 @@
       half the run again). DP3 data is not constant; padding lanes
       (channels past C) get A = B = 0, so z = 0.
 
+    P64 (w64 = W > 0): conv2d_tm_c64's packed map, two pixels a row (row
+      h * w2 + w // 2, lanes 64 (w % 2) + c, w2 = ceil(W / 2), C <= 64) runs
+      the same words as one 2C-lane tile: CR10 = 2C | 2 cpg, T = H * w2 rows,
+      the segment masks cover lanes [g cpg ..) and [64 + g cpg ..) (masks.py),
+      so W1 folds the two pixels of a row into group g; 1/n counts the H * W
+      real pixels; gamma .. bias are duplicated in both halves (pack.py). An
+      odd W leaves each image row's last upper half a pad pixel holding junk
+      (conv2d_tm_c64's): CR15.H = w2 then, and 2 H + 5 words after P1 take
+      the pad halves back out of the column sums. E writes the pad halves too
+      (junk; nothing reads them). No word is added to the other paths.
+      CYCLES: the 2C-channel, T = H * w2 run's + [W odd] (2 H + 5); one tile,
+      T >= 2, no film: 48 + 4 T + 7 G (DP layer1, 19 x 19 x 64, G 4: 879;
+      21 x 21: 48 + 924 + 28 + 47 = 1047) (test_p64).
+
     ABI (CR0 = 0, CR1 = 1 hardwired): CR2 x, CR3 y, CR4 gamma, CR5 beta,
       CR6 scale, CR7 bias, CR8 buf, CR9 masks, CR10 = channels (.L) | cpg
       (.H), CR11 = tiles (.L) | T (.H), CR12 = film (.L) | act (.H), CR13 eps, CR14 =
       channels - 128 (the tile walks' last-tile test), CR15 DS (.L) | QF
-      (.H). The program sets every LR it reads.
+      (.H; P64 odd W: w2). The program sets every LR it reads.
 ========================================================================== -#}
 {%- set DS = cr.ds_qf ~ ".L" %}
 {%- set QF = cr.ds_qf ~ ".H" %}
+{%- set PADW = QF %}                {#- P64, odd W: w2 = ceil(W / 2) (FP32 ignores QF); else 0 -#}
 {%- set CH = cr.dims_c ~ ".L" %}     {#- channels -#}
 {%- set CPG = cr.dims_c ~ ".H" %}    {#- channels per group -#}
 {%- set TL = cr.dims_t ~ ".L" %}     {#- tiles -#}
@@ -169,7 +184,35 @@ sq_last:
     MULT.RC.VS {{zero}} 0 {{zero}} {{DS}} {{QF}} ; ACC.ADD ;
     ACTIVATE.EXACT identity {{DS}} {{cr.buf}} {{pq}} ;
     BLT.S {{js}} {{jl}} stats_tile ;;
-    B stats_done ;;
+    BEQ {{PADW}} {{zero}} stats_done ;;                      {#- not an odd-width P64 map -#}
+{#- P64, odd W: subtract the pad pixels (upper half of rows w2 - 1 + k w2,
+    k < H; mask slot 2 = lanes 64..127) from SUM x (buf[12]) and SUM x^2
+    (buf[13]); tiles = 1, T = H w2 >= 2. 2 H + 5 words. -#}
+    SET {{p}} {{PADW}} ; SET {{ps}} CR0 ; SET {{c}} {{TT}} ; LD.MASK {{zero}} {{cr.masks}} ;;
+    DEC {{p}} 1 ; INC {{ps}} 12 ; SUB {{c}} {{c}} {{PADW}} ;;
+    ADD {{pq}} {{ps}} CR1 ; SET {{jl}} {{p}} ; DEC {{c}} 1 ;
+    LD.MULT.CYCLIC {{ps}} {{cr.buf}} {{c128}} ;;             {#- slot 1 = SUM x; c = T - w2 - 1 -#}
+    LD.MULT.CYCLIC {{p}} {{cr.x}} {{zero}} ;
+    MULT.RC.VE {{c128}} CR1 0 {{zero}} {{DS}} {{QF}} ; ACC.ADD.FIRST ;
+    BLT.S {{c}} {{p}} pad_x_last ;;                          {#- H = 1 -#}
+pad_x:
+    ADD {{p}} {{p}} {{PADW}} ; LD.MULT.CYCLIC {{p}} {{cr.x}} {{zero}} ;
+    MULT.RC.VE {{zero}} CR1 2 {{zero}} {{DS}} {{QF}} ; ACC.SUB ;
+    BLT.S {{p}} {{c}} pad_x ;;
+pad_x_last:
+    SET {{p}} {{jl}} ; LD.MULT.CYCLIC {{pq}} {{cr.buf}} {{c128}} ;
+    MULT.RC.VE {{zero}} CR1 2 {{zero}} {{DS}} {{QF}} ; ACC.SUB ;
+    ACTIVATE.EXACT identity {{DS}} {{cr.buf}} {{ps}} ;;
+    LD.MULT.CYCLIC {{p}} {{cr.x}} {{zero}} ;
+    MULT.RC.VE {{c128}} CR1 0 {{zero}} {{DS}} {{QF}} ; ACC.ADD.FIRST ;
+    BLT.S {{c}} {{p}} pad_q_last ;;
+pad_q:
+    ADD {{p}} {{p}} {{PADW}} ; LD.MULT.CYCLIC {{p}} {{cr.x}} {{zero}} ;
+    MULT.RC.VS {{zero}} 2 {{zero}} {{DS}} {{QF}} ; ACC.SUB ;
+    BLT.S {{p}} {{c}} pad_q ;;
+pad_q_last:
+    MULT.RC.VS {{zero}} 2 {{zero}} {{DS}} {{QF}} ; ACC.SUB ;
+    ACTIVATE.EXACT identity {{DS}} {{cr.buf}} {{pq}} ; B stats_done ;;
 stats_t1:
     LD.MULT.CYCLIC {{js}} {{cr.x}} {{zero}} ;;
     INC {{pq}} 1 ;

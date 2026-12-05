@@ -33,6 +33,18 @@ def test_the_output_is_the_gated_residual(kernel, cases, run_case):
         assert not np.allclose(out, wrong, atol=1e-2)
 
 
+def test_act_relu_is_resnets_block_exit(kernel, cases, run_case):
+    """act = 1, gate = 1: relu(r + y), the same count as act = 0."""
+    for name in ("resnet_exit", "resnet_wide"):
+        case, _, ins = _case(kernel, cases, name)
+        result = run_case(case, FP32)
+        assert result.passed, result.describe()
+        out = np.asarray(result.outputs["out"], dtype=np.float64)
+        y, r = (np.asarray(ins[n], dtype=np.float64) for n in ("y", "r"))
+        np.testing.assert_allclose(out, np.maximum(r + y, 0.0), rtol=1e-6, atol=1e-7)
+        assert not np.allclose(out, r + y, atol=1e-2)
+
+
 def test_cycles_are_tiles_times_two_tokens_plus_one_plus_three(kernel, cases, run_case):
     for case in cases:
         result = run_case(case, FP32)

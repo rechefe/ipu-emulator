@@ -1,0 +1,98 @@
+# spatial_softmax_tm: robomimic / Diffusion Policy SpatialSoftmax keypoints on
+# a pixel-major [H * W, C] map (one pixel a row, channels in the lanes: the
+# 1x1 conv's gemm_tm output, or conv2d_tm's): per channel, the softmax over
+# the pixels, then its expected x and y, as [2, C] (E[x] rows, then E[y]
+# rows). One binary for every shape: tiles and N are CR halves.
+[kernel]
+op = "spatial_softmax_tm"
+formats = ["fp32"]                       # exp2 / reciprocal ACTIVATE.EXACT
+tables = "tables.py:tables"
+
+[params]
+channels = { type = "int", min = 1, max = 4096 }   # C (keypoints), 128 a tile
+H        = { type = "int", min = 1, max = 128 }
+W        = { type = "int", min = 1, max = 128 }
+l2e      = { type = "float", default = 1.4426950216293335 }   # fp32(log2(e)) / temperature (robomimic: temperature 1)
+spread   = { type = "float", default = 3.0 }       # generator only: x ~ N(0, spread)
+
+[derived]
+N      = "H * W"                         # pixels, one row (per tile) each
+tiles  = "ceil(channels / 128)"
+dims   = "halves(tiles, N)"
+ds_qf  = "halves(ds(128), case_qf)"      # LOW: every lane; HIGH: QF (FP32 ignores it)
+n_ok   = "1 / (1 + max(0, N - 128) + max(0, 2 - N))"   # refused unless 2 <= N <= 128 (Ra holds px, py)
+
+[inputs.x]
+shape = ["N", "channels"]                # row p * tiles + j, p = h * W + w
+range = [-3.0, 3.0]
+
+[inputs.pos]
+shape = [2, "N"]                         # row 0 px[p], row 1 py[p]
+range = [-1.0, 1.0]
+
+[outputs.y]
+shape = [2, "channels"]                  # row j E[x], row tiles + j E[y]
+
+# Row 0 l2e * max, 1 the reciprocal sum, 2 numx, 3 numy, then e[p].
+[scratch.buf]
+shape = ["4 + N", 128]
+
+[abi]
+x     = "CR2"
+y     = "CR3"
+pos   = "CR4"
+buf   = "CR5"
+dims  = "CR6"
+l2e   = "CR7"
+ds_qf = "CR15"
+
+[golden]
+reference = "reference.py:reference"
+tolerance = { fp32 = "TRANSCENDENT" }    # exp2 and a reciprocal
+
+[cases.default]                          # Diffusion Policy: 32 keypoints on ResNet-18's 3 x 3 map
+channels = 32
+H = 3
+W = 3
+generator = "gen.py:keypoints"
+
+[cases.dp_per_channel]                   # every one of layer4's 512 channels, 3 x 3
+channels = 512
+H = 3
+W = 3
+generator = "gen.py:keypoints"
+
+[cases.shapes]                           # N = 2 (no middle words), 3, a rectangle, a part tile
+channels = [5, 200]
+H = [1, 2]
+W = [2, 3, 7]
+generator = "gen.py:keypoints"
+
+[cases.large_logits]                     # spread 100: exp2 would overflow without the max
+channels = 64
+H = 4
+W = 4
+spread = 100.0
+generator = "gen.py:keypoints"
+
+[cases.temperature]                      # a learned temperature 0.5: l2e = fp32(2 log2(e))
+channels = 32
+H = 7
+W = 7
+l2e = 2.885390043258667
+generator = "gen.py:keypoints"
+
+[cases.widest_map]                       # N = 128
+channels = 130
+H = 8
+W = 16
+generator = "gen.py:keypoints"
+
+[benchmark]
+per = "W"
+points = [
+    { channels = 32,  H = 3, W = 3 },    # DP crop 76 / 84: layer4 3 x 3, 32 keypoints
+    { channels = 512, H = 3, W = 3 },    # per channel, no 1x1
+    { channels = 32,  H = 7, W = 7 },    # a 224 input's 7 x 7
+    { channels = 512, H = 7, W = 7 },
+]

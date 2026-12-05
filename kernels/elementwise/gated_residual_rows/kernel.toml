@@ -1,6 +1,8 @@
-# gated_residual_rows: out = r + gate (.) y on token-major rows, FP32 (pi0.5's
-# action expert: openpi _gated_residual after attention and FFN, the gate from
-# the adaRMS modulation). One binary for every shape.
+# gated_residual_rows: out = act(r + gate (.) y) on token-major rows, FP32
+# (pi0.5's action expert: openpi _gated_residual after attention and FFN, the
+# gate from the adaRMS modulation; with gate = 1 and act = relu, ResNet's
+# basic-block exit; with gate = dt, the flow-matching Euler step). One binary
+# for every shape and act.
 [kernel]
 op = "gated_residual_rows"
 formats = ["fp32"]
@@ -9,6 +11,7 @@ tables = "tables.py:tables"             # tile-outer walks of y and r
 [params]
 tokens   = { type = "int", min = 1 }
 features = { type = "int", min = 1 }
+act      = { type = "int", choices = [0, 1], default = 0 }   # 0 identity, 1 relu (CR10)
 
 [derived]
 tiles = "ceil(features / 128)"
@@ -38,6 +41,7 @@ tiles = "CR6"
 back  = "CR7"
 nm1   = "CR8"
 tm1   = "CR9"
+act   = "CR10"
 ds_qf = "CR15"
 
 [golden]
@@ -47,6 +51,18 @@ tolerance = { fp32 = "FP32_ORDER" }     # one exact product, one add
 [cases.default]                         # pi0.5 action expert: 50 tokens x 1024
 tokens = 50
 features = 1024
+
+[cases.resnet_exit]                     # relu(a + 1 * r): P64 rows (two 64-ch pixels a row) ...
+tokens = 6
+features = 128
+act = 1
+generator = "gen.py:ones_gate"
+
+[cases.resnet_wide]                     # ... and one 256-ch pixel a row
+tokens = 3
+features = 256
+act = 1
+generator = "gen.py:ones_gate"
 
 [cases.shapes]                          # one token, one tile, a tail
 tokens = [1, 2, 7]

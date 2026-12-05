@@ -11,7 +11,10 @@ tables = "tables.py:tables"              # the walks depend on the VE / AGG spli
 [params]
 tokens       = { type = "int", min = 1, max = 4096 }     # rows of a (SmolVLA: 241 / 50 / 1024 / 64)
 in_features  = { type = "int", min = 2, max = 16384 }    # connector: 12288
-out_features = { type = "int", min = 1, max = 16384 }    # fused qkv 1600, gate/up 5120
+out_features = { type = "int", min = 1, max = 65536 }    # fused qkv 1600, gate/up 5120; Gemma-2B gate|up 32768
+# out_features reaches no 16-bit half (CR11.L holds n_ve - 1 <= 511, CR10.H r - 2;
+# CR12 is a full word in both layouts): 65536 is a choice, XMEM (512 MiB) the real limit.
+# in_features stays 16384: cm's CR11.L = 128 ct_in is a sign-extended half.
 has_bias     = { type = "bool", default = false }        # SigLIP and the suffix MLPs
 has_residual = { type = "bool", default = false }        # o_proj / down_proj / out_proj / fc2 + the residual add
 act_out      = { type = "int", choices = [0, 1, 2, 3, 4, 5], default = 0 }   # 0 none, 1 silu, 2 gelu_tanh, 3 relu, 4 gelu (erf), 5 relu6
@@ -316,6 +319,23 @@ gate_act = 1
 has_residual = true
 generator = "gen.py:gated"
 tier = "nightly"
+
+[cases.wide_out]                         # out past 16384 (Gemma-2B gate|up 32768; 65000 straddles a tile), cheap at in = 3
+tokens = 2
+in_features = 3
+out_features = [32768, 65000]
+has_bias = true
+act_out = 1
+generator = "gen.py:fan_in"
+
+[cases.gemma_down_wide_gu]               # the gated down_proj over a 2 x 16384 gu (Gemma-2B's), out 3 by AGG
+tokens = 2
+in_features = 16384
+out_features = 3
+gated = true
+gate_act = 1
+has_residual = true
+generator = "gen.py:gated"
 
 [cases.cm]                               # channel-major output (K/V): 1 / 2 / 3 token tiles, nt = 1, 2, 128
 tokens = [1, 2, 129, 258]

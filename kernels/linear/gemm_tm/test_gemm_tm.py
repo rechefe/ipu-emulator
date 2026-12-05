@@ -234,6 +234,54 @@ SMOLVLA = [
 ]
 
 
+#: Gemma-2B (pi0 / pi0.5 / PaliGemma, GeGLU hidden 2048, intermediate 16384)
+#: past the old 16384-out bound, one call each, at the prefix (816) and the
+#: expert-suffix (51) token counts, and OpenVLA's Llama-2-7B gate|up:
+#: (name, params, the formula's exact cycles). The emulator runs the shapes
+#: reduced (cases wide_out, gemma_down_wide_gu); these come from the formula.
+WIDE = [
+    (
+        "Gemma-2B gate|up 2048->32768, 816 tokens",
+        _params(tokens=816, in_features=2048, out_features=32768),
+        431_163_801,
+    ),
+    (
+        "Gemma-2B gate|up 2048->32768, 51 tokens",
+        _params(tokens=51, in_features=2048, out_features=32768),
+        26_947_746,
+    ),
+    (
+        "Gemma-2B down 16384->2048 gated gelu_tanh +res, 816 tokens",
+        _params(
+            tokens=816,
+            in_features=16384,
+            out_features=2048,
+            gated=True,
+            gate_act=1,
+            has_residual=True,
+        ),
+        215_908_721,
+    ),
+    (
+        "Gemma-2B down 16384->2048 gated gelu_tanh +res, 51 tokens",
+        _params(
+            tokens=51,
+            in_features=16384,
+            out_features=2048,
+            gated=True,
+            gate_act=1,
+            has_residual=True,
+        ),
+        13_494_311,
+    ),
+    (
+        "Llama-2-7B gate|up 4096->22016, 256 tokens",
+        _params(tokens=256, in_features=4096, out_features=22016),
+        181_764_873,
+    ),
+]
+
+
 def smolvla_table():
     """(name, cycles, floor, utilisation) per SmolVLA linear, from the pinned formula."""
     rows = []
@@ -285,6 +333,17 @@ def test_every_smolvla_linear_runs_near_the_speed_of_light():
     for name, cycles, floor, util in smolvla_table():
         need = next((v for k, v in floors.items() if k in name), 0.97)
         assert util >= need, (name, cycles, floor, util)
+
+
+def test_gemma_widths_plan_in_one_call_at_the_pinned_cycles(kernel):
+    """out up to 65536 binds in one call (no CR half holds out_features), the
+    gated down_proj reads Gemma's 2 x 16384 gu, and each runs >= 99% of SOL."""
+    for name, p, cycles in WIDE:
+        plan = plan_case(kernel, p, FP32)
+        assert expected_cycles(plan.params) == cycles, (name, expected_cycles(plan.params))
+        assert floor_cycles(p) / cycles >= 0.99, name
+    edge = plan_case(kernel, _params(tokens=1, in_features=2, out_features=65536), FP32)
+    assert edge.derived["ct_out"] == 512
 
 
 def check_not_degenerate(actual, want, alternatives):
@@ -352,6 +411,7 @@ def _model(ins, p):
         "seeds_acts[has_bias=true,has_residual=false,act_out=4]",
         "seeds_acts[has_bias=false,has_residual=true,act_out=5]",
         "suffix[in_features=720,out_features=32]",
+        "wide_out[out_features=32768]",
     ],
 )
 def test_the_output_is_not_degenerate(kernel, cases, run_case, name):

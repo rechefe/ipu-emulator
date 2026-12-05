@@ -79,6 +79,7 @@ KERNELS = {
         "maxpool2d_nms",
         "maxpool2d_stride2",
         "maxpool2d_stride2_tail",
+        "maxpool2d_tm",
         "maxpool2d_window",
         "maxpool_points",
     ],
@@ -110,6 +111,7 @@ KERNELS = {
         "softmax_rows",
         "softmax_rows_long",
         "softmax_rows_partial",
+        "spatial_softmax_tm",
     ],
 }
 

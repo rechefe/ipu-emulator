@@ -19,6 +19,10 @@ repetition's reach below its highest row.
          one row past): 2 repetitions.
   beta   W3: rows 0 .. tiles, once.  scale, bias (film only): forward, one row per tile.
   masks  W1, W2, W3 each read rows 0 .. segments.  buf: live all run.
+
+P64 (``w64 = W > 0``): T is the H * w2 stored rows, tiles = 1; an odd W adds
+the pad correction after P1, rows w2 - 1 + k * w2 (k < H) twice, and one
+``LD.MASK`` of masks row 0.
 """
 
 import importlib.util
@@ -36,7 +40,7 @@ def _masks():
     return module
 
 
-def _x_rows(tiles, steps):
+def _x_rows(tiles, steps, pad=()):
     if steps == 1:
         rows = list(range(tiles))
     else:
@@ -44,7 +48,7 @@ def _x_rows(tiles, steps):
         for j in range(tiles):
             walk = [j + tiles * t for t in range(1, steps)]
             rows += walk + [j] + walk + [j + 1]
-        rows += [0]
+        rows += [*pad, *pad, 0]
         for j in range(tiles):  # E: each row prefetches the next, the last x[0, j + 1]
             rows += [j + tiles * t for t in range(1, steps)] + [j + 1]
         return rows
@@ -84,13 +88,20 @@ def tables(plan):
     channels, steps, groups = (plan.params[k] for k in ("channels", "T", "groups"))
     tiles = -(-channels // LANES)
     segments = len(_masks().segments(channels, groups))
+    w = plan.params.get("w64", 0)
+    pad = ()
+    if w:  # P64: H * w2 rows, the pad rows' correction when W is odd
+        w2 = (w + 1) // 2
+        steps = steps // w * w2
+        pad = tuple(range(w2 - 1, steps, w2)) if w % 2 else ()
+    masks = list(range(segments + 1)) * 3
     out = {
-        "x": _declare(_x_rows(tiles, steps)),
+        "x": _declare(_x_rows(tiles, steps, pad)),
         "y": _declare(_y_rows(tiles, steps)),
         "gamma": _declare(list(range(tiles + 1)) * 2) | {"overhead_rows": 1},
         "beta": {"overhead_rows": 1},
         "buf": {"whole_run": True},
-        "masks": _declare(list(range(segments + 1)) * 3),
+        "masks": _declare([0] * bool(pad) + masks),
     }
     if plan.params["film"]:  # without film the program never reads them
         out |= {"scale": {}, "bias": {}}

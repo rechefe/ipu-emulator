@@ -1115,6 +1115,47 @@ depthwise layers of EfficientNet-B3 (300x300) 10% to 45%: 10% at 40 channels,
   `kernels/elementwise/test_rnn_chain.py` runs `gemm_tm`, `layernorm_rows` and
   the cell against torch.
 
+### ResNet and vision-encoder pieces
+
+- **`conv2d_tm_c64`.** `conv2d_tm` for `cin` <= 64, `cout` <= 128: `cout` <= 64
+  packs two output pixels a row (layout P64: row `h * w2 + w // 2`, lanes
+  `64 (w % 2) + c`, `w2` = ceil(W / 2)); `cout` > 64 writes one pixel a row.
+  CRs are the `conv2d_tm` set plus the packing. Cycles pinned in its test
+  (`6 + act + 3 residual` plus per-row and per-group words). ResNet-18 layer1
+  3x3 64 to 64 at 19 x 19: 133,326 (72.6%; the ceiling is 75%).
+- **`maxpool2d_tm`.** 3x3 stride 2 pad 1 on a pixel-major map; `channels` <= 64
+  writes P64, 64 < `channels` <= 128 one pixel a row. CR2 x, CR3 y, CR4
+  lanes mask, CR5..CR8 row strides, CR9..CR12 group and column bounds, CR13
+  `g` - 1, CR15 DS | QF. Cycles `4 + h_out (groups 9 g + 4 + [groups > 1]) +
+  [h_in odd, > 1]`, `groups` = ceil(w_out / g). 112 x 112 x 64: 28,508; the
+  38 x 38 stem output of crop 76: 3,519.
+- **`global_avgpool_tm`.** Mean over the pixels of `[H * W, C]`, one
+  `[1, C]` row per 128 channels (the layout `gemm_tm` reads for one token).
+  CR2 x, CR3 y, CR4 `1 / pixels`, CR5 tiles | pixels. Cycles `4 + tiles
+  pixels`; 7 x 7 x 512: 200.
+- **`channel_scale_rows`.** `out = gate(s) * x` per channel, `gate` none or
+  sigmoid (the excite of squeeze-excite). CR2 x, CR3 s, CR4 gate table, CR5 out,
+  CR6..CR9 tile and row counts and the gate, CR15 DS | QF. Cycles `3 + tiles (rows + 2)`; 28 x 28 x 384: 2,361.
+- **`spatial_softmax_tm`.** robomimic's keypoint layer: per channel, softmax
+  over the `N = H * W` pixels (2 <= N <= 128), then E[x] and E[y] as rows
+  `[2, C]`. CR2 x, CR3 y, CR4 pixel positions, CR5 scratch, CR6 tiles | N, CR7 `log2(e) /
+  temperature`, CR15 DS | QF. Cycles `6 + tiles (6 H W + 5)`; 32 keypoints on
+  3 x 3: 65.
+
+### New modes of existing kernels
+
+- **`groupnorm_mish_tm` `act`, `T`, `w64`.** `act` is none, relu, mish or silu
+  (CR12.H, a run-time branch, same cycles). `T` is time steps or the pixels
+  `H * W` of a pixel-major map (GroupNorm-2D). `w64` = W > 0 reads P64 in place:
+  the 2C-lane, `T = H * ceil(W / 2)` run, plus `2 H + 5` words for an odd W. One
+  tile, no FiLM, T >= 2: `48 + 4 T + 7 G`. Layer1 of crop 76 (19 x 19 x 64,
+  G 4): 879; the stem GroupNorm + ReLU (38 x 38, G 4): 5,852.
+- **`gated_residual_rows` `act`.** `out = act(r + gate y)`, `act` 0 or relu
+  (CR10); the cycle count is unchanged, `T (2 tokens + 1) + 3`. ResNet's block
+  exit is gate = 1, relu: 56 x 56 x 64 on P64 (1,568 rows, 128 lanes) is
+  3,140 cycles. pi0's flow Euler update `x += dt v` is gate = dt over 50 x 32:
+  104 cycles.
+
 ### Known limits and open items
 
 - **Narrow conv stages.** `conv2d_tm` at 64 channels fills half the lanes
@@ -1122,9 +1163,10 @@ depthwise layers of EfficientNet-B3 (300x300) 10% to 45%: 10% at 40 channels,
   73.9% of a 75% ceiling at 3x3. The `cin` = 3 stem runs as `gemm_tm` over
   host im2col patches (`12 + 133 pixels`, 54.4%). ResNet-18 at 224: 69.8% ->
   85.9% (15.27M cycles).
-- **P64 neighbours.** No 3x3 s2 maxpool on pixel-major data, so nothing yet
-  writes P64 after the stem; `groupnorm_mish_tm` assumes one pixel a row and
-  cannot normalize a P64 map; no fused residual add + ReLU.
+- **P64 neighbours: closed.** `maxpool2d_tm` writes P64, `groupnorm_mish_tm`
+  `w64` normalizes it and `gated_residual_rows` `act` = relu fuses the block exit.
+  Still open: the 7x7 stem conv runs as `gemm_tm` over host im2col patches
+  (55% at crop 76), and `conv2d_tm_c64` stays at its 75% two-pixel ceiling.
 - **Depthwise 10-45%** (`dwconv2d_tm`): two LOADs a tap, MULT at most 50%
   busy, times the lane fill. Keeping tap weights resident does not reach
   past 60% (3x3) / 53% (5x5) even with every lane full: MULT reads only
@@ -1140,9 +1182,11 @@ depthwise layers of EfficientNet-B3 (300x300) 10% to 45%: 10% at 40 channels,
 - **`rmsnorm_heads_tm` is `head_dim` 64 only**, and `rnn_cell_tm`'s gate rows
   need the host permutation above; DreamerV3 (2023) needs `layernorm_rows`
   between the GEMM and the cell.
-- **`gemm_tm` `out_features` <= 16384.** Gemma-2B's fused gate|up
-  (2048 -> 32768) needs two calls, and the gated down projection reads one
-  `gu` buffer: whether two calls can fill it is not checked yet.
+- **`gemm_tm` `out_features` <= 65536, `in_features` <= 16384.** No CR half
+  holds `out_features`, so Gemma-2B's fused gate|up (2048 -> 32768) is one
+  call (431.2M cycles at 816 tokens, 99.2%) and the gated down projection
+  reads its 2 x 16384 `gu` directly (215.9M, 99.1%); XMEM (512 MiB) is the
+  real limit. `in_features` past 16384 would overflow `cm_out`'s CR11.L.
 - **No transpose kernel.** Between the channel-major K^T / V^T and token-major
   data there is only `gemm_tm`'s `cm_out` (the KV-cache path is chain-tested
   in `kernels/attention/test_kv_cache_chain.py`).
@@ -1164,9 +1208,13 @@ updates) is not counted.
 | | ConditionalUnet1D [512, 1024, 2048], per step | 7.10M | 98.9 |
 | | **total, 100 DDPM steps: 1.40 inferences/s** | **716.8M** | **98.7** |
 | | total, 10 DDIM steps: 12.8 inferences/s | 78.2M | 97.6 |
+| Diffusion Policy (Push-T, 1 camera, crop 84) | 100 steps: 1.41 inferences/s; 10 steps: 13.3 inferences/s | 710.6M; 75.1M | 98.8; 98.0 |
 
 pi0's time is the Gemma-2B prefix (76%), mostly its GeGLU MLP; Diffusion
-Policy's is the UNet (99%). Ops without a kernel: the flow Euler update
-`x += dt v`, pi0.5's adaRMS scale/shift/gate split, Diffusion Policy's
-pixel-major maxpool, spatial-softmax expectation (a per-row weighted
-`global_avgpool_tm`) and GroupNorm on P64 (together about 0.6% of an image).
+Policy's is the UNet (99%). The ResNet-18 stem pool, layer1 GroupNorm and
+the block-exit add + ReLU, the spatial softmax and pi0's Euler update
+(`gated_residual_rows`, gate = dt, 104 cycles a step) all run on kernels now.
+Ops without a kernel: pi0.5's adaRMS scale/shift/gate split (assumed free
+tile addressing), the UNet's residual add after each ResBlock (not costed),
+Diffusion Policy's DDPM/DDIM scheduler update, and the host work above
+(im2col, embeddings, masks, time embedding).

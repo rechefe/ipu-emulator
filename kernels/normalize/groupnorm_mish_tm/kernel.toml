@@ -2,7 +2,8 @@
 # optional FiLM: the DP3 / Diffusion Policy Conv1dBlock epilogue in the DP3
 # UNet's TIME-MAJOR layout (channels in the lanes), and GroupNorm-2D on a
 # pixel-major [H * W, C] map (conv2d_tm's layout, T = H * W: Diffusion
-# Policy's ResNet-18 with GroupNorm), FP32. One binary for every shape, act
+# Policy's ResNet-18 with GroupNorm), FP32; w64 = W > 0 reads conv2d_tm_c64's
+# P64 map (two pixels a row, C <= 64) in place. One binary for every shape, act
 # and film value: every count is a CR half, act and film are run-time branches.
 [kernel]
 op = "groupnorm_mish_tm"                 # x is [T, channels]; groupnorm_mish takes [channels, T]
@@ -16,42 +17,55 @@ groups   = { type = "int", min = 1, max = 64 }     # G; channels % groups == 0 (
 eps      = { type = "float", default = 9.999999747378752e-06 }   # 1e-5 as FP32 holds it (a CR constant must encode exactly)
 film     = { type = "bool", default = false }      # y = scale * act(z) + bias
 act      = { type = "int", choices = [0, 1, 2, 3], default = 2 }   # 0 none, 1 relu, 2 mish (DP3), 3 silu
+w64      = { type = "int", min = 0, max = 32767, default = 0 }     # 0: one pixel (step) a row; W > 0: P64, T = H * W
 
 [derived]
 cpg    = "channels / groups"             # channels per group: refused unless whole
 tiles  = "ceil(channels / 128)"
-dims_c = "halves(channels, cpg)"         # LOW channels, HIGH cpg
-dims_t = "halves(tiles, T)"              # LOW tiles, HIGH T
-ds_qf  = "halves(ds(128), case_qf)"      # LOW: every lane; HIGH: the case's QF (FP32 ignores it)
-chm128 = "channels - 128"               # the tile walks: tile end < chm128 = not the last tile
+p64    = "min(1, w64)"                   # P64: two pixels a row, lanes 64 (w % 2) + c
+w2     = "ceil(w64 / 2)"                 # P64 rows an image row
+rows   = "T + p64 * ((T / max(1, w64)) * w2 - T)"   # stored rows: T, or H * w2 (refused unless W divides T)
+padw   = "(w64 % 2) * w2"                # odd W: w2 (the pad rows' stride), else 0
+lanes  = "channels * (1 + p64)"          # P64: C in each half
+dims_c = "halves(lanes, cpg * (1 + p64))"   # LOW channels (lanes), HIGH cpg (P64: per group, both halves)
+dims_t = "halves(tiles, rows)"           # LOW tiles, HIGH T (stored rows)
+ds_qf  = "halves(ds(128), case_qf * (1 - p64) + padw)"   # LOW: every lane; HIGH: QF (FP32 ignores it), P64: padw
+chm128 = "lanes - 128"                  # the tile walks: tile end < chm128 = not the last tile
+p64_ok = "1 / (1 + p64 * max(0, channels - 64) + min(1, padw) * max(0, 2 - rows))"   # refused: P64 past 64 channels, or one odd-width row
 mode_n = "halves(0, act)"                # CR12 without film: LOW film, HIGH act
 mode_f = "halves(1, act)"                # CR12 with film
 fits   = "1 / (1 + max(0, T * tiles - 262144))"   # refused (not whole) past 2^18 rows: x and y fit XMEM
 
 [inputs.x]
-shape = ["T", "channels"]                # row t * tiles + j, lanes past channels zero
+shape = ["T", "channels"]                # row t * tiles + j, lanes past channels zero (P64: pack.py)
+pack = "gn_rows"
 range = [-3.0, 3.0]
 
 [inputs.gamma]
-shape = ["channels"]                     # tiles rows, lane c % 128
+shape = ["channels"]
+pack = "gn_vec"                     # tiles rows, lane c % 128
 range = [0.5, 1.5]
 
 [inputs.beta]
 shape = ["channels"]
+pack = "gn_vec"
 range = [-0.5, 0.5]
 
 # FiLM's rows are always passed (ignored without film): the program reads
 # their CRs in its film branch, and one binary needs them bound in every case.
 [inputs.scale]
 shape = ["channels"]
+pack = "gn_vec"
 range = [0.5, 1.5]
 
 [inputs.bias]
 shape = ["channels"]
+pack = "gn_vec"
 range = [-0.5, 0.5]
 
 [outputs.y]
 shape = ["T", "channels"]
+pack = "gn_rows"
 
 # Row 0 the film m ring (1..3 unused), per-group rows (4..9; row 4 is the 1/n
 # the fill leaves), A and B (tiles rows each), column sums of x and x^2 (tiles
@@ -200,6 +214,8 @@ points = [
     { channels = 256,  T = 36,   groups = 16, act = 1, film = false },    # layer3 6 x 6
     { channels = 512,  T = 9,    groups = 32, act = 1, film = false },    # layer4 3 x 3
     { channels = 64,   T = 12544, groups = 4, act = 1, film = false },    # 224-input stem 112 x 112
+    { channels = 64,   T = 361,  groups = 4,  act = 1, film = false, w64 = 19 },   # DP layer1 at 76 x 76: P64 19 x 19
+    { channels = 64,   T = 441,  groups = 4,  act = 1, film = false, w64 = 21 },   # DP layer1 at 84 x 84: P64 21 x 21
 ]
 
 [cases.long_t]                           # T past 16, cpg 100 straddling the tiles
@@ -207,4 +223,53 @@ channels = 300
 T = 64
 groups = 3
 film = [false, true]
+generator = "gen.py:offset_groups"
+
+# P64 (w64 = W): conv2d_tm_c64's two-pixels-a-row map, read in place; an odd
+# W's pad halves hold junk (pack.py) that must not reach the statistics.
+[cases.p64]                              # 5 x 7 (odd W: pad halves)
+channels = 64
+T = 35
+w64 = 7
+groups = 4
+act = 1
+generator = "gen.py:offset_groups"
+
+[cases.p64_even]                         # 5 x 6: no pad
+channels = 64
+T = 30
+w64 = 6
+groups = 4
+act = 1
+generator = "gen.py:offset_groups"
+
+[cases.p64_part]                         # C 40 < 64 (lanes 40..63 empty), 2 x 5, film, cpg 10
+channels = 40
+T = 10
+w64 = 5
+groups = 4
+act = [0, 2]
+film = [false, true]
+generator = "gen.py:offset_groups"
+
+[cases.p64_h1]                           # H = 1: one pad row, 1 x 3
+channels = 32
+T = 3
+w64 = 3
+groups = 2
+generator = "gen.py:offset_groups"
+
+[cases.p64_1x2]                          # 1 x 2: one stored row (the T = 1 path)
+channels = 32
+T = 2
+w64 = 2
+groups = 2
+generator = "gen.py:offset_groups"
+
+[cases.p64_dp]                           # Diffusion Policy layer1 (crop 76: 19 x 19 x 64, GroupNorm(4) + ReLU)
+channels = 64
+T = 361
+w64 = 19
+groups = 4
+act = 1
 generator = "gen.py:offset_groups"
