@@ -212,6 +212,21 @@ def test_pack_round_trips_and_folds_batchnorm(kernel, cases):
     np.testing.assert_allclose(conv2d(x, fw, fb, (1, 1, 1, 1)), bn, rtol=1e-10, atol=1e-10)
 
 
+def test_the_stem_is_a_gemm_over_im2col_patches(kernel, cases):
+    """The cin = 3 stem (7x7 s2 p3) equals its im2col patches (147 features a
+    pixel) times wb: the token-major GEMM form, pixels as tokens, cout in the
+    lanes, that runs it at 55% against this kernel's 34% (the header)."""
+    _, plan, ins = _case(kernel, cases, "resnet_stem")
+    p = plan.params
+    patches = PACK.im2col(ins["x"], p["kh"], p["kw"], (p["sh"], p["sw"]), (p["ph"], p["pw"]))
+    assert patches.shape == (plan.derived["h_out"] * plan.derived["w_out"], 3 * 7 * 7)
+    wb = np.asarray(ins["wb"], dtype=np.float64)
+    gemm = patches @ wb[:, :-1].T + wb[:, -1]
+    w, b = PACK.split_wb(wb, p["cin"], p["kh"], p["kw"])
+    want = conv2d(ins["x"], w, b, (p["sh"], p["sw"], p["ph"], p["pw"]))
+    np.testing.assert_allclose(gemm.reshape(want.shape), want, rtol=1e-12, atol=1e-12)
+
+
 def test_every_case_renders_one_program(kernel, cases):
     cache = AssemblyCache()
     for case in cases:

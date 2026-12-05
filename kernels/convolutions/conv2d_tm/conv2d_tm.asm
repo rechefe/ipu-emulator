@@ -62,7 +62,10 @@
     3x3 6x6 33 479; the 7x7 s2 stem (cin 3) 16x16 11 399. From the
     formula at ResNet-18 224: cin, cout >= 128 layers 97-99% utilised,
     64-channel layer1 48% (half the lanes), the cin = 3 stem 34% (half the
-    lanes, and an x-row word per tap against 3 MACs).
+    lanes, and an x-row word per tap against 3 MACs). The stem is cheaper as
+    a token-major GEMM over host im2col patches (pack.im2col: 147 features
+    a pixel, cout = 64 in the lanes, the AGG tile): 12 + 133 a pixel, 55%.
+    The 64-channel layers: conv2d_tm_c64 (two pixels a row, 74%).
     SLOT FLOOR: MULT, one word per (tap in range, input channel) + the seeds
     (folded into setup words); LOAD, one weight row per MULT (one
     accumulator: a weight row serves one output row) + one x row per tile:

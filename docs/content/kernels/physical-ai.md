@@ -653,10 +653,11 @@ Query: `groupnorm_mish_tm channels=C T=T groups=G film=true` (and the same for
 | Parameter | `groupnorm_mish_tm` | `groupnorm_mish` |
 |---|---|---|
 | `channels` | 1..4096, a multiple of `groups` | 1..4096, a multiple of `groups` |
-| `T` | 1..1024 (rows) | 1..128 (in the lanes) |
+| `T` | 1..32767 (rows; `H * W` for a pixel-major 2-D map) | 1..128 (in the lanes) |
 | `groups` | 1..64 | 1..64 |
 | `eps` | float, default `1e-5` as FP32 holds it | the same |
 | `film` | bool, default false; a run-time branch, the same binary | the same |
+| `act` | 0 none, 1 relu, 2 mish (default), 3 silu; a run-time branch, same cycles | mish only |
 
 | Tensor | `groupnorm_mish_tm` | `groupnorm_mish` |
 |---|---|---|
@@ -881,8 +882,9 @@ Tolerance tiers: `FP32_LONG` for `pointnet_layer`, `EXACT` for `maxpool_points`.
 - **Expert self-attention is capped at 76 percent lanes.** 291 keys fill 3
   key tiles of 128 lanes (`291 / 384`); `attn_scores_tm` runs at 72 percent
   there, the lowest row of the SmolVLA table.
-- **The token-major attention kernels require `head_dim` 64** (a `choices =
-  [64]` parameter), which holds for SmolVLA and SigLIP. `heads` is at most 32,
+- **The SmolVLA token-major attention kernels require `head_dim` 64** (a `choices =
+  [64]` parameter); other head dims run on `attn_scores_hd` / `attn_v_hd` (see
+  [General kernels](#general-kernels-for-other-physical-ai-models)). `heads` is at most 32,
   `lq` at most 2048 and `lk` at most 4096.
 - **Very negative scores.** A fully masked row softmaxes to uniform, as
   torch's `finfo.min` fill does. The max is taken over the real lanes only, so
@@ -932,3 +934,209 @@ floors are both `7T + 2` a sample.
 
 The chain test `kernels/normalize/test_layernorm_rows_chain.py` runs
 `gemv_act` into `layernorm_rows` against torch `Linear` + `LayerNorm`.
+
+## General kernels for other Physical-AI models
+
+SmolVLA and DP3 were the first two models. The kernels below cover the rest of
+the common robot-policy set with the same rules: FP32, token-major rows with
+the features in the lanes (`gemm_tm`'s layout), one binary a kernel, every
+shape a CR, a torch float64 reference and a pinned `expected_cycles` in the
+kernel's test. The dimensions are the models' own configs. SmolVLA keeps
+`attn_scores_tm` / `attn_v_tm` (two heads a row, `head_dim` 64): no regression.
+
+### Model to kernel coverage
+
+| Model | Pieces and the kernel that runs them |
+|---|---|
+| pi0, pi0.5 | SigLIP so400m (16 x 72) on `attn_scores_hd` / `attn_v_hd`; Gemma 2B and the 300M expert (8 heads, 1 KV head, `head_dim` 256, MQA) on the same pair, `rope_tm` at 256, GeGLU on `gemm_tm` `gate_act` = `gelu_tanh`. pi0.5 adaRMS: `rmsnorm_rows` `modulate` and `gated_residual_rows` |
+| pi0-FAST | Gemma 2B as above; decode is `lq` = 1 |
+| OpenVLA, OFT, MiniVLA | SigLIP (72) and DINOv2-L (64); Llama-2 7B (32 x 128, `rope_tm` at 128, SwiGLU); MiniVLA's Qwen2.5-0.5B (14 / 2 heads, 64); the projector and DINOv2 MLP use `act_out` = `gelu` (erf) |
+| SpatialVLA | Gemma-2 2B (8 / 4 heads, 256) with the attention logit softcap 50, GeGLU tanh |
+| RDT | 32 x 64 attention incl. the 4374-key image cross-attention; QK-norm on `rmsnorm_heads_tm` |
+| GR00T N1.5 | Qwen3-1.7B (16 / 8 heads, 128) with QK-norm as `rmsnorm_rows` over `[tokens * H, 128]`; the DiT (32 x 48, 49 tokens) on the `_hd` pair |
+| DreamerV3, recurrent world models | `conv2d_tm` encoder (k 4 s2 p1, SiLU), `gemm_tm` gate GEMM, `layernorm_rows`, `rnn_cell_tm`, `softmax_groups_tm` for the 32 x 32 categoricals; TD-MPC2's SimNorm (groups of 8) |
+| ResNet-18 (ACT, Diffusion Policy, HPT), EfficientNet-B3 (RT-1) | `conv2d_tm` (stem, 3x3 blocks, 1x1 s2 shortcuts, BN folded on the host), `dwconv2d_tm` for the MBConv depthwise layers |
+
+Per-head QK-norm by head_dim: 64 is `rmsnorm_heads_tm`; 128 and 256 need no
+kernel of their own (`[tokens, heads * D]` is `rmsnorm_rows`' `[tokens *
+heads, D]`, `features` = D); K^T is normalised by the channel-major `rmsnorm`
+per KV head.
+
+### `gemm_tm`: gate activation and output activations
+
+The gated input `silu(g) * u` became `act(g) * u`, `gate_act` = `silu`
+(default, cycle count unchanged), `gelu_tanh`, `gelu` (erf) or `relu`, chosen at
+run time (CR14.H). A non-silu gate costs `4 + gate_act` words a call. `act_out`
+gained `gelu` (erf) and `relu6`. Gemma 2B `down_proj` 16384 to 2048 with a
+`gelu_tanh` gate: 264,611 cycles a token (99.1% of SOL).
+
+### `attn_scores_hd` and `attn_v_hd`
+
+Token-major attention for `head_dim` 48, 64, 72, 96, 128 or 256; `heads` and
+`kv_heads` up to 64 with `heads % kv_heads == 0` (MHA, GQA, MQA); `lq` 1..2048
+(1 is decode); `lk` up to 8192; an optional mask and a Gemma-2 softcap. They
+share `attn_softmax_tm` with SmolVLA's pair, so the call is scores, softmax,
+P.V.
+
+- **Layout.** `q` `["lq", "128 * tq"]` token-major, heads contiguous at stride
+  `D` (what `gemm_tm` emits; a head may straddle two row tiles, which is how
+  72 runs natively). `k` and `v` are channel-major `["kv_heads * D", "lk"]`,
+  row `(D g + c) T + kt` with `T = ceil(lk / 128)`, `g = h // group`. The
+  scores `s` use `attn_scores_tm`'s pair-interleaved rows, so the softmax reads
+  them unchanged. `o` is token-major `["lq", "heads * D"]`, what `o_proj` reads.
+  A `D` = 256 head is two virtual heads of 128 channels in `attn_v_hd`.
+- **CRs.** Scores: q CR2, k CR3, m CR4, s CR5, qs CR6, `softcap_inv` CR14 (1 /
+  cap, 0.0 = off); `T - 1`, `lq`, `D - 1`, `tq - 1`, `D T`, `T`, `2 T`, `group`
+  are packed halves in CR7 to CR10. P.V: e CR2, v CR3, o CR4, staging CR5, rv
+  CR6, the rest packed in CR7 to CR14.
+- **Softcap.** The scores store `tanh(q k * scale / cap)` and the softmax's
+  `exp2_scale` carries `cap * log2(e)`; the mask is added after the cap, as
+  Gemma-2 does.
+- **Cycles.** Scores about `heads lq (2 + T (D + masked)) + lq tq (softcap) +
+  12 heads`; P.V about `hv lq ((w + 1) T + 3) + lq (3 hv + 2 to + 5)`, `w` =
+  min(D, 128), `hv` the virtual heads (the tests pin the exact counts). The
+  ceiling is the key-lane fill `lk / (128 T)`.
+
+Cycles for one layer's call (scores + softmax + P.V) at model shapes, from the
+pinned formulas (`test_attn_tm_models_chain.py::test_model_table`):
+
+| Call | Cycles | Utilization |
+|---|---|---|
+| SigLIP so400m 224 px, 16 x 72, 256 keys (pi0, OpenVLA) | 1,264,651 | 93.3% |
+| SigLIP so400m 27 x 27, 729 keys (RDT image encoder) | 10,552,911 | 90.6% |
+| DINOv2-L, 16 x 64, 261 keys (OpenVLA) | 1,711,036 | 63.7% |
+| Llama-2 7B prefill, 32 x 128, 280 keys | 7,145,025 | 70.2% |
+| Llama-2 7B decode, `lq` 1, 300 keys | 27,134 | 70.8% |
+| Gemma 2B prefix, 8 / 1 x 256, 816 keys (pi0) | 23,853,486 | 89.3% |
+| Gemma 300M suffix (pi0) | 1,491,429 | 94.9% |
+| Gemma 2B decode (pi0-FAST) | 34,071 | 95.6% |
+| Gemma-2 2B, 8 / 4 x 256, softcap (SpatialVLA) | 3,806,681 | 75.7% |
+| Qwen2.5-0.5B prefill (MiniVLA) | 1,733,327 | 72.7% |
+| Qwen3-1.7B prefill (GR00T) | 3,828,669 | 75.2% |
+| RDT image cross, 32 x 64, 67 queries x 4374 keys | 10,083,980 | 93.0% |
+| RDT self, 67 tokens | 308,236 | 46.6% |
+| GR00T DiT self, 32 x 48, 49 tokens | 175,166 | 32.9% |
+| CogACT DiT-S, 17 tokens | 14,398 | 12.0% |
+| Octo-base, 12 x 64, about 660 tokens | 6,452,704 | 81.0% |
+
+The rows under 80% are key-lane fill (`lk` 280 uses 280 of 384 lanes) or very
+short sequences (49 or 17 keys fill under half of one 128-lane tile).
+
+### `rope_tm` at `head_dim` 256, `rmsnorm_rows` `modulate`, `gated_residual_rows`
+
+- **`rope_tm`, `head_dim` 256 (Gemma).** A row pairing (the partner at d +- 128)
+  instead of the lane shift: 2 MULT a row, cycles `2 rows tokens + 5`. Gemma q,
+  8 x 256 at 816 tokens: 26,117 cycles. `head_dim` 128 (Llama-2, Qwen3) takes
+  the shift path with h = 64 (`3 rows tokens + 4`). CR7 and CR10 are now
+  halves: an in-place call programs them as halves.
+- **`rmsnorm_rows`, `modulate` = 1 (pi0.5 adaRMS).** `y = n * (1 + scale) +
+  shift` with per-step vectors `ws = [1 + scale | shift]`; cycles `4 tokens T +
+  G (T + 6) + 6` (`G` the groups). 50 x 1024: 1,620 cycles.
+- **`gated_residual_rows` (new).** `out = r + gate * y`, openpi's gated
+  residual; `y`, `r`, `out` are `["tokens", "features"]`, `gate` is
+  `["features"]`, and `out` may be bound to `r`'s table (in place). Cycles
+  `T (2 tokens + 1) + 3`: 50 x 1024 is 811. Doing it as a `gemm_tm` gate would
+  cost the same 2 MULT an output row and would fold the gate into W each step.
+- **`rmsnorm_heads_tm` (new).** Per-head RMSNorm of token-major q or k,
+  `head_dim` 64, heads even, learned weight (RDT). A prefix-only `AGG.SUM`
+  means the second head of a row is squared through an R_CYCLIC window at
+  element 64. Cycles `5 rows + 4 groups + 8`, `rows = tokens * heads / 2`,
+  groups of 64 rows.
+
+### `conv2d_tm` and `dwconv2d_tm`
+
+The 2-D lift of `conv1d_tm`, pixel-major, channels in the lanes (the
+token-major layout, so the output feeds `layernorm_rows`, `gemm_tm` and the
+attention kernels with no layout kernel). Kernel 1..7 (rectangular), stride
+1..4, `ph < kh`, `pw < kw`, `cin` 1..128 or a multiple of 128, `cout` any,
+`act` none / ReLU / SiLU, optional residual seed. Image edges are clipped at run
+time: no padded copy, no wasted MULT. Eval-mode BatchNorm folds into `w` and
+`b` on the host (`pack.fold_batchnorm`).
+
+- **Layout.** `x` `["h_in", "w_in", "cin"]`, row `(h * w_in + w) * ct_in + it`.
+  `wb` `["cout", "cin kh kw + 1"]`: per output tile the bias row, then one row
+  per `(dh, dw, i)`. `r` and `y` `["h_out", "w_out", "cout"]`, row `p * ct_out
+  + ot`.
+- **CRs.** CR2 x, CR3 wb, CR4 r (a 1-row placeholder without a residual), CR5
+  y, CR6 to CR14 the window bounds as packed halves (pitch, steps, start, tile
+  counts), CR15 the mode (`act` + 3 * residual).
+- **Mapping.** One output row in the one R_ACC: the bias and residual seeds,
+  then a MULT per (tap in range, input channel); a weight row serves one
+  output row, so LOAD binds.
+- **Cycles.** Per output row of a pass `nkh nkw (cin + ct_in) + 2 nkh + 5` plus
+  the clip loops (`1 + n` words a clipped side), per image row 3 (+1 when the
+  bottom is clipped), 3 a pass, `4 + mode` once; `nkh x nkw` are the taps in
+  range. `test_conv2d_tm.py` pins it exactly. Measured: 64 to 64 3x3 on 6x6 plus
+  residual 17,098 and on 8x8 32,244; 128 to 128 3x3 on 6x6 33,479; the 7x7 s2
+  stem (`cin` 3) on 16x16 11,399.
+- **Utilization** is MACs / (128 cycles) = the MULT-busy fraction times the
+  output lane fill `cout / (128 ct_out)`. ResNet-18 at 224 (ACT, Diffusion
+  Policy, HPT): 18.8 M cycles, about 70% overall. Layers with `cin`, `cout` of
+  128 or more run 97 to 99%; 64-channel stages fill half the lanes (about 48%);
+  the `cin` = 3 stem 34% (half the lanes and an x-row word a tap against 3
+  MACs). Channels in the lanes beat pixels in the lanes from 128 channels on
+  (98 to 99% against 73 to 83%; 18% at 7x7 maps).
+
+`dwconv2d_tm` is the depthwise form for MBConv (EfficientNet-B3 in RT-1):
+`channels`, `kh`, `kw`, stride, padding and `act` like `conv2d_tm`, `wb`
+`["channels", "kh kw + 1"]`, one binary. A tap is a lane-wise `MULT.RC.VV`, no
+reduction, but LOAD needs two rows a tap (the weight and the x row), so MULT is
+busy at most 50%. Cycles per output row `2 nkh nkw + 2 nkh + 4` plus the same
+clip and row terms, `4 + act` once (pinned by `test_dwconv2d_tm.py`). At full
+lane fill that is 29 words for 9 MACs at 3x3 (31%) and 82% of the floor's rate
+at 5x5; the lane fill `channels / (128 CT)` multiplies it, which gives the
+depthwise layers of EfficientNet-B3 (300x300) 10% to 45%: 10% at 40 channels,
+24-30% at 144-576 channels, 38-45% at 816-1392 channels with 5x5 taps.
+
+### `rnn_cell_tm` and `softmax_groups_tm`
+
+- **`rnn_cell_tm`** is the elementwise step after one `gemm_tm` gate GEMM on
+  `[x | h]`: LSTM (`lstm`), PyTorch GRU (default, 4 gates: the `r * (h W_hn)`
+  term needs its own pre-activation) and DreamerV3's RSSM GRU (`dreamer`,
+  `update_bias` = -1, 3 gates; its 2023 LayerNorm runs as `layernorm_rows`
+  between). Units in the lanes, `ht = ceil(hidden / 128)`, `tiles = batch ht`.
+  The gate rows are tile-interleaved (row `ng u + q` is gate `q` of tile `u`)
+  by a one-time host permutation of the GEMM weight (`reference.gate_rows`).
+  CRs: gates CR2, c or h CR3, `h_out` CR4, `c_out` CR5, act scratch CR6, ones
+  CR7, `tiles - 1` CR8, `lstm` CR9, `dreamer` CR10, `update_bias` CR11.
+  Cycles `10 T + 11` (LSTM), `8 T + 10` (GRU), `7 T + 10` (DreamerV3), `T` =
+  tiles: at the LOAD floor (10 / 8 / 7 words a 128-lane tile) and the GEMM is
+  over 98% of a step. Batch 16, hidden 512 (`T` = 64): 651 / 522 / 458.
+- **`softmax_groups_tm`** is a softmax over contiguous groups of `G` = 8, 16,
+  32, 64 or 128 lanes with the DreamerV3 unimix, `y = (1 - u) softmax_G(x) +
+  u / G`, `exp2_scale`, `mix_keep` = 1 / (1 - u) and `mix_floor` = u / G as
+  CRs. The group max is exact. `G` >= 32 reduces with `AGG` and a mask
+  broadcast (`4 n + 2` words a tile, `n = 128 / G`); `G` = 8 and 16 an XOR
+  butterfly over shifted R_CYCLIC windows (`6 L + 4` words a tile, `L = log2
+  G`). Cycles (`T` tiles): AGG `3 + log2 n + 9 B + floor(T / G) + T (4 n + 2) +
+  1`, `B = ceil(T / G)`; XOR `8 + (4 L + 7) B + floor(T / 64) + T (6 L + 4)`,
+  `B = ceil(T / 64)`. Measured: DreamerV3 z (16 envs, 32 x 32) 2,350; TD-MPC2
+  SimNorm 563 x 512, `G` 8, 50,271. The family chain test
+  `kernels/elementwise/test_rnn_chain.py` runs `gemm_tm`, `layernorm_rows` and
+  the cell against torch.
+
+### Known limits and open items
+
+- **Narrow conv stages.** `conv2d_tm` at 64 channels runs about 48% and the
+  `cin` = 3 stem 34%; the weight row serves one output row (one accumulator),
+  so LOAD binds, and 64 output channels fill half the lanes.
+- **Depthwise 10-45%** (`dwconv2d_tm`): two LOADs a tap, MULT at most 50%
+  busy, times the lane fill. Keeping tap weights resident does not reach
+  past 60% (3x3) / 53% (5x5) even with every lane full: MULT reads only
+  R_CYCLIC, R0 and R1, so at most 3 weight rows stay resident. The real
+  limit is one load slot and one accumulator. Packing 2-5 pixels a row
+  for 24-48 channels would fill the lanes, at the cost of a new layout.
+- **Short or awkward attention.** GR00T's DiT (49 tokens, `head_dim` 48) 33%
+  and CogACT DiT-S 12% are key-lane fill; DINOv2 (261 keys) 64%, SpatialVLA
+  76%, Llama-2 prefill 70%.
+- **`conv2d_tm` bounds.** `cin` must be at most 128 or a multiple of 128; the
+  kernel refuses `pad >= k` and any shape where `(kh + sh) * pitch` or
+  `kh kw cin + 1` overflows the 16-bit halves.
+- **`rmsnorm_heads_tm` is `head_dim` 64 only**, and `rnn_cell_tm`'s gate rows
+  need the host permutation above; DreamerV3 (2023) needs `layernorm_rows`
+  between the GEMM and the cell.
+- **Not yet end to end.** These kernels have per-kernel formulas and the
+  attention chain (`kernels/attention/test_attn_tm_models_chain.py`) and RNN
+  chain tests, but no whole-model cycle table like SmolVLA's. There is still no
+  layout kernel between the channel-major K^T / V^T and the token-major
+  outputs beyond `gemm_tm`'s `cm_out`.

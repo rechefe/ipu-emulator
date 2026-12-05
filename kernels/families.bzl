@@ -36,6 +36,7 @@ KERNELS = {
         "conv1d_tm",
         "conv1x1",
         "conv2d_tm",
+        "conv2d_tm_c64",
         "conv3x3_relu",
         "conv3x3_relu_cin1",
         "conv_first_layer",
@@ -50,7 +51,7 @@ KERNELS = {
         "pointwise_conv_tpl",
     ],
     "detect": ["channel_peak", "score_threshold"],
-    "elementwise": ["gated_residual_rows", "residual_add", "residual_add_rows", "rnn_cell_tm", "rope", "rope_tm", "scale", "swiglu_gate"],
+    "elementwise": ["channel_scale_rows", "gated_residual_rows", "residual_add", "residual_add_rows", "rnn_cell_tm", "rope", "rope_tm", "scale", "swiglu_gate"],
     "linear": ["fully_connected", "gemm_tm", "gemv_act", "pointnet_layer"],
     "matmul": [
         "matmul_small",
@@ -74,6 +75,7 @@ KERNELS = {
         "rmsnorm_rows",
     ],
     "pooling": [
+        "global_avgpool_tm",
         "maxpool2d_nms",
         "maxpool2d_stride2",
         "maxpool2d_stride2_tail",
@@ -116,8 +118,9 @@ KERNELS = {
 #: //kernels:test_families. A family adds an edge here when it needs one, for
 #: example attention uses softmax's layouts.
 FAMILY_DEPS = {
-    "attention": ["softmax"],
-    "elementwise": ["linear", "normalize"],
+    "attention": ["softmax", "linear", "elementwise"],
+    "convolutions": ["linear"],
+    "elementwise": ["linear", "normalize", "pooling"],
     "linear": ["pooling"],
     "normalize": ["linear"],
 }

@@ -1,7 +1,9 @@
-# groupnorm_mish_tm: GroupNorm + Mish (+ optional FiLM), the DP3 / Diffusion
-# Policy Conv1dBlock epilogue, in the DP3 UNet's TIME-MAJOR layout (channels
-# in the lanes), FP32. One binary for every shape and both film values: every
-# count is a CR half, film is a run-time branch.
+# groupnorm_mish_tm: GroupNorm + an activation (none / relu / mish / silu) +
+# optional FiLM: the DP3 / Diffusion Policy Conv1dBlock epilogue in the DP3
+# UNet's TIME-MAJOR layout (channels in the lanes), and GroupNorm-2D on a
+# pixel-major [H * W, C] map (conv2d_tm's layout, T = H * W: Diffusion
+# Policy's ResNet-18 with GroupNorm), FP32. One binary for every shape, act
+# and film value: every count is a CR half, act and film are run-time branches.
 [kernel]
 op = "groupnorm_mish_tm"                 # x is [T, channels]; groupnorm_mish takes [channels, T]
 formats = ["fp32"]                       # ACTIVATE.EXACT mish
@@ -9,10 +11,11 @@ tables = "tables.py:tables"              # the XMEM tables: x's walks are tile-m
 
 [params]
 channels = { type = "int", min = 1, max = 4096 }   # C, in the lanes: 128 a tile
-T        = { type = "int", min = 1, max = 1024 }   # time steps, one row (per tile) each
+T        = { type = "int", min = 1, max = 32767 }  # time steps or pixels (H * W), one row (per tile) each
 groups   = { type = "int", min = 1, max = 64 }     # G; channels % groups == 0 (cpg below)
 eps      = { type = "float", default = 9.999999747378752e-06 }   # 1e-5 as FP32 holds it (a CR constant must encode exactly)
-film     = { type = "bool", default = false }      # y = scale * mish(z) + bias
+film     = { type = "bool", default = false }      # y = scale * act(z) + bias
+act      = { type = "int", choices = [0, 1, 2, 3], default = 2 }   # 0 none, 1 relu, 2 mish (DP3), 3 silu
 
 [derived]
 cpg    = "channels / groups"             # channels per group: refused unless whole
@@ -21,6 +24,9 @@ dims_c = "halves(channels, cpg)"         # LOW channels, HIGH cpg
 dims_t = "halves(tiles, T)"              # LOW tiles, HIGH T
 ds_qf  = "halves(ds(128), case_qf)"      # LOW: every lane; HIGH: the case's QF (FP32 ignores it)
 chm128 = "channels - 128"               # the tile walks: tile end < chm128 = not the last tile
+mode_n = "halves(0, act)"                # CR12 without film: LOW film, HIGH act
+mode_f = "halves(1, act)"                # CR12 with film
+fits   = "1 / (1 + max(0, T * tiles - 262144))"   # refused (not whole) past 2^18 rows: x and y fit XMEM
 
 [inputs.x]
 shape = ["T", "channels"]                # row t * tiles + j, lanes past channels zero
@@ -70,7 +76,8 @@ buf    = "CR8"
 masks  = "CR9"
 dims_c = "CR10"
 dims_t = "CR11"
-film   = "CR12"
+mode_n = { register = "CR12", when = "not film" }
+mode_f = { register = "CR12", when = "film" }
 eps    = "CR13"
 chm128 = "CR14"
 ds_qf  = "CR15"
@@ -146,6 +153,37 @@ groups = 8
 film = [false, true]
 generator = "gen.py:offset_groups"
 
+[cases.acts]                             # every activation, both film values: same words a row
+channels = 200
+T = 9
+groups = 8
+act = [0, 1, 2, 3]
+film = [false, true]
+generator = "gen.py:offset_groups"
+
+[cases.slope]                            # T and T + 1: the cycles grow by 4 (6 film) words a row
+channels = 200
+T = [10, 11]
+groups = 8
+act = 1
+film = [false, true]
+generator = "gen.py:offset_groups"
+
+[cases.resnet_gn]                        # Diffusion Policy ResNet-18 (84 x 84 crop): the stem's 42 x 42 x 64, GroupNorm(4) + ReLU
+channels = 64
+T = 1764
+groups = 4
+act = 1
+generator = "gen.py:offset_groups"
+
+[cases.resnet_gn_112]                    # a 224-input ResNet's 112 x 112 x 64 stem map (12544 rows)
+channels = 64
+T = 12544
+groups = 4
+act = 1
+generator = "gen.py:offset_groups"
+tier = "nightly"
+
 [benchmark]
 per = "T"
 points = [
@@ -156,6 +194,12 @@ points = [
     { channels = 2048, T = 4,  groups = 8, film = false },
     { channels = 2048, T = 4,  groups = 8, film = true },
     { channels = 4096, T = 4,  groups = 8, film = false },
+    { channels = 64,   T = 1764, groups = 4,  act = 1, film = false },    # DP ResNet-18 GN at 84 x 84: stem 42 x 42
+    { channels = 64,   T = 441,  groups = 4,  act = 1, film = false },    # layer1 21 x 21
+    { channels = 128,  T = 121,  groups = 8,  act = 1, film = false },    # layer2 11 x 11
+    { channels = 256,  T = 36,   groups = 16, act = 1, film = false },    # layer3 6 x 6
+    { channels = 512,  T = 9,    groups = 32, act = 1, film = false },    # layer4 3 x 3
+    { channels = 64,   T = 12544, groups = 4, act = 1, film = false },    # 224-input stem 112 x 112
 ]
 
 [cases.long_t]                           # T past 16, cpg 100 straddling the tiles
