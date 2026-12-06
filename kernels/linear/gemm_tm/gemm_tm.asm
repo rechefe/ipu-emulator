@@ -72,7 +72,13 @@
     it for every case, and the cm_out count:
       cm_out = 11 + 3 G (R + 1) + sel + SUM_kt (6 + out (ct_in (nt + 1) + 1
                + c0)), sel = 0 / 1 / 2 (zero / bias / cache), c0 = sel > 0,
-    nt the window's tokens in key tile kt. SLOT FLOOR (cm): LOAD, nt a rows +
+    nt the window's tokens in key tile kt. cmr (one token, cheaper or
+    cm_row = 1, T <= 255): 15 + c0 + 3 G (R + 1) + ct_out (in + ct_in + 1)
+    + 2 out (the VE walk into a staging row, then per output a seed word
+    and a MULT.EE word that stores yc's row; Llama-2 4096 -> 4096 decode
+    K/V: 140,336 vs 270,355 by the key-tile walk). pitched: y / r row
+    t * out_pitch + ot (CR15.H = out_pitch - ct_out, added at R1), no
+    extra word; the column offset is the region's base row. SLOT FLOOR (cm): LOAD, nt a rows +
     1 weight row an (o, kt, it) (one R_ACC: a row of x cannot serve two
     outputs), reached; + 1 (+ c0) words an (o, kt).
 
@@ -93,7 +99,9 @@
       CR12 tokens ct_out - 1 (| cm: -1 - (out - 1) T, negative: selects cm),
       CR13 (.L has_bias, .H has_residual | cm: .L seed 0 / 1 / 2, .H first
       lane - 1), CR14 (.L act_out | cm: first window tile, .H gated), CR15
-      (.L DS | cm: .H the second window tile's first a row); cm: CR5 kmask.
+      (.L DS, .H pitch gap | cm: .H the second window tile's first a row); cm: CR5 kmask.
+      cmr: CR10 (.L ct_in - 1, .H in tile lanes - 2), CR11.L 128 T, CR13.L
+      3 + seed, kmask row T = the staging row.
     The QF operand is CR0.L (FP32 ignores it). The program sets every LR it
     reads; R_ACC is seeded by .FIRST; nothing is multiplied before it is
     loaded (the zero seed multiplies a loaded row by 0.0).
@@ -103,7 +111,7 @@
     word ahead). Store and load pointers start one before their first row.
 ========================================================================== -#}
 {%- set X = cr.ax if gated else cr.x %}            {#- CR2 either way: one binary -#}
-{%- set Y = cr.yc if cm_out else cr.y %}             {#- CR6 either way -#}
+{%- set Y = cr.yc if cm_out else (cr.ys if pitched else cr.y) %}             {#- CR6 either way -#}
 {%- set CR10 = cr.cm_bounds if cm_out else cr.bounds %}
 {%- set CR11 = cr.cm_tiles if cm_out else cr.split %}
 {%- set CR12 = cr.cm_neg if cm_out else cr.ylast %}
@@ -124,6 +132,10 @@
 {%- set GU = "CR7" %}                                {#- gu, when gated -#}
 {%- set PLAST = "CR8" %}                             {#- plast, when gated -#}
 {%- set DS = "CR15.L" %}
+{%- set GAP = "CR15.H" %}                            {#- pitched: y rows skipped a token -#}
+{%- set CTLR = CR10 ~ ".L" %}                        {#- cmr: ct_in - 1 -#}
+{%- set LBLR = CR10 ~ ".H" %}                        {#- cmr: in tile lanes - 2 -#}
+{%- set C128T = CR11 ~ ".L" %}                       {#- cmr: 128 T -#}
 {%- set QF = "CR0.L" %}
 {%- set CT_IN = "CR9.L" %}
 {%- set CTL = "CR9.H" %}
@@ -213,18 +225,20 @@ aloop_{{k}}:
     BLT.S {{tc}} {{CT_IN}} aloop_{{k}} ;;
 {#- token restart: weight row 0, the first seed; done after the last y row #}
 r1_{{k}}:
-    SET {{wp}} CR0 ; ADD {{xb}} {{xb}} {{CT_IN}} ; SET {{bo}} CR0 ;
+    SET {{wp}} CR0 ; ADD {{xb}} {{xb}} {{CT_IN}} ; ADD {{yp}} {{yp}} {{GAP}} ;
     LD.MULT.CYCLIC {{wp}} {{cr.w}} {{zero}} ;
     BGE.S {{yp}} {{YLAST}} done ;;
 {%- if S == "n" %}
+    SET {{bo}} CR0 ;
     LD.MULT R0 {{xb}} {{X}} ;
 {%- elif S == "b" %}
+    SET {{bo}} CR0 ;
     LD.MULT R1 {{bo}} {{B}} ;
 {%- elif S == "r" %}
-    ADD {{rp}} {{yp}} CR1 ;
+    ADD {{rp}} {{yp}} CR1 ; SET {{bo}} CR0 ;
     LD.MULT R1 {{rp}} {{R}} ;
 {%- else %}
-    ADD {{rp}} {{yp}} CR1 ;
+    ADD {{rp}} {{yp}} CR1 ; SET {{bo}} CR0 ;
     LD.MULT R1 {{bo}} {{B}} ;
 {%- endif %}
     BGE.S {{NVE_M1}} CR0 ts_{{k}} ;;
@@ -300,7 +314,7 @@ gloop_{{name}}:
 {%- endmacro %}
 {{ gate_pass("silu", "silu", true) }}
 dispatch:
-    INC {{c2}} 2 ; SET {{c4}} CR0 ;
+    INC {{c2}} 2 ; SET {{c4}} CR0 ; SUB {{yp}} {{yp}} {{GAP}} ;
     BLT.S {{YLAST}} CR0 cm_init ;;
     INC {{c4}} 4 ;
     BEQ {{HAS_B}} CR0 d_nob ;;
@@ -409,13 +423,90 @@ cm_tf_{{S}}:
 {%- endif %}
 {%- endmacro %}
 
+{#- cmr: cm_out at one token by the token-major row. Per output tile: the
+    VE tile (the "n" token-major loop, no seed) into R_ACC, TE stores it to
+    the staging row (kmask row T), then per output o two words: A the seed
+    (n zero, b the bias row through slot 2, w the cache row through slot 1)
+    and B y[o] (MULT.EE of R1 lane lo, the staged tile) into the window
+    lane (slot 2) + the store of yc row o T + kt; B loads the next seed row.
+    te: the tile's last output row (clamped to yend in the last tile). #}
+{%- set te = rp %}
+{%- set lo = c2 %}
+{%- set sp = pu %}
+{%- set rr2 = pa %}
+{%- macro cmr(S) %}
+cmr_ts_{{S}}:
+    SET {{lane}} CR0 ; SET {{tc}} CR1 ; INC {{wp}} 1 ;
+    LD.MULT.CYCLIC {{wp}} {{cr.w}} {{zero}} ;
+    MULT.RC.VE {{zero}} {{lane}} 0 {{zero}} {{DS}} {{QF}} ; ACC.ADD.FIRST ;
+    BEQ {{CTLR}} CR0 cmr_last_{{S}} ;;
+cmr_full_{{S}}:
+    INC {{lane}} 1 ; INC {{wp}} 1 ;
+    LD.MULT.CYCLIC {{wp}} {{cr.w}} {{zero}} ;
+    MULT.RC.VE {{zero}} {{lane}} 0 {{zero}} {{DS}} {{QF}} ; ACC.ADD ;
+    BLT.S {{lane}} {{c126}} cmr_full_{{S}} ;;
+    ADD {{xp}} {{xb}} {{tc}} ; SUB {{lane}} {{zero}} CR1 ; INC {{tc}} 1 ;
+    LD.MULT R0 {{xp}} {{X}} ;
+    BLT.S {{tc}} {{CTLR}} cmr_full_{{S}} ;;
+cmr_last_{{S}}:
+    INC {{lane}} 1 ; INC {{wp}} 1 ; ADD {{te}} {{yp}} {{C128T}} ;
+    LD.MULT.CYCLIC {{wp}} {{cr.w}} {{zero}} ;
+    MULT.RC.VE {{zero}} {{lane}} 0 {{zero}} {{DS}} {{QF}} ; ACC.ADD ;
+    BLT.S {{lane}} {{LBLR}} cmr_last_{{S}} ;;
+    SUB {{lo}} {{c128}} CR1 ; ADD {{rr2}} {{yp}} {{CM_T}} ;
+{%- if S == "b" %}
+    LD.MULT R0 {{bq}} {{B}} ;
+{%- elif S == "w" %}
+    LD.MULT R0 {{rr2}} {{Y}} ;
+{%- endif %}
+    ACTIVATE.EXACT identity {{DS}} {{KMASK}} {{sp}} ;
+    BLT.S {{te}} {{yend}} cmr_a_{{S}} ;;
+    SET {{te}} {{yend}} ;;
+cmr_a_{{S}}:
+    ADD {{yp}} {{yp}} {{CM_T}} ; INC {{lo}} 1 ;
+    LD.MULT R1 {{sp}} {{KMASK}} ;
+{%- if S == "n" %}
+    MULT.VE {{zero}} CR0 0 {{zero}} {{DS}} {{QF}} ; ACC.ADD.FIRST ;;
+{%- elif S == "b" %}
+    MULT.VE {{zero}} CR1 2 {{zero}} {{DS}} {{QF}} ; ACC.ADD.FIRST ;;
+{%- else %}
+    MULT.VE {{zero}} CR1 1 {{zero}} {{DS}} {{QF}} ; ACC.ADD.FIRST ;;
+{%- endif %}
+{%- if S == "b" %}
+    INC {{bq}} 1 ;
+    LD.MULT R0 {{bq}} {{B}} ;
+{%- elif S == "w" %}
+    ADD {{rr2}} {{yp}} {{CM_T}} ;
+    LD.MULT R0 {{rr2}} {{Y}} ;
+{%- endif %}
+    MULT.EE {{lo}} CR1 2 {{zero}} {{DS}} {{QF}} ; ACC.ADD ;
+    ACTIVATE.EXACT identity {{DS}} {{Y}} {{yp}} ;
+    BLT.S {{yp}} {{te}} cmr_a_{{S}} ;;
+    LD.MULT R0 {{xb}} {{X}} ;
+    BLT.S {{yp}} {{yend}} cmr_ts_{{S}} ;;
+    B done ;;
+{%- endmacro %}
+
 cm_init:
     SET {{kt}} {{KT0}} ; SET {{xb}} CR0 ; SET {{ktl}} {{NKW}} ;;
     ADD {{ktl}} {{ktl}} {{KT0}} ; DEC {{c126}} 1 ;;
     DEC {{ktl}} 1 ;
     BEQ {{SEL}} CR0 cm_tile_n ;;
     BEQ {{SEL}} CR1 cm_tile_b ;;
-    B cm_tile_w ;;
+    BEQ {{SEL}} {{c2}} cm_tile_w ;;
+{#- cmr (one token, SEL 3 / 4 / 5): kmask row kt, the staging row T, yc
+    row kt - T, yend the last output's row, weight row 0, a row 0 #}
+    SET {{wp}} CR0 ; INC {{c126}} 1 ; SET {{yp}} {{KT0}} ;
+    LD.MASK {{kt}} {{KMASK}} ;;
+    SUB {{yend}} {{kt}} {{CR12}} ; SET {{sp}} {{CM_T}} ; INC {{c2}} 2 ;
+    LD.MULT.CYCLIC {{wp}} {{cr.w}} {{zero}} ;;
+    DEC {{yend}} 1 ; SUB {{yp}} {{yp}} {{CM_T}} ; SET {{bq}} CR0 ;
+    LD.MULT R0 {{xb}} {{X}} ;
+    BLT.S {{SEL}} {{c2}} cmr_ts_n ;;
+    BEQ {{SEL}} {{c2}} cmr_ts_b ;;
+{{ cmr("w") }}
+{{ cmr("n") }}
+{{ cmr("b") }}
 {{ cm("n") }}
 {{ cm("b") }}
 {{ cm("w") }}

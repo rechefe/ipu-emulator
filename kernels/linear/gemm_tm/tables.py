@@ -167,27 +167,68 @@ def _cm(p, d, acc):
             acc["x"].append(tb)  # C1'
 
 
+def _cmr(p, d, acc):
+    """cm_out by the token-major row (one token): per output tile the VE walk,
+    the staging row T stored and read per output, the seed rows ahead."""
+    out, inp, ct_in, kts = p["out_features"], p["in_features"], d["ct_in"], d["kt_all"]
+    kt = p["key_offset"] // LANES
+    seed = "b" if p["has_bias"] else ("w" if p["cache_write"] else "n")
+    acc["kmask"].append(kt)
+    acc["w"].append(0)
+    acc["x"].append(0)
+    for ot in range(d["ct_out"]):
+        acc["w"] += list(range(ot * inp + 1, (ot + 1) * inp + 1))
+        acc["x"] += list(range(1, ct_in))
+        os = range(ot * LANES, min(out, (ot + 1) * LANES))
+        acc["kmask"].append(kts)  # TE: the staged tile
+        if seed == "b":
+            acc["b"].append(os[0])
+        elif seed == "w":
+            acc["y"].append(os[0] * kts + kt)
+        for o in os:
+            acc["kmask"].append(kts)
+            if seed == "b":
+                acc["b"].append(o + 1)
+            elif seed == "w":
+                acc["y"].append((o + 1) * kts + kt)
+            acc["y"].append(o * kts + kt)
+        acc["x"].append(0)
+
+
+def _pitched(p, d, acc):
+    """y / r rows t * y_pitch + ot: the token-major walk, rows remapped."""
+    ct, pitch = d["ct_out"], d["y_pitch"]
+    _tm(p, d, acc)
+    for k in ("y", "r"):
+        acc[k] = [(v // ct) * pitch + v % ct for v in acc[k]]
+
+
 def tables(plan):
     p, d = plan.params, plan.derived
     acc = {"x": [], "w": [], "b": [], "r": [], "y": [], "gu": [], "kmask": []}
     rows_a = p["tokens"] * d["ct_in"]
     if p["gated"]:
         _gated(rows_a, acc)
-    (_cm if p["cm_out"] else _tm)(p, d, acc)
+    if p["cm_out"]:
+        (_cmr if d["cmr"] else _cm)(p, d, acc)
+    else:
+        (_pitched if p["pitched"] else _tm)(p, d, acc)
     sizes = {
         "x": rows_a,
         "w": None,
         "b": d["ct_out"],
-        "r": p["tokens"] * d["ct_out"],
-        "y": p["tokens"] * d["ct_out"],
+        "r": (p["tokens"] - 1) * d["y_pitch"] + d["ct_out"],
+        "y": (p["tokens"] - 1) * d["y_pitch"] + d["ct_out"],
         "gu": 2 * rows_a,
-        "kmask": d["kt_all"],
+        "kmask": d["kmask_rows"],
     }
     if p["cm_out"]:
         sizes["y"] = p["out_features"] * d["kt_all"]
         sizes["b"] = p["out_features"]
     w_rows = (
         p["out_features"] * d["ct_in"]
+        if p["cm_out"] and not d["cmr"]
+        else d["ct_out"] * p["in_features"]
         if p["cm_out"]
         else (d["ct_out"] - d["agg"]) * p["in_features"]
         + d["agg"] * d["ct_in"] * (p["out_features"] - LANES * (d["ct_out"] - d["agg"]))
@@ -197,10 +238,10 @@ def tables(plan):
         sizes["x"] = rows_a + 1  # ax holds the silu row
     names = {
         "x": "ax" if p["gated"] else "x",
-        "y": "yc" if p["cm_out"] else "y",
+        "y": "yc" if p["cm_out"] else ("ys" if p["pitched"] else "y"),
         "w": "w",
         "b": "b" if p["has_bias"] else "no_b",
-        "r": "r" if p["has_residual"] else "no_r",
+        "r": ("rs" if p["pitched"] else "r") if p["has_residual"] else "no_r",
         "kmask": "kmask",
         "gu": "gu" if p["gated"] else "no_gu",
     }

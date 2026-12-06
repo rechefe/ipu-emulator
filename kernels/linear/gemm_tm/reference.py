@@ -36,7 +36,8 @@ def reference(
     the other parameters). ``cm_out`` returns ``yc [out, lk]`` = ``y.T`` in
     keys ``key_offset .. + tokens - 1``, 0 elsewhere (a fresh region; with
     ``cache_write`` those keys are the region's earlier contents)."""
-    gu, b, r = rest.get("gu"), rest.get("b"), rest.get("r")
+    gu, b = rest.get("gu"), rest.get("b")
+    r = rest.get("r", rest.get("rs"))  # rs: the pitched residual
     a = rest["x"] if gu is None else gated_input(gu, in_features, int(rest.get("gate_act", 0)))
     y = F.linear(a, w, b)
     if r is not None:
@@ -49,4 +50,4 @@ def reference(
         yc = torch.zeros((y.shape[1], lk), dtype=y.dtype)
         yc[:, k0 : k0 + tokens] = y.T
         return {"yc": yc}
-    return {"y": ACTS[act_out](y)}
+    return {"ys" if rest.get("pitched") else "y": ACTS[act_out](y)}

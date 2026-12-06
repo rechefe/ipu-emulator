@@ -98,14 +98,30 @@ def expected_cycles(p):
     return 9 + pre + p["act_out"] + tokens * token
 
 
+def cmr_of(p):
+    """The derived cmr: cm_out at one token by the token-major row when it is
+    cheaper (or cm_row forces it), T <= 255 key tiles."""
+    if p["tokens"] != 1 or _tiles(p.get("cache_keys") or p["tokens"]) > 255:
+        return 0
+    if p.get("cm_row", -1) >= 0:
+        return p["cm_row"]
+    inp, out = p["in_features"], p["out_features"]
+    ct_in, ct_out = _tiles(inp), _tiles(out)
+    return int(out * (2 * ct_in - 1) + 2 - ct_out * (inp + ct_in + 1) > 0)
+
+
 def cm_cycles(p):
     """cm_out without the gated pass: start, dispatch, per key tile the window
     touches 6 + [first] + [last] + out (ct_in (nt + 1) + 1 + c0) words (c0 =
-    the seed row's load: bias or cache), the end."""
+    the seed row's load: bias or cache), the end. cmr (one token by the row):
+    15 + c0 + ct_out (in + ct_in + 1) + 2 out: per output tile the VE walk,
+    TE and the tail, two words an output, one clamp word."""
     out, ct_in = p["out_features"], _tiles(p["in_features"])
     tokens, s = p["tokens"], p.get("key_offset", 0) % LANES
     sel = 1 if p["has_bias"] else (2 if p.get("cache_write") else 0)
     c0 = int(sel > 0)
+    if cmr_of(p):
+        return 15 + c0 + _tiles(out) * (p["in_features"] + ct_in + 1) + 2 * out
     n_kw = _tiles(s + tokens)
     body, t = 0, 0
     for w in range(n_kw):
@@ -123,7 +139,7 @@ def floor_cycles(p):
 def _params(**kw):
     base = dict(has_bias=False, has_residual=False, act_out=0, gated=False, cm_out=False)
     base.update(cache_write=False, cache_keys=0, key_offset=0, gate_act=0)
-    base["agg_last"] = -1
+    base.update(agg_last=-1, cm_row=-1, pitched=False, out_pitch=0)
     base.update(kw)
     return base
 
@@ -280,6 +296,21 @@ WIDE = [
         181_764_873,
     ),
 ]
+
+
+#: OpenVLA's Llama-2-7B decode K / V append (one token, key 283 of 284, the
+#: KV cache written in place): cm_out by the row vs the per-key-tile walk.
+DECODE_KV = _params(
+    tokens=1, in_features=4096, out_features=4096, cm_out=True,
+    cache_write=True, cache_keys=284, key_offset=283,
+)
+
+
+def test_decode_kv_append_costs_about_the_token_major_row():
+    old = cm_cycles(dict(DECODE_KV, cm_row=0))
+    new = expected_cycles(DECODE_KV)
+    q_proj = expected_cycles(_params(tokens=1, in_features=4096, out_features=4096))
+    assert (old, new, q_proj) == (270_355, 140_336, 132_108), (old, new, q_proj)
 
 
 def smolvla_table():

@@ -14,7 +14,8 @@ channel-major (``cm_out``)::
 
          row o * ct_in + it,                lane j = w[o, 128 it + j]
 
-zero past ``out`` (VE) and past ``in`` (AGG, cm). ``agg`` is the kernel's
+zero past ``out`` (VE) and past ``in`` (AGG, cm). ``cm_out`` at one token by
+the row (derived ``cmr``) walks the VE layout with every tile VE. ``agg`` is the kernel's
 derived value (the cost choice, or ``agg_last``). The host packs the constant
 weight once.
 
@@ -47,6 +48,8 @@ def split(out: int, inp: int, agg: int) -> tuple[int, int]:
 
 
 def _mode(plan: Any) -> tuple[bool, int]:
+    if plan.params["cm_out"] and plan.derived.get("cmr"):
+        return False, 0  # cmr: the token-major row first, every tile VE
     return bool(plan.params["cm_out"]), int(plan.derived["agg"])
 
 
@@ -129,6 +132,36 @@ class GemmBias:
 gemm_bias = GemmBias()
 
 
+class GemmPitched:
+    """``ys`` / ``rs [tokens, out]`` (``pitched``): row t * y_pitch + ot,
+    lane o % 128; the rows between tokens belong to other calls (other
+    blocks of one wider tensor) and read back as nothing here."""
+
+    def rows(self, shape: tuple[int, ...], plan: Any) -> int:
+        tokens, out = (int(d) for d in shape)
+        return (tokens - 1) * int(plan.derived["y_pitch"]) + _tiles(out)
+
+    def to_rows(self, a: Array, plan: Any) -> Array:
+        a = np.asarray(a, dtype=np.float64)
+        tokens, out = a.shape
+        ct, pitch = _tiles(out), int(plan.derived["y_pitch"])
+        rows = np.zeros((self.rows(a.shape, plan), LANES))
+        padded = np.zeros((tokens, ct * LANES))
+        padded[:, :out] = a
+        for t in range(tokens):
+            rows[t * pitch : t * pitch + ct] = padded[t].reshape(ct, LANES)
+        return rows
+
+    def from_rows(self, rows: Array, plan: Any, shape: tuple[int, ...]) -> Array:
+        tokens, out = (int(d) for d in shape)
+        ct, pitch = _tiles(out), int(plan.derived["y_pitch"])
+        rows = np.asarray(rows)
+        return np.stack([rows[t * pitch : t * pitch + ct].reshape(-1)[:out] for t in range(tokens)])
+
+
+gemm_pitched = GemmPitched()
+
+
 def window_lanes(key_offset: int, tokens: int, kt: int) -> np.ndarray:
     """The lanes of key tile ``kt`` that keys ``key_offset .. + tokens - 1`` fill."""
     keys = np.arange(key_offset, key_offset + tokens)
@@ -150,7 +183,7 @@ def key_masks(plan: Any) -> bytes:
     p, d = plan.params, plan.derived
     every = np.arange(LANES)
     out = b""
-    for kt in range(d["kmask_rows"]):
+    for kt in range(d["kmask_rows"]):  # cmr: + the y-tile staging row (kt = T)
         window = window_lanes(p["key_offset"], p["tokens"], kt)
         outside = np.setdiff1d(every, window)
         row = _slot(every) + _slot(outside) + _slot(window) + _slot(every) * 5
