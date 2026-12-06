@@ -120,6 +120,9 @@ def test_the_guard_fails_on_degenerate_outputs(kernel, cases):
         "widest",
         "adarms",
         "adarms_shapes",
+        "acts",
+        "dreamer",
+        "dreamer_conv",
     ],
 )
 def test_cycles_follow_the_header_formula(kernel, cases, run_case, name):
@@ -191,3 +194,42 @@ def test_qwen3_qk_norm_runs_as_rows_of_one_head(kernel):
     q64 = q.astype(np.float64)
     want = q64 / np.sqrt((q64 * q64).mean(axis=-1, keepdims=True) + eps) * w
     np.testing.assert_allclose(y, want, rtol=1e-5, atol=1e-6)
+
+
+ACTS = {
+    1: lambda v: np.maximum(v, 0.0),
+    2: lambda v: v * np.tanh(np.log1p(np.exp(v))),
+    3: lambda v: v / (1.0 + np.exp(-v)),
+}
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "acts[tokens=1,features=300,act=1]",
+        "acts[tokens=129,features=64,act=2]",
+        "acts[tokens=2,features=300,act=3]",
+        "dreamer",
+    ],
+)
+def test_the_act_is_applied_to_the_weighted_norm(kernel, cases, run_case, name):
+    """relu / mish / silu act on x * r * w (not before w), every act at the
+    weight path's cycle count, and the data reaches the negative side."""
+    case, plan, ins = _case(kernel, cases, name)
+    result = run_case(case, FP32)
+    assert result.passed, result.describe()
+    p = plan.params
+    pre = rmsnorm(ins["x"], ins["w"], p["eps"])
+    assert 0.2 < (pre < 0).mean() < 0.8, "the data must cross the act's knee"
+    y = np.asarray(result.outputs["y"])
+    np.testing.assert_allclose(y, ACTS[p["act"]](pre), rtol=1e-4, atol=1e-5)
+    for other in {0, 1, 2, 3} - {p["act"]}:
+        want = pre if other == 0 else ACTS[other](pre)
+        assert not np.allclose(y, want, rtol=1e-3, atol=1e-3), other
+    assert result.cycles == expected_cycles(p["tokens"], p["features"], True)
+
+
+def test_act_is_refused_off_the_weight_path(kernel):
+    for extra in ({"weight": False}, {"modulate": True}):
+        with pytest.raises(Exception):
+            assemble(plan_case(kernel, {"tokens": 2, "features": 64, "act": 3, **extra}, FP32))

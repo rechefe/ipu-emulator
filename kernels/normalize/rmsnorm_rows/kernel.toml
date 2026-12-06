@@ -2,10 +2,11 @@
 # token per row group (token-major, SmolVLA's input/post-attention norms on
 # kernels/linear GEMM outputs), FP32. y = x * rsqrt(mean_f x^2 + eps) * w;
 # weight = false: y = x * rsqrt(mean_f x^2 + eps), w folded into the next
-# GEMM. One binary for every shape and both weight values (rmsnorm_rows.asm).
+# GEMM. act (weight mode): y = act(...), DreamerV3's RMSNorm -> SiLU. One
+# binary for every shape, weight value and act (rmsnorm_rows.asm).
 [kernel]
 op = "rmsnorm_rows"                      # x [tokens, features]; rmsnorm takes [channels, tokens]
-formats = ["fp32"]                       # r and H go through memory as FP32 rows
+formats = ["fp32"]                       # r and H go through memory as FP32 rows; ACTIVATE.EXACT mish / silu
 tables = "tables.py:tables"              # tile-outer walks: restarts depend on the group sizes
 
 [params]
@@ -15,6 +16,7 @@ features = { type = "int", min = 1, max = 32640 }    # the normalized axis, in t
 eps      = { type = "float", min = 0.0, default = 1e-5 }
 weight   = { type = "bool", default = true }         # false: no w factor (folded into the next GEMM)
 modulate = { type = "bool", default = false }        # pi0.5 adaRMS: y = n * ws[0] + ws[1] (ws[0] = 1 + scale)
+act      = { type = "int", choices = [0, 1, 2, 3], default = 0 }   # 0 none, 1 relu, 2 mish, 3 silu; weight mode only
 
 [derived]
 tiles      = "ceil(features / 128)"
@@ -28,9 +30,11 @@ lre0_gstep = "halves(first * tiles - 1, 128 * tiles)"
 bfull      = "halves((1 - 127 * tiles) % 65536, (1 - 128 * tiles) % 65536)"
 last_row   = "tokens * tiles - 1"
 ds_qf      = "halves(ds(128), case_qf)"
-mode0      = "0"                         # CR12: the P2 path, 0 no w, 1 w, 2 modulate
-mode1      = "1"
-mode2      = "2"
+# CR12 = mode (.L: the P2 path, 0 no w, 1 w, 2 modulate) | act (.H). Only the
+# weight path has act copies: the template refuses a nonzero act elsewhere.
+mode0      = "halves(0, act)"
+mode1      = "halves(1, act)"
+mode2      = "halves(2, act)"
 
 [inputs.x]
 shape = ["tokens", "features"]           # row t * tiles + j, zero past features
@@ -124,6 +128,24 @@ features = [64, 300]
 modulate = true
 generator = "gen.py:spread"
 
+[cases.acts]                             # relu / mish / silu: n0 = 1 (n == 1 copy), 2, a full group + 1; tails
+tokens = [1, 2, 129]
+features = [64, 300]
+act = [1, 2, 3]
+generator = "gen.py:spread"
+
+[cases.dreamer]                          # DreamerV3 size L MLP: RMSNorm(768) -> SiLU (16 rows of a batch)
+tokens = 16
+features = 768
+act = 3
+generator = "gen.py:spread"
+
+[cases.dreamer_conv]                     # DreamerV3 encoder map, pixels as tokens: RMSNorm(96) -> SiLU
+tokens = 200
+features = 96
+act = 3
+generator = "gen.py:spread"
+
 [cases.wide]                             # OpenVLA width
 tokens = 8
 features = 4096
@@ -149,6 +171,7 @@ points = [
     { tokens = 50, features = 720, weight = false },
     { tokens = 8, features = 4096 },
     { tokens = 50, features = 1024, eps = 1e-6, modulate = true },
+    { tokens = 16, features = 768, act = 3 },
     { tokens = 300, features = 128 },
     { tokens = 4800, features = 128, eps = 1e-6 },
 ]
