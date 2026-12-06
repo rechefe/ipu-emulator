@@ -11,7 +11,9 @@ formats = ["fp32"]                       # D and G go through memory: FP32 rows
 
 [params]
 batch    = { type = "int", min = 1 }                 # samples (tokens), one row group each
-features = { type = "int", min = 1, max = 4096 }     # the normalized axis, in the lanes
+features = { type = "int", min = 1, max = 32768 }    # the normalized axis, in the lanes; every
+                                                     # count is a whole CR (tiles <= 256), only the
+                                                     # tail DS rides a half: no packing bound below 32768
 eps      = { type = "float", min = 0.0, default = 1e-5 }
 relu     = { type = "int", choices = [0, 1], default = 0 }
 
@@ -86,7 +88,7 @@ gsr   = { jump_back = "tiles - 1" }
 
 [golden]
 reference = "reference.py:reference"
-tolerance = { fp32 = "FP32_LONG" }       # 4096-term fp32 sums, rsqrt; FP32_ORDER misses by ~1 ulp of O(3) terms at LN-768
+tolerance = { fp32 = "FP32_LONG" }       # up to 32768-term fp32 sums, rsqrt; FP32_ORDER misses by ~1 ulp of O(3) terms at LN-768
 
 [cases.default]                          # DP3 obs_encoder final_projection: LayerNorm(64), batch 2
 batch = 2
@@ -114,6 +116,16 @@ batch = 5
 features = [256, 4096]
 generator = "gen.py:offset"
 
+[cases.wide]                             # GR00T N1.5 connector LN(4608), 36 tiles
+batch = 2
+features = 4608
+generator = "gen.py:offset"
+
+[cases.widest]                           # OpenVLA-OFT action head LN(28672), 224 tiles
+batch = 1
+features = 28672
+generator = "gen.py:offset"
+
 [cases.relu]                             # the relu copy of the V-M-Y block
 batch = [1, 4]
 features = [64, 129, 768]
@@ -139,4 +151,6 @@ points = [
     { batch = 64,   features = 128 },
     { batch = 64,   features = 300 },
     { batch = 16,   features = 4096 },
+    { batch = 2,    features = 4608 },
+    { batch = 1,    features = 28672 },
 ]

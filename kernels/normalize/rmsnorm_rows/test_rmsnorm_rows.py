@@ -110,7 +110,17 @@ def test_the_guard_fails_on_degenerate_outputs(kernel, cases):
 
 @pytest.mark.parametrize(
     "name",
-    ["default", "expert", "widths", "groups", "unweighted", "wide", "adarms", "adarms_shapes"],
+    [
+        "default",
+        "expert",
+        "widths",
+        "groups",
+        "unweighted",
+        "wide",
+        "widest",
+        "adarms",
+        "adarms_shapes",
+    ],
 )
 def test_cycles_follow_the_header_formula(kernel, cases, run_case, name):
     for case in [c for c in cases if c.name.split("[")[0] == name]:

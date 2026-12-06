@@ -128,7 +128,9 @@ def test_relu_zeroes_exactly_the_negative_outputs(kernel, cases, run_case):
     assert np.all(y[pre > 1e-5] > 0.0)
 
 
-@pytest.mark.parametrize("name", ["default", "siglip", "widths", "tiles", "relu", "constant"])
+@pytest.mark.parametrize(
+    "name", ["default", "siglip", "widths", "tiles", "wide", "widest", "relu", "constant"]
+)
 def test_cycles_follow_the_header_formula(kernel, cases, run_case, name):
     for case in [c for c in cases if c.name.split("[")[0] == name]:
         result = run_case(case, FP32)
@@ -136,6 +138,15 @@ def test_cycles_follow_the_header_formula(kernel, cases, run_case, name):
         p = plan_case(kernel, case.values, FP32, case=case.decl).params
         want = expected_cycles(p["batch"], p["features"])
         assert result.cycles == want, (case.name, result.cycles, want)
+
+
+@pytest.mark.parametrize(
+    ("batch", "features", "cycles"), [(2, 4608, 554), (1, 28672, 1803), (1, 32768, 2059)]
+)
+def test_the_wide_model_widths_cost_what_the_formula_says(batch, features, cycles):
+    """GR00T N1.5's LN(4608), OpenVLA-OFT's LN(28672) and the declared max,
+    pinned by hand so a formula edit cannot move them silently."""
+    assert expected_cycles(batch, features) == cycles
 
 
 def test_every_case_renders_one_program(kernel, cases):

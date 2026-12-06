@@ -10,7 +10,8 @@ tables = "tables.py:tables"              # tile-outer walks: restarts depend on 
 
 [params]
 tokens   = { type = "int", min = 1 }                 # one row group each; 128 a group in the lanes of R_ACC
-features = { type = "int", min = 1, max = 4096 }     # the normalized axis, in the lanes
+features = { type = "int", min = 1, max = 32640 }    # the normalized axis, in the lanes; CR11.H
+                                                     # holds 128 T sign-extended: T <= 255
 eps      = { type = "float", min = 0.0, default = 1e-5 }
 weight   = { type = "bool", default = true }         # false: no w factor (folded into the next GEMM)
 modulate = { type = "bool", default = false }        # pi0.5 adaRMS: y = n * ws[0] + ws[1] (ws[0] = 1 + scale)
@@ -126,6 +127,11 @@ generator = "gen.py:spread"
 [cases.wide]                             # OpenVLA width
 tokens = 8
 features = 4096
+generator = "gen.py:spread"
+
+[cases.widest]                           # the declared max: 255 tiles, 128 T = 32640 in CR11.H
+tokens = 2
+features = 32640
 generator = "gen.py:spread"
 
 [cases.large_eps]
