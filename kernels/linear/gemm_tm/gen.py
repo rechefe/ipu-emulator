@@ -19,7 +19,9 @@ def _common(plan, rng, inp):
     if p["has_bias"]:
         data["b"] = rng.uniform(-bound, bound, out).astype(np.float32)
     if p["has_residual"]:
-        data["rs" if p["pitched"] else "r"] = rng.uniform(-1.0, 1.0, (tokens, out)).astype(np.float32)
+        data["rs" if p["pitched"] else "r"] = rng.uniform(-1.0, 1.0, (tokens, out)).astype(
+            np.float32
+        )
     return data
 
 

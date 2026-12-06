@@ -301,8 +301,13 @@ WIDE = [
 #: OpenVLA's Llama-2-7B decode K / V append (one token, key 283 of 284, the
 #: KV cache written in place): cm_out by the row vs the per-key-tile walk.
 DECODE_KV = _params(
-    tokens=1, in_features=4096, out_features=4096, cm_out=True,
-    cache_write=True, cache_keys=284, key_offset=283,
+    tokens=1,
+    in_features=4096,
+    out_features=4096,
+    cm_out=True,
+    cache_write=True,
+    cache_keys=284,
+    key_offset=283,
 )
 
 
