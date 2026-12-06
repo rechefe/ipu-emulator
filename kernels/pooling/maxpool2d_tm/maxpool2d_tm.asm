@@ -12,6 +12,13 @@
       64 (ow % 2) + c (an odd w_out leaves each row's last upper half a pad
       pixel: it holds the max of some in-range taps, nothing reads it);
       64 < channels <= 128 (g = 1) one pixel a row, row oh * w_out + ow.
+    X_P64 = 1 (channels <= 64, w_in >= 2): x is P64 (conv2d_tm_c3's stem
+      output), row h * ceil(w_in / 2) + w // 2, lanes 64 (w % 2) + c. The
+      same 18 words a group walk P64 rows: taps a, m, e sit in a row's
+      upper half (low window rc_idx 64, high 0), b, d in its lower half (low
+      0, high 448); a clipped tap becomes an in-range tap of the same half
+      (the pad pixel's, any in-range row). The prologue's fourth word
+      branches to its own fifth: the cycles are the same.
     PADDING: a clipped tap is replaced by an in-range tap of the same window
       (the clamped row / column), so the max is over the in-range taps only
       and every group costs the same words.
@@ -43,7 +50,7 @@
     ABI: CR2 x  CR3 y  CR4 lanes (R_MASK image)  CR5 rc0 = min(1, h_in - 1)
       w_in  CR6 2 w_in  CR7 2 (h_out - 1) w_in  CR8 h_in w_in  CR9 (.L
       groups - 1, .H groups)  CR10 (.L m0, .H d0)  CR11 (.L e0, .H the last
-      group's m)  CR12 (.L last d, .H last e)  CR13 g - 1  CR15 (.L
+      group's m)  CR12 (.L last d, .H last e)  CR13 g - 1  CR14 (.L x_p64, .H 64)  CR15 (.L
       ds(128) mask -inf, .H QF).
     The last group of a row prefetches row rA + e (in x); the next row's
     first word reloads it.
@@ -73,12 +80,20 @@
 {%- set m = "LR10" %}
 {%- set d = "LR11" %}
 {%- set e = "LR12" %}
+{%- set U = "LR13" %}     {#- 64: a P64 row's upper half, low window (x_p64) -#}
+{%- set P64 = cr.p64 ~ ".L" %}
 
 {%- macro lo(first=False) -%}
 MULT.RC.VE {{Z}} CR1 1 {{Z}} {{DS}} {{QF}} ; {{ "ACC.MAX.FIRST" if first else "ACC.MAX" }}
 {%- endmacro %}
 {%- macro hi() -%}
 MULT.RC.VE {{N}} CR1 2 {{Z}} {{DS}} {{QF}} ; ACC.MAX
+{%- endmacro %}
+{%- macro lo_at(rc, first=False) -%}
+MULT.RC.VE {{rc}} CR1 1 {{Z}} {{DS}} {{QF}} ; {{ "ACC.MAX.FIRST" if first else "ACC.MAX" }}
+{%- endmacro %}
+{%- macro hi_at(rc) -%}
+MULT.RC.VE {{rc}} CR1 2 {{Z}} {{DS}} {{QF}} ; ACC.MAX
 {%- endmacro %}
 {%- macro one(first=False) -%}
 MULT.RC.VE {{Z}} CR1 0 {{Z}} {{DS}} {{QF}} ; {{ "ACC.MAX.FIRST" if first else "ACC.MAX" }}
@@ -104,7 +119,7 @@ bot_{{t}}:
     SET {{Z}} CR0 ; SET {{N}} CR0 ; SET {{rA}} CR0 ; LD.MASK {{Z}} {{cr.lanes}} ;;
     INC {{N}} 224 ; SUB {{q}} {{Z}} CR1 ; SET {{rB}} CR0 ; LD.MULT.CYCLIC {{Z}} {{cr.x}} {{Z}} ;;
     ADD {{N}} {{N}} {{N}} ; SET {{rC}} {{cr.rc0}} ; SET {{c}} CR0 ;;
-    SET {{a}} CR0 ; SET {{b}} CR0 ; SET {{m}} {{M0}} ;;
+    SET {{a}} CR0 ; SET {{b}} CR0 ; SET {{m}} {{M0}} ; BNE {{P64}} CR0 p64 ;;
     SET {{d}} {{D0}} ; SET {{e}} {{E0}} ; BEQ {{cr.mode}} CR0 top_1 ;;
 {#- g = 2: pixels 2c (low lanes) and 2c + 1 (high lanes) #}
 top_2:
@@ -147,5 +162,34 @@ top_1:
     SET {{m}} {{ML}} ;
     BLT.S {{c}} {{NG}} top_1 ;;
 {{- rowend(1) }}
+{#- x_p64 (g = 2): the same words over P64 rows. A tap's pixel sits in its
+    row's lower (b, d) or upper (a, m, e) half: the low window reads the
+    upper half at rc_idx 64, the high window the lower half at 448 #}
+p64:
+    SET {{d}} {{D0}} ; SET {{e}} {{E0}} ; SET {{U}} {{cr.p64}}.H ; B top_3 ;;
+top_3:
+    INC {{q}} 1 ; {{ ld(rA, b) }} ; {{ lo_at(U, True) }} ;;
+    {{ ld(rA, m) }} ; {{ lo_at(Z) }} ;;
+    {{ lo_at(U) }} ;;
+    {{ ld(rA, d) }} ; {{ hi_at(Z) }} ;;
+    {{ ld(rA, e) }} ; {{ hi_at(N) }} ;;
+    {{ ld(rB, a) }} ; {{ hi_at(Z) }} ;;
+    {{ ld(rB, b) }} ; {{ lo_at(U) }} ;;
+    {{ ld(rB, m) }} ; {{ lo_at(Z) }} ;;
+    {{ lo_at(U) }} ;;
+    {{ ld(rB, d) }} ; {{ hi_at(Z) }} ;;
+    {{ ld(rB, e) }} ; {{ hi_at(N) }} ;;
+    {{ ld(rC, a) }} ; {{ hi_at(Z) }} ;;
+    {{ ld(rC, b) }} ; {{ lo_at(U) }} ;;
+    INC {{b}} 2 ; {{ ld(rC, m) }} ; {{ lo_at(Z) }} ;;
+    INC {{c}} 1 ; {{ lo_at(U) }} ;;
+    {{ ld(rC, d) }} ; {{ hi_at(Z) }} ;;
+    INC {{m}} 2 ; INC {{d}} 2 ; {{ ld(rC, e) }} ; {{ hi_at(N) }} ;;
+    SET {{a}} {{e}} ; INC {{e}} 2 ; {{ ld(rA, e) }} ; {{ hi_at(Z) }} ;
+    ACTIVATE.QUANTIZE identity {{DS}} {{QF}} {{cr.y}} {{q}} ;
+    BLT.S {{c}} {{LIM}} top_3 ;;
+    SET {{m}} {{ML}} ; SET {{d}} {{DL}} ; SET {{e}} {{EL}} ;
+    BLT.S {{c}} {{NG}} top_3 ;;
+{{- rowend(3) }}
 done:
     HALT ;;

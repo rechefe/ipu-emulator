@@ -1,0 +1,132 @@
+# conv2d_tm_c3: the ResNet stem (7x7 s2 p3, 3 -> 64, BN folded, ReLU) and
+# other few-input-channel convs, FP32, two output pixels an accumulator row
+# (P64 out: maxpool2d_tm x_p64 = 1 and conv2d_tm_c64 read it). The host
+# gathers each pair's union taps (an im2col over pairs, 128 elements a
+# pixel); the weights stream through an R_CYCLIC window sliding 64 lanes a
+# MULT. One binary for every shape and activation (conv2d_tm_c3.asm).
+[kernel]
+op = "conv2d_stem"
+formats = ["fp32"]
+tables = "tables.py:tables"              # the weight schedule is re-read every pair
+
+[params]
+cin  = { type = "int", min = 1, max = 16 }
+cout = { type = "int", min = 1, max = 64 }
+h_in = { type = "int", min = 1, max = 1024 }
+w_in = { type = "int", min = 1, max = 1024 }
+kh   = { type = "int", min = 1, max = 11 }
+kw   = { type = "int", min = 1, max = 11 }
+sh   = { type = "int", min = 1, max = 4, default = 1 }
+sw   = { type = "int", min = 1, max = 4, default = 1 }
+ph   = { type = "int", min = 0, max = 5, default = 0 }
+pw   = { type = "int", min = 0, max = 5, default = 0 }
+act  = { type = "int", choices = [0, 1], default = 1 }   # 0 none, 1 relu
+
+[derived]
+h_out  = "(h_in + 2 * ph - kh) // sh + 1"
+w_out  = "(w_in + 2 * pw - kw) // sw + 1"
+groups = "(w_out + 1) // 2"                              # pairs an output row
+pairs  = "h_out * groups"
+kwu    = "kw + sw"                                       # a pair's union window
+lraw   = "kh * cin * kwu"                                # union taps a pair
+nl     = "lraw + 1 - lraw % 2"                           # MULTs a pair after the bias: odd
+l_ok   = "1 / (1 + max(0, 9 - nl) + max(0, nl - 255))"   # refused unless 9 <= nl <= 255 (Ra)
+out_ok = "1 / (1 + max(0, 1 - h_out) + max(0, 1 - w_out))"
+consts = "halves(255 - nl, 248)"                         # LOW: o, the first scalar index - 1; HIGH: loop bound
+steps  = "halves(128, 254)"                              # LOW: a slot; HIGH: the bias row's schedule index
+rc0    = "halves(65408, 0)"                              # LOW: -128
+last   = "pairs - 1"
+mode   = "halves(ds(128), act)"                          # LOW: every lane; HIGH: the activation
+
+[inputs.x]
+shape = ["h_in", "w_in", "cin"]          # pixel-major image; stored as each pair's union taps
+pack = "c3_pairs"
+
+[inputs.wb]
+shape = ["cout", "cin * kh * kw + 1"]    # torch's weight flattened, then the bias
+pack = "c3_weights"                      # pack.py: the 256-row weight-load schedule
+
+[outputs.y]
+shape = ["h_out", "w_out", "cout"]       # P64
+pack = "pixels64"
+
+[abi]
+x      = "CR2"
+wb     = "CR3"
+y      = "CR4"
+consts = "CR5"
+steps  = "CR6"
+last   = "CR7"
+rc0    = "CR8"
+mode   = "CR15"
+
+[golden]
+reference = "reference.py:reference"
+tolerance = { fp32 = "FP32_LONG" }       # up to 147 fp32 ACC.ADD terms a lane
+
+[cases.default]                          # the ResNet stem on a small image: 7x7 s2 p3, 3 -> 64, ReLU
+cin = 3
+cout = 64
+h_in = 6
+w_in = 8
+kh = 7
+kw = 7
+sh = 2
+sw = 2
+ph = 3
+pw = 3
+generator = "gen.py:fan_in"
+
+[cases.odd]                              # odd w_out (the pad pixel), no activation, part-filled lanes
+cin = 3
+cout = 13
+h_in = 5
+w_in = [5, 7]
+kh = 7
+kw = 7
+sh = 2
+sw = 2
+ph = 3
+pw = 3
+act = 0
+generator = "gen.py:fan_in"
+
+[cases.gray]                             # 3x3 s1 p1 on one channel: nl = 13, the shortest loop + 2
+cin = 1
+cout = 5
+h_in = 4
+w_in = 6
+kh = 3
+kw = 3
+ph = 1
+pw = 1
+generator = "gen.py:fan_in"
+
+[cases.k5]                               # 5x5 s2 p2 on two channels (nl = 71: R1 alone holds the taps)
+cin = 2
+cout = 32
+h_in = 7
+w_in = 6
+kh = 5
+kw = 5
+sh = 2
+sw = 2
+ph = 2
+pw = 2
+generator = "gen.py:fan_in"
+
+[cases.nopad]                            # even union count (padding slice), no pad, rectangular
+cin = 2
+cout = 64
+h_in = 5
+w_in = 9
+kh = 2
+kw = 3
+sw = 1
+generator = "gen.py:fan_in"
+
+[benchmark]
+per = "h_in"
+points = [
+    { cin = 3, cout = 64, h_in = 16, w_in = 16, kh = 7, kw = 7, sh = 2, sw = 2, ph = 3, pw = 3 },
+]

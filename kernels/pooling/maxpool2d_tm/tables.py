@@ -17,19 +17,37 @@ def geometry(p):
     return g, h_out, w_out, -(-w_out // g)
 
 
+def p64_taps(c, cl, w):
+    """x_p64: group c's tap rows (a, b, m, d, e) within an image row, each
+    tap kept in its half (kernel.toml cols0 / colsm / colsl)."""
+    w2 = (w + 1) // 2
+    a, b, m, d, e = max(2 * c - 1, 0), 2 * c, 2 * c, min(2 * c + 1, w2 - 1), 2 * c + 1
+    if c == 0:
+        e = min(1, w // 4)
+    if c == cl:
+        m = 2 * c - min(1, max(0, 4 * c + 2 - w))
+        e = 2 * c + min(1, max(0, w - 4 * c - 3))
+    return a, b, m, d, e
+
+
 def x_walk(p):
     """The x rows the program loads, in its order."""
     h, w = p["h_in"], p["w_in"]
     g, h_out, _, groups = geometry(p)
+    p64 = p.get("x_p64", 0)
+    pitch = (w + 1) // 2 if p64 else w
     rows = [0]  # the prologue's load of group 0's first tap
     for oh in range(h_out):
-        ra, rb, rc = max(2 * oh - 1, 0) * w, 2 * oh * w, min(2 * oh + 1, h - 1) * w
+        ra, rb, rc = (max(2 * oh - 1, 0) * pitch, 2 * oh * pitch, min(2 * oh + 1, h - 1) * pitch)
         if oh:
             rows.append(ra)  # the row step's load of group 0's first tap
         for c in range(groups):
             if g == 2:
-                a, b = max(4 * c - 1, 0), 4 * c
-                m, d, e = (min(4 * c + k, w - 1) for k in (1, 2, 3))
+                if p64:
+                    a, b, m, d, e = p64_taps(c, groups - 1, w)
+                else:
+                    a, b = max(4 * c - 1, 0), 4 * c
+                    m, d, e = (min(4 * c + k, w - 1) for k in (1, 2, 3))
                 for r, nxt in ((ra, rb + a), (rb, rc + a), (rc, ra + e)):
                     rows += [r + b, r + m, r + d, r + e, nxt]
             else:
