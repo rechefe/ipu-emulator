@@ -2,7 +2,7 @@ import torch
 import torch.nn.functional as F
 
 
-def reference(
+def reference(  # noqa: PLR0913 -- one keyword per kernel parameter
     x: torch.Tensor,
     w: torch.Tensor | None = None,
     ws: torch.Tensor | None = None,

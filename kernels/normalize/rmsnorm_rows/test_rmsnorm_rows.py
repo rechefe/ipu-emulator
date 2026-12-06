@@ -231,5 +231,6 @@ def test_the_act_is_applied_to_the_weighted_norm(kernel, cases, run_case, name):
 
 def test_act_is_refused_off_the_weight_path(kernel):
     for extra in ({"weight": False}, {"modulate": True}):
-        with pytest.raises(Exception):
+        with pytest.raises(Exception) as refused:  # noqa: B017 -- the assembler's parse error, by its text below
             assemble(plan_case(kernel, {"tokens": 2, "features": 64, "act": 3, **extra}, FP32))
+        assert "act_needs_weight_mode_without_modulate" in str(refused.value), refused.value
