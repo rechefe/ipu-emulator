@@ -13,8 +13,9 @@
     output feeds layernorm_rows / gemm_tm / attention with no layout kernel)
       x   ["h_in", "w_in", "cin"]: row (h * w_in + w) * ct_in + it holds
           channels 128 it .. of pixel (h, w), ct_in = ceil(cin / 128), zero
-          past cin. cin is 1..128 or a multiple of 128 (cin_ok): one inner
-          loop bound serves every x row.
+          past cin. cin is 1..128, a multiple of 128, or (kw = 1) any
+          other: the TAIL case (cin > 128, cin % 128 > 0, cin_ok), whose
+          last tile per pixel holds cin % 128 channels (see TAIL).
       wb  ["cout", "cin * kh * kw + 1"]: torch's weight flattened, the bias
           as the last column (pack.pack_wb); stored by pack.py
           (conv2d_tm_weights) one block of WB = kh * kw * cin + 1 rows per
@@ -51,6 +52,14 @@
       seg    2 a segment but the last 1: the test, then the jump to the next
              kernel row (+1 when the pixel is clipped horizontally: the
              weight prefetch skipped the clipped taps' rows).
+    TAIL (cin > 128 with cin % 128 > 0, kw = 1: EfficientNet's 1x1 convs at
+    136 / 144 / 192 / 232 / 288 / 576 / 816 / 1392 channels): bodies 6-11
+    (mode + 6). A tap's whole tiles run the inner loop above; the x-row word
+    of a whole tile loops while the next is whole (xtm = the tap's tail row
+    - 1, in wsk's LR: kw = 1 clips no tap), else falls into the tail loop
+    (bound CR14.H = cin % 128 - 2). kw = 1 makes the tail tile end the
+    segment, so its x-row word also holds the pixel-end test: one word less
+    a kernel row than the whole-tile bodies. No padded MACs, one call.
     CYCLES = SUM over passes, rows, pixels of
                nkh nkw (cin + ct_in) + 2 nkh + 5
                + [khmin > 0] (1 + khmin) + [kwmin > 0] (1 + kwmin)
@@ -58,6 +67,10 @@
              + per output row of a pass 3 + [bottom clipped], + 3 a pass,
              + 4 + mode (start, dispatch, HALT; the last pass skips 2)
              (kwr: right-clipped taps; test_conv2d_tm pins it exactly).
+             TAIL: a pixel costs nkh (cin + ct_in) + nkh + 5 + [khmin > 0]
+             (1 + khmin) (kw = 1: no horizontal clip), mode = act + 3
+             residual + 6. A 1x1 conv: cin + ct_in + 6 a pixel and pass
+             (144 -> 32: 152 against 160 as a 128 + 16 chained pair).
     Measured: 64 -> 64 3x3 6x6 + r 17 098 cycles, 8x8 32 244; 128 -> 128
     3x3 6x6 33 479; the 7x7 s2 stem (cin 3) 16x16 11 399. From the
     formula at ResNet-18 224: cin, cout >= 128 layers 97-99% utilised,
@@ -66,6 +79,11 @@
     a token-major GEMM over host im2col patches (pack.im2col: 147 features
     a pixel, cout = 64 in the lanes, the AGG tile): 12 + 133 a pixel, 55%.
     The 64-channel layers: conv2d_tm_c64 (two pixels a row, 74%).
+    A stride-1 1x1 conv is a GEMM in this same layout: gemm_tm (pixels as
+    tokens) costs 2 + seeds a pixel where this kernel spends 6 + 3 / w_out
+    a pixel and pass, and its AGG tile puts a part-filled output tile's
+    channels' dot products on the input lanes: EfficientNet-B3's projects
+    192 -> 32 70 against 208 words a pixel (test_mbconv_pointwise_chain).
     SLOT FLOOR: MULT, one word per (tap in range, input channel) + the seeds
     (folded into setup words); LOAD, one weight row per MULT (one
     accumulator: a weight row serves one output row) + one x row per tile:
@@ -80,8 +98,9 @@
       (row 0's bottom slack), CR7 (.L lane bound, .H pitch), CR8 (.L sw
       ct_in, .H kw ct_in - pitch), CR9 (.L kh pitch - 1, .H sh pitch), CR10
       (.L -ph pitch, .H -pw ct_in), CR11 (.L the last pixel's xb, .H
-      ct_out), CR12 (.L WB, .H kw cin), CR13 (.L cin, .H ct_in), CR14
-      pitch - 1, CR15 (.L DS = every lane, .H mode = act + 3 residual).
+      ct_out), CR12 (.L WB, .H kw cin), CR13 (.L cin, .H ct_in), CR14 (.L
+      pitch - 1, .H cin % 128 - 2: the tail bound), CR15 (.L DS = every
+      lane, .H mode = act + 3 residual + 6 tail).
     The QF operand is CR0.L (FP32 ignores it). The program sets every LR it
     reads; R_ACC is seeded by .FIRST; nothing is multiplied before it is
     loaded.
@@ -108,7 +127,8 @@
 {%- set KWCIN = cr.wblk ~ ".H" %}
 {%- set CIN = cr.cinct ~ ".L" %}
 {%- set CTIN = cr.cinct ~ ".H" %}
-{%- set PM1 = cr.pm1 %}
+{%- set PM1 = cr.pm1 ~ ".L" %}
+{%- set TLB = cr.pm1 ~ ".H" %}
 {%- set BS0 = cr.bs0 %}
 {%- set zero = "LR0" %}    {#- 0: R_CYCLIC slot 0, mask shift -#}
 {%- set lane = "LR1" %}    {#- element of R0 = x[tap pixel, i]; setup scratch -#}
@@ -119,6 +139,7 @@
 {%- set xlast = "LR6" %}   {#- the pixel's last x row; right-clip scratch -#}
 {%- set xj = "LR7" %}      {#- x jump to the next segment, negated: nkw ct_in - pitch -#}
 {%- set wsk = "LR8" %}     {#- weight rows of the clipped taps of a kernel row -#}
+{%- set xtm = "LR8" %}     {#- tail bodies (kw = 1, no clipped taps): the tap's tail x row - 1 -#}
 {%- set yp = "LR9" %}      {#- y / r row -#}
 {%- set xb = "LR10" %}     {#- the window's first column, in x rows: wlo ct_in -#}
 {%- set vrow = "LR11" %}   {#- the window's first image row, in x rows: hlo pitch -#}
@@ -127,7 +148,7 @@
 {%- set wot = "LR14" %}    {#- the pass's weight block (its bias row) -#}
 {%- set otc = "LR15" %}    {#- the pass's output tile + 1 -#}
 
-{%- macro body(c, act) %}
+{%- macro body(c, act, tail) %}
 {%- if act == 0 %}
 {%- set store = "ACTIVATE.QUANTIZE identity " ~ DS ~ " " ~ QF ~ " " ~ cr.y ~ " " ~ yp %}
 {%- elif act == 1 %}
@@ -135,16 +156,32 @@
 {%- else %}
 {%- set store = "ACTIVATE.EXACT silu " ~ DS ~ " " ~ cr.y ~ " " ~ yp %}
 {%- endif %}
-{%- set res = c >= 3 %}
+{%- set res = c % 6 >= 3 %}
 inner_{{c}}:
     INC {{lane}} 1 ; INC {{wp}} 1 ;
     LD.MULT.CYCLIC {{wp}} {{cr.wb}} {{zero}} ;
     MULT.RC.VE {{zero}} {{lane}} 0 {{zero}} {{DS}} {{QF}} ; ACC.ADD ;
     BLT.S {{lane}} {{LBL}} inner_{{c}} ;;
+{%- if tail %}
+{#- a whole tile done: the next is whole until the tap's tail row #}
+    INC {{xp}} 1 ; SUB {{lane}} {{zero}} CR1 ;
+    LD.MULT R0 {{xp}} {{cr.x}} ;
+    BLT.S {{xp}} {{xtm}} inner_{{c}} ;;
+tail_{{c}}:
+    INC {{lane}} 1 ; INC {{wp}} 1 ;
+    LD.MULT.CYCLIC {{wp}} {{cr.wb}} {{zero}} ;
+    MULT.RC.VE {{zero}} {{lane}} 0 {{zero}} {{DS}} {{QF}} ; ACC.ADD ;
+    BLT.S {{lane}} {{TLB}} tail_{{c}} ;;
+{#- the tail tile ends the tap = the segment (kw = 1): the x-row word tests the pixel end #}
+    INC {{xp}} 1 ; SUB {{lane}} {{zero}} CR1 ;
+    LD.MULT R0 {{xp}} {{cr.x}} ;
+    BLT.S {{xl}} {{xlast}} seg_{{c}} ;;
+{%- else %}
     INC {{xp}} 1 ; SUB {{lane}} {{zero}} CR1 ;
     LD.MULT R0 {{xp}} {{cr.x}} ;
     BLT.S {{xp}} {{xl}} inner_{{c}} ;;
     BLT.S {{xl}} {{xlast}} seg_{{c}} ;;
+{%- endif %}
 {#- ST: store the row; the next pixel's window column #}
     ADD {{xb}} {{xb}} {{C1}} ; SET {{wsk}} CR0 ;
     {{ store }} ;
@@ -180,17 +217,23 @@ right_{{c}}:
     BGT.S {{xlast}} {{CTIN}} right_{{c}} ;;
 s4_{{c}}:
     ADD {{xlast}} {{vlr}} {{xl}} ; SUB {{xj}} {{xl}} {{xj}} ; ADD {{xl}} {{lane}} {{xl}} ;;
-    SUB {{lane}} {{zero}} CR1 ;
+    SUB {{lane}} {{zero}} CR1 ;{% if tail %} SUB {{xtm}} {{xl}} CR1 ;{% endif %}
     LD.MULT R0 {{xp}} {{cr.x}} ;
     B inner_{{c}} ;;
 {#- the next kernel row: x pitch rows on, weights kw cin rows on #}
 seg_{{c}}:
     SUB {{xp}} {{xp}} {{xj}} ; ADD {{xl}} {{xl}} {{P}} ;
+{%- if tail %}
+    ADD {{xtm}} {{xtm}} {{P}} ;
+    LD.MULT R0 {{xp}} {{cr.x}} ;
+    B inner_{{c}} ;;
+{%- else %}
     LD.MULT R0 {{xp}} {{cr.x}} ;
     BEQ {{wsk}} CR0 inner_{{c}} ;;
     ADD {{wp}} {{wp}} {{wsk}} ;
     LD.MULT.CYCLIC {{wp}} {{cr.wb}} {{zero}} ;
     B inner_{{c}} ;;
+{%- endif %}
 {#- the next output row; past the last, the next pass #}
 rs_{{c}}:
     ADD {{vrow}} {{vrow}} {{SHP}} ; SUB {{slack}} {{slack}} {{SHP}} ; SET {{xb}} {{XB0}} ;;
@@ -212,12 +255,12 @@ pe_{{c}}:
     LD.MULT R1 {{zero}} {{cr.wb}} ;;
     SET {{vrow}} {{VR0}} ; SET {{slack}} {{BS0}} ; SET {{xb}} {{XB0}} ;;
     ADD {{vlr}} {{vrow}} {{KHPM1}} ; SET {{wsk}} CR0 ; SET {{lane}} {{MODE}} ;;
-{%- for c in range(5) %}
+{%- for c in range(11) %}
     BEQ {{lane}} CR0 bc_{{c}} ; DEC {{lane}} 1 ;;
 {%- endfor %}
-    B bc_5 ;;
-{%- for c in range(6) %}
-{{ body(c, c % 3) }}
+    B bc_11 ;;
+{%- for c in range(12) %}
+{{ body(c, c % 3, c >= 6) }}
 {%- endfor %}
 done:
     HALT ;;

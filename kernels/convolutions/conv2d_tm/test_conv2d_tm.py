@@ -65,7 +65,9 @@ def expected_cycles(p):
     ct_in, ct_out = _tiles(cin), _tiles(cout)
     h_out = (h_in + 2 * ph - kh) // sh + 1
     w_out = (w_in + 2 * pw - kw) // sw + 1
-    mode = act + 3 * residual
+    tail = cin > LANES and cin % LANES > 0  # bodies 6-11: kw = 1, a part-filled last x tile
+    assert not tail or kw == 1
+    mode = act + 3 * residual + 6 * tail
     pixels = 0
     rows = 0
     for ho in range(h_out):
@@ -77,7 +79,7 @@ def expected_cycles(p):
             wlo = wo * sw - pw
             kwmin, kwend = max(0, -wlo), min(kw, w_in - wlo)
             nkw, kwr = kwend - kwmin, kw - kwend
-            pixels += nkh * nkw * (cin + ct_in) + 2 * nkh + 5
+            pixels += nkh * nkw * (cin + ct_in) + (1 if tail else 2) * nkh + 5
             pixels += (khmin > 0) * (1 + khmin) + (kwmin > 0) * (1 + kwmin) + (kwr > 0) * (1 + kwr)
             pixels += (kwmin + kwr > 0) * (nkh - 1)
     return ct_out * (pixels + rows) + 3 * ct_out + 4 + mode
@@ -162,6 +164,8 @@ def test_the_residual_is_added(kernel, cases, run_case):
         "rect",
         "lanes",
         "single",
+        "tail_project",
+        "tail_k",
     ],
 )
 def test_cycles_follow_the_header_formula(kernel, cases, run_case, name):
@@ -225,6 +229,17 @@ def test_the_stem_is_a_gemm_over_im2col_patches(kernel, cases):
     w, b = PACK.split_wb(wb, p["cin"], p["kh"], p["kw"])
     want = conv2d(ins["x"], w, b, (p["sh"], p["sw"], p["ph"], p["pw"]))
     np.testing.assert_allclose(gemm.reshape(want.shape), want, rtol=1e-12, atol=1e-12)
+
+
+def test_a_tail_cin_is_one_call_cheaper_than_the_split():
+    """cin 144 = 128 + 16 in place (the tail bodies) against the 128 / 16
+    chained pair (the second call seeded with the first's y as r)."""
+    base = dict(cout=32, h_in=75, w_in=75, kh=1, kw=1, sh=1, sw=1, ph=0, pw=0, act=0)
+    whole = expected_cycles(dict(base, cin=144, residual=True))
+    split = expected_cycles(dict(base, cin=128, residual=False))
+    split += expected_cycles(dict(base, cin=16, residual=True))
+    assert whole == 75 * 75 * (144 + 2 + 6) + 75 * 3 + 3 + 4 + 3 + 6
+    assert whole < split
 
 
 def test_every_case_renders_one_program(kernel, cases):

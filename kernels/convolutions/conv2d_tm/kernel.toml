@@ -8,7 +8,7 @@ formats = ["fp32"]
 tables = "tables.py:tables"              # the clipped windows decide the walks
 
 [params]
-cin      = { type = "int", min = 1, max = 4096 }   # 1..128 or a multiple of 128 (cin_ok)
+cin      = { type = "int", min = 1, max = 4096 }   # 1..128, a multiple of 128, or any with kw = 1 (cin_ok)
 cout     = { type = "int", min = 1, max = 4096 }
 h_in     = { type = "int", min = 1, max = 1024 }
 w_in     = { type = "int", min = 1, max = 1024 }
@@ -28,7 +28,8 @@ h_out   = "(h_in + 2 * ph - kh) // sh + 1"
 w_out   = "(w_in + 2 * pw - kw) // sw + 1"
 pitch   = "w_in * ct_in"                                     # x rows a pixel row
 pad_ok  = "1 / (1 + max(0, ph - kh + 1) + max(0, pw - kw + 1))"   # refused (not whole) unless pad < k
-cin_ok  = "1 / (1 + min(max(0, cin - 128), cin % 128))"     # refused unless cin <= 128 or 128 | cin
+cin_ok  = "1 / (1 + min(max(0, cin - 128), cin % 128) * (kw - 1))"   # refused unless cin <= 128, 128 | cin or kw = 1
+tail    = "min(1, max(0, cin - 128)) * min(1, cin % 128)"   # a part-filled last x tile: bodies 6-11
 fits    = "1 / (1 + max(0, (kh + sh) * pitch - 32767) + max(0, kh * kw * cin + 1 - 32767))"   # 16-bit halves
 bs0     = "(h_in + ph - kh) * pitch"                         # row 0's bottom slack (may be < 0)
 lbl_p   = "halves((min(cin, 128) + 65534) % 65536, pitch)"  # LOW: lanes - 2 (inner bound); HIGH: pitch
@@ -38,9 +39,9 @@ start   = "halves((65536 - ph * pitch) % 65536, (65536 - pw * ct_in) % 65536)"  
 xbl_ct  = "halves((((w_out - 1) * sw - pw) * ct_in + 65536) % 65536, ct_out)"   # LOW: last xb; HIGH: ct_out
 wblk    = "halves(kh * kw * cin + 1, kw * cin)"              # LOW: WB (a tile's block); HIGH: kernel row
 cinct   = "halves(cin, ct_in)"                               # LOW: weight rows a tap; HIGH: x rows a pixel
-pm1     = "pitch - 1"
-mode_nr = "halves(ds(128), act)"                             # LOW: every lane; HIGH: the copy
-mode_r  = "halves(ds(128), act + 3)"
+pm1     = "halves(pitch - 1, (cin % 128 + 65534) % 65536)"   # LOW: pitch - 1; HIGH: tail lanes - 2
+mode_nr = "halves(ds(128), act + 6 * tail)"                             # LOW: every lane; HIGH: the copy
+mode_r  = "halves(ds(128), act + 3 + 6 * tail)"
 
 [inputs.x]
 shape = ["h_in", "w_in", "cin"]          # row (h * w_in + w) * ct_in + it, zero past cin
@@ -230,6 +231,28 @@ h_in = 1
 w_in = 1
 kh = 1
 kw = 1
+generator = "gen.py:fan_in"
+
+[cases.tail_project]                     # EfficientNet project 1x1: cin 144 = 128 + a 16-channel tail tile, + skip
+cin = 144
+cout = 32
+h_in = 3
+w_in = 3
+kh = 1
+kw = 1
+residual = true
+generator = "gen.py:fan_in"
+
+[cases.tail_k]                           # the tail with kh = 3 x kw = 1 (top / bottom clip), stride 2, 3 tiles, 2 output tiles
+cin = [129, 300]
+cout = 130
+h_in = 4
+w_in = 2
+kh = 3
+kw = 1
+sh = 2
+ph = 1
+act = 2
 generator = "gen.py:fan_in"
 
 [benchmark]

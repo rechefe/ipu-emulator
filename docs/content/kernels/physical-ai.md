@@ -1053,7 +1053,8 @@ short sequences (49 or 17 keys fill under half of one 128-lane tile).
 The 2-D lift of `conv1d_tm`, pixel-major, channels in the lanes (the
 token-major layout, so the output feeds `layernorm_rows`, `gemm_tm` and the
 attention kernels with no layout kernel). Kernel 1..7 (rectangular), stride
-1..4, `ph < kh`, `pw < kw`, `cin` 1..128 or a multiple of 128, `cout` any,
+1..4, `ph < kh`, `pw < kw`, `cin` 1..128, a multiple of 128, or any with
+`kw = 1` (a part-filled last input tile, EfficientNet's 1x1 convs), `cout` any,
 `act` none / ReLU / SiLU, optional residual seed. Image edges are clipped at run
 time: no padded copy, no wasted MULT. Eval-mode BatchNorm folds into `w` and
 `b` on the host (`pack.fold_batchnorm`).
@@ -1181,7 +1182,8 @@ depthwise layers of EfficientNet-B3 (300x300) 10% to 45%: 10% at 40 channels,
 - **Short or awkward attention.** GR00T's DiT (49 tokens, `head_dim` 48) 33%
   and CogACT DiT-S 12% are key-lane fill; DINOv2 (261 keys) 64%, SpatialVLA
   76%, Llama-2 prefill 70%.
-- **`conv2d_tm` bounds.** `cin` must be at most 128 or a multiple of 128; the
+- **`conv2d_tm` bounds.** `cin` must be at most 128 or a multiple of 128 unless
+  `kw = 1` (the tail tile then costs no padded MAC); the
   kernel refuses `pad >= k` and any shape where `(kh + sh) * pitch` or
   `kh kw cin + 1` overflows the 16-bit halves.
 - **`rmsnorm_heads_tm` is `head_dim` 64 only**, and `rnn_cell_tm`'s gate rows
