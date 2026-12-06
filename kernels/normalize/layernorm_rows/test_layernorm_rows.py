@@ -29,13 +29,21 @@ def _tiles(n):
     return -(-n // LANES)
 
 
-def layernorm(x, gamma, beta, eps, relu=0):
-    """float64 LayerNorm over the last axis (biased variance), then relu."""
+def _mish(y):
+    return y * np.tanh(np.logaddexp(0.0, y))
+
+
+ACTS = (lambda y: y, lambda y: np.maximum(y, 0.0), _mish, lambda y: y / (1.0 + np.exp(-y)))
+
+
+def layernorm(x, gamma, beta, eps, act=0):
+    """float64 LayerNorm over the last axis (biased variance), then act
+    (0 none, 1 relu, 2 mish, 3 silu)."""
     x = np.asarray(x, dtype=np.float64)
     mu = x.mean(axis=1, keepdims=True)
     var = ((x - mu) ** 2).mean(axis=1, keepdims=True)
     y = (x - mu) / np.sqrt(var + eps) * gamma + beta
-    return np.maximum(y, 0.0) if relu else y
+    return ACTS[act](y)
 
 
 def check_not_degenerate(actual, x, gamma, beta, eps):
@@ -129,7 +137,38 @@ def test_relu_zeroes_exactly_the_negative_outputs(kernel, cases, run_case):
 
 
 @pytest.mark.parametrize(
-    "name", ["default", "siglip", "widths", "tiles", "wide", "widest", "relu", "constant"]
+    "name", ["acts[features=64,act=2]", "acts[features=300,act=3]", "tdmpc2", "hpt"]
+)
+def test_mish_and_silu_match_the_float64_reference(kernel, cases, run_case, name):
+    """The EXACT stores apply the act named, on the normalized value: a
+    float64 LN then mish / silu, and the data reaches the negative lobe."""
+    case, plan, ins = _case(kernel, cases, name)
+    result = run_case(case, FP32)
+    assert result.passed, result.describe()
+    p = plan.params
+    pre = layernorm(ins["x"], ins["gamma"], ins["beta"], p["eps"])
+    assert 0.2 < (pre < 0).mean() < 0.8
+    y = np.asarray(result.outputs["y"])
+    np.testing.assert_allclose(y, ACTS[p["act"]](pre), rtol=1e-4, atol=1e-5)
+    for other in {0, 1, 2, 3} - {p["act"]}:
+        assert not np.allclose(y, ACTS[other](pre), rtol=1e-3, atol=1e-3), other
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "default",
+        "siglip",
+        "widths",
+        "tiles",
+        "wide",
+        "widest",
+        "relu",
+        "constant",
+        "acts",
+        "tdmpc2",
+        "hpt",
+    ],
 )
 def test_cycles_follow_the_header_formula(kernel, cases, run_case, name):
     for case in [c for c in cases if c.name.split("[")[0] == name]:
@@ -141,10 +180,12 @@ def test_cycles_follow_the_header_formula(kernel, cases, run_case, name):
 
 
 @pytest.mark.parametrize(
-    ("batch", "features", "cycles"), [(2, 4608, 554), (1, 28672, 1803), (1, 32768, 2059)]
+    ("batch", "features", "cycles"),
+    [(2, 4608, 554), (1, 28672, 1803), (1, 32768, 2059), (512, 512, 15884)],
 )
 def test_the_wide_model_widths_cost_what_the_formula_says(batch, features, cycles):
-    """GR00T N1.5's LN(4608), OpenVLA-OFT's LN(28672) and the declared max,
+    """GR00T N1.5's LN(4608), OpenVLA-OFT's LN(28672), the declared max and
+    TD-MPC2's LN(512) -> Mish over 512 tokens (every act costs the same),
     pinned by hand so a formula edit cannot move them silently."""
     assert expected_cycles(batch, features) == cycles
 

@@ -39,7 +39,7 @@ def projection(seed, inp, out):
     return nn.Sequential(linear, norm).float().double()
 
 
-def run_projection(feature, module, relu=0):
+def run_projection(feature, module, act=0):
     """The two-step chain on ``feature`` ([batch, in]); returns y [batch, out],
     the y rows as they lie in XMEM, and each step's cycles."""
     batch, inp = feature.shape
@@ -58,7 +58,7 @@ def run_projection(feature, module, relu=0):
     assert first.result.passed, first.result.describe()
     second = chain.run(
         ln,
-        {"batch": batch, "features": out, "eps": norm.eps, "relu": relu},
+        {"batch": batch, "features": out, "eps": norm.eps, "act": act},
         {"x": first.resident["y"], "gamma": f32(norm.weight), "beta": f32(norm.bias)},
         check=True,
     )
@@ -91,8 +91,20 @@ def test_the_relu_option_matches_torch():
     rng = np.random.default_rng(7)
     feature = rng.uniform(0.0, 3.0, (2, 256)).astype(np.float32)
     module = projection(seed=7, inp=256, out=64)
-    y, _, _ = run_projection(feature, module, relu=1)
+    y, _, _ = run_projection(feature, module, act=1)
     with torch.no_grad():
         want = torch.relu(module(torch.from_numpy(feature).double())).numpy()
     np.testing.assert_allclose(y, want, rtol=1e-4, atol=1e-5)
     assert 0.2 < (want == 0).mean() < 0.8
+
+
+def test_the_mish_option_matches_torch():
+    """TD-MPC2's block: Linear -> LayerNorm -> Mish (act 2)."""
+    rng = np.random.default_rng(11)
+    feature = rng.uniform(0.0, 3.0, (2, 256)).astype(np.float32)
+    module = projection(seed=11, inp=256, out=200)
+    y, _, _ = run_projection(feature, module, act=2)
+    with torch.no_grad():
+        want = torch.nn.functional.mish(module(torch.from_numpy(feature).double())).numpy()
+    np.testing.assert_allclose(y, want, rtol=1e-4, atol=1e-5)
+    assert (want < 0).mean() > 0.2, "the data must reach mish's negative lobe"

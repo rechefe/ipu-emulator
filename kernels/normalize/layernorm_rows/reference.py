@@ -9,11 +9,11 @@ def reference(
     *,
     features: int,
     eps: float,
-    relu: int,
+    act: int,
     **_params: object,
 ) -> dict[str, torch.Tensor]:
     """torch ``LayerNorm(features)`` over the last axis of ``x [batch, features]``
-    (biased variance, eps inside the rsqrt), then relu when ``relu`` is 1, in
-    float64."""
+    (biased variance, eps inside the rsqrt), then ``act`` (0 none, 1 relu,
+    2 mish, 3 silu), in float64."""
     y = F.layer_norm(x, (features,), gamma, beta, eps)
-    return {"y": F.relu(y) if relu else y}
+    return {"y": (lambda v: v, F.relu, F.mish, F.silu)[act](y)}

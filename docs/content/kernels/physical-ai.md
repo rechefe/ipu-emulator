@@ -917,11 +917,13 @@ Tolerance tiers: `FP32_LONG` for `pointnet_layer`, `EXACT` for `maxpool_points`.
 LayerNorm over the features, with the features in the lanes: `x` and `y` are
 `["batch", "features"]` (`T = ceil(features / 128)` rows a sample, row
 `b * T + j`), the layout `gemv_act` writes, so its output feeds this kernel in
-place. `y = (x - mu) * rsqrt(var + eps) * gamma + beta`, optionally through
-`relu` (a run-time choice). The variance is two-pass, `mean((x - mu)^2)`, not
-`E[x^2] - mu^2`; `eps * features` seeds the reduction and `sqrt(features)` is
-folded into `gamma` once a call. Stores use only `ACTIVATE.QUANTIZE`
-functions.
+place. `y = (x - mu) * rsqrt(var + eps) * gamma + beta`, then an
+activation `act` (CR14.H, a run-time choice: 0 none, 1 relu, 2 mish, 3 silu,
+the codes of `groupnorm_mish_tm`; TD-MPC2's LN -> Mish, HPT's LN -> SiLU). The
+variance is two-pass, `mean((x - mu)^2)`, not `E[x^2] - mu^2`; `eps * features`
+seeds the reduction and `sqrt(features)` is folded into `gamma` once a call.
+none / relu store through `ACTIVATE.QUANTIZE`; mish / silu through
+`ACTIVATE.EXACT` (emulator-only). `features` goes up to 32768.
 
 Cycles = `batch * (7T + 3) + T + 8` (one fewer at `T = 1`); the LOAD and MULT
 floors are both `7T + 2` a sample.
@@ -931,9 +933,12 @@ floors are both `7T + 2` a sample.
 | batch 2, features 64 | DP3 `final_projection` | 28 | 14.0 (setup-bound) |
 | batch 1024, features 768 | SigLIP-style token-major LN-768 | 46,094 | 45.0 |
 | batch 16, features 4096 | | 3,672 | 229.5 |
+| batch 512, features 512, mish | TD-MPC2 latent MLP | 15,884 | 31.0 |
+| batch 1, features 28672 | OpenVLA-OFT action head | 1,803 | |
 
 The chain test `kernels/normalize/test_layernorm_rows_chain.py` runs
-`gemv_act` into `layernorm_rows` against torch `Linear` + `LayerNorm`.
+`gemv_act` into `layernorm_rows` against torch `Linear` + `LayerNorm` (+ ReLU,
++ Mish).
 
 ## General kernels for other Physical-AI models
 

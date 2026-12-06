@@ -1,13 +1,14 @@
 # layernorm_rows: LayerNorm over the FEATURES, which ride the lanes, one
-# sample per row group (token-major), FP32, optional relu in the store.
-# y[b, f] = relu?((x[b, f] - mu_b) * rsqrt(var_b + eps) * gamma[f] + beta[f]),
+# sample per row group (token-major), FP32, an activation in the store.
+# y[b, f] = act((x[b, f] - mu_b) * rsqrt(var_b + eps) * gamma[f] + beta[f]),
 # mu_b / var_b the mean and biased variance of sample b's features (two
 # passes). DP3 obs_encoder final_projection on kernels/linear/gemv_act's y,
-# SigLIP-style LN-768 over tokens. One binary for every shape and both relu
-# values: every count is a CR, relu a run-time branch (layernorm_rows.asm).
+# SigLIP-style LN-768 over tokens; TD-MPC2 (LN -> Mish), HPT (LN -> SiLU).
+# One binary for every shape and act: every count is a CR, act a run-time
+# branch (layernorm_rows.asm).
 [kernel]
 op = "layernorm_rows"                    # x [batch, features]; layernorm takes [channels, tokens]
-formats = ["fp32"]                       # D and G go through memory: FP32 rows
+formats = ["fp32"]                       # D and G go through memory: FP32 rows; ACTIVATE.EXACT mish / silu
 
 [params]
 batch    = { type = "int", min = 1 }                 # samples (tokens), one row group each
@@ -15,14 +16,14 @@ features = { type = "int", min = 1, max = 32768 }    # the normalized axis, in t
                                                      # count is a whole CR (tiles <= 256), only the
                                                      # tail DS rides a half: no packing bound below 32768
 eps      = { type = "float", min = 0.0, default = 1e-5 }
-relu     = { type = "int", choices = [0, 1], default = 0 }
+act      = { type = "int", choices = [0, 1, 2, 3], default = 0 }   # 0 none, 1 relu, 2 mish, 3 silu (groupnorm_mish_tm's)
 
 [derived]
 tiles     = "ceil(features / 128)"
 tm1       = "tiles - 1"
 tm2       = "tiles - 2"                  # the tile loops' bound (body x (tiles - 1) + last)
 bm1       = "batch - 1"
-tail_relu = "halves(ds(features - 128 * (tiles - 1)), relu)"   # LOW: the last tile's lanes; HIGH: relu
+tail_act  = "halves(ds(features - 128 * (tiles - 1)), act)"    # LOW: the last tile's lanes; HIGH: act
 ds_qf     = "halves(ds(128), case_qf)"   # LOW: every lane; HIGH: QF (FP32 ignores it)
 
 [inputs.x]
@@ -66,7 +67,7 @@ tiles     = "CR10"
 tm1       = "CR11"
 tm2       = "CR12"
 bm1       = "CR13"
-tail_relu = "CR14"
+tail_act  = "CR14"
 ds_qf     = "CR15"
 
 # x and y are streamed sample by sample, each sample's T rows read again
@@ -129,7 +130,32 @@ generator = "gen.py:offset"
 [cases.relu]                             # the relu copy of the V-M-Y block
 batch = [1, 4]
 features = [64, 129, 768]
-relu = 1
+act = 1
+generator = "gen.py:offset"
+
+[cases.acts]                             # mish / silu copies: T = 1 (dg1 dispatch), 2, 3 tiles
+batch = 3
+features = [64, 256, 300]
+act = [2, 3]
+generator = "gen.py:offset"
+
+[cases.tdmpc2]                           # TD-MPC2 Linear -> LN(512) -> Mish, 512 tokens scaled to 8
+batch = 8
+features = 512
+act = 2
+generator = "gen.py:offset"
+
+[cases.tdmpc2_512]                       # the whole 512 x 512
+batch = 512
+features = 512
+act = 2
+generator = "gen.py:offset"
+tier = "nightly"
+
+[cases.hpt]                              # HPT policy head LN -> SiLU (width 256)
+batch = 4
+features = 256
+act = 3
 generator = "gen.py:offset"
 
 [cases.constant]                         # var = 0: rsqrt(eps), y = beta
