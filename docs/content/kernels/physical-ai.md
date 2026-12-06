@@ -1194,8 +1194,8 @@ depthwise layers of EfficientNet-B3 (300x300) 10% to 45%: 10% at 40 channels,
 ### Whole-model tables
 
 Cycles from each kernel's pinned formula (`expected_cycles`), utilization =
-MACs / (128 cycles), 1 GHz. Host work (im2col, embeddings, masks, scheduler
-updates) is not counted.
+MACs / (128 cycles), 1 GHz. Host work (im2col, embeddings, masks, the scheduler's
+coefficients) is not counted.
 
 | Model | Stage | Cycles | % of SOL |
 |---|---|--:|--:|
@@ -1205,16 +1205,18 @@ updates) is not counted.
 | | **total: 0.058 inferences/s, 2.9 actions/s** | **17,316M** | **98.8** |
 | pi0.5 | prefix 968 tokens, adaRMS expert (50 tokens) | 19,847M | 98.9 |
 | Diffusion Policy (robomimic, 2 cameras, crop 76) | ResNet-18/GN encoder per image | 1.80M | 84.8 |
-| | ConditionalUnet1D [512, 1024, 2048], per step | 7.10M | 98.9 |
-| | **total, 100 DDPM steps: 1.40 inferences/s** | **716.8M** | **98.7** |
+| | ConditionalUnet1D [512, 1024, 2048], per step (incl. 12 ResBlock residual adds, DDPM update) | 7.10M | 98.8 |
+| | **total, 100 DDPM steps: 1.40 inferences/s** | **717.0M** | **98.7** |
 | | total, 10 DDIM steps: 12.8 inferences/s | 78.2M | 97.6 |
-| Diffusion Policy (Push-T, 1 camera, crop 84) | 100 steps: 1.41 inferences/s; 10 steps: 13.3 inferences/s | 710.6M; 75.1M | 98.8; 98.0 |
+| Diffusion Policy (Push-T, 1 camera, crop 84) | 100 steps: 1.41 inferences/s; 10 steps: 13.3 inferences/s | 710.7M; 75.1M | 98.7; 98.0 |
 
 pi0's time is the Gemma-2B prefix (76%), mostly its GeGLU MLP; Diffusion
 Policy's is the UNet (99%). The ResNet-18 stem pool, layer1 GroupNorm and
 the block-exit add + ReLU, the spatial softmax and pi0's Euler update
 (`gated_residual_rows`, gate = dt, 104 cycles a step) all run on kernels now.
-Ops without a kernel: pi0.5's adaRMS scale/shift/gate split (assumed free
-tile addressing), the UNet's residual add after each ResBlock (not costed),
-Diffusion Policy's DDPM/DDIM scheduler update, and the host work above
-(im2col, embeddings, masks, time embedding).
+Diffusion Policy's ResBlock exit add (`gated_residual_rows`, gate 1: 1,428
+cycles a step for the 12 blocks; `conv1d_tm` has no residual seed) and
+scheduler update (`scale` 82 + `gated_residual_rows` 36 = 118 cycles for DDIM,
++36 for DDPM's noise term) are costed too. Ops without a kernel: pi0.5's
+adaRMS scale/shift/gate split (assumed free tile addressing) and the host work
+above (im2col, embeddings, masks, time embedding, scheduler coefficients).
