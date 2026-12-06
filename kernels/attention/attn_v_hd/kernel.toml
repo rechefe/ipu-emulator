@@ -14,10 +14,12 @@ kv_heads = { type = "int", min = 1, max = 64 }
 head_dim = { type = "int", choices = [48, 64, 72, 96, 128, 256], default = 64 }
 lq       = { type = "int", min = 1, max = 2048 }
 lk       = { type = "int", min = 1, max = 8192 }
+kv_tiles = { type = "int", min = 0, max = 64, default = 0 }   # V^T row tiles Ts (0: ceil(lk / 128)): a call over the first lk keys of a longer layout
 
 [derived]
 group   = "heads / kv_heads"
 ktiles  = "ceil(lk / 128)"
+kts     = "max(kv_tiles, ktiles)"          # Ts: V^T's key tiles
 np      = "ceil(lq / 2)"
 w       = "min(head_dim, 128)"             # channels a virtual head
 ncb     = "head_dim / w"                   # virtual heads a head (2 at 256)
@@ -26,12 +28,12 @@ nbh     = "ceil(np / 64)"                  # rv rows a head
 stlast  = "hv * lq - 1"
 tl      = "halves(ktiles - 1, lq)"
 wb      = "halves(w - 1, w - 4)"
-dt      = "halves(head_dim * ktiles, ktiles)"
+dt      = "halves(head_dim * kts, kts)"
 tg      = "halves(2 * ktiles, group)"
-wn      = "halves(w * ktiles, ncb)"
+wn      = "halves(w * kts, ncb)"
 hstride = "2 * np * ktiles"
 nt      = "halves(nbh, hv)"
-ds_qf   = "ds(128)"
+ds_qf   = "halves(ds(128), kts - ktiles)"
 
 [inputs.e]
 shape = ["heads * np * ktiles * 2", 128]   # attn_softmax_tm's numerators, pair-interleaved
@@ -40,7 +42,7 @@ shape = ["heads * np * ktiles * 2", 128]   # attn_softmax_tm's numerators, pair-
 shape = ["heads * nbh", 128]               # row h * nbh + i // 128, lane i % 128
 
 [inputs.v]
-shape = ["kv_heads * head_dim", "lk"]      # row (head_dim g + c) * ktiles + kt
+shape = ["kv_heads * head_dim", "max(lk, 128 * kv_tiles)"]   # row (head_dim g + c) * Ts + kt
 
 [outputs.o]
 shape = ["lq", "heads * head_dim"]         # row i * ceil(heads head_dim / 128) + j
@@ -106,6 +108,15 @@ kv_heads = 3
 head_dim = 128
 lq = 1
 lk = 300
+generator = "gen.py:pv"
+
+[cases.kv_tiles]                           # one query block: 2 of 4 V^T tiles, GQA, both halves of a 256 head
+heads = 4
+kv_heads = 2
+head_dim = [72, 256]
+lq = 3
+lk = 200
+kv_tiles = 4
 generator = "gen.py:pv"
 
 [cases.many_queries]                       # 130 queries: two rv rows a head

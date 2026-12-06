@@ -39,14 +39,21 @@
     Cycles (pinned by test_attn_v_hd.py) ~ hv lq ((w + 1) T + 3) + lq (3 hv
     + 2 to + 5) + small constants. Floor: w MACs per (head, query, tile).
 
+    Key-tile ranges (kv_tiles): V^T may be laid out for Ts = kv_tiles >= T
+    tiles (the whole sequence) while a call sums only its first T (lk keys):
+    one call per query block of a structured mask (attn_scores_hd), the
+    tiles past the block's last allowed key never touched. Ts - T is added
+    to the step back at a unit's last tile; Ts = T is the dense layout (same
+    words, same cycles).
+
     ABI: e CR2, v CR3, o CR4, st CR5, rv CR6, stlast = hv lq - 1 CR7 (hv =
     heads ncb virtual heads), CR8 = (T - 1 | lq), CR9 = (w - 1 | w - 4),
-    CR10 = (D T | T), CR11 = (2 T | group), CR12 = (w T | ncb), hstride = 2
-    np T CR13, CR14 = (nbh | hv), CR15 = ds(128).
+    CR10 = (D Ts | Ts), CR11 = (2 T | group), CR12 = (w Ts | ncb), hstride =
+    2 np T CR13, CR14 = (nbh | hv), CR15 = (ds(128) | Ts - T).
 ========================================================================== -#}
 {%- set DS = "CR15.L" %}
 {%- set QF = "CR15.L" %}
-{%- set HEADS = "CR15.H" %}
+{%- set DTS = "CR15.H" %}
 {%- set TM1 = cr.tl ~ ".L" %}
 {%- set LQ = cr.tl ~ ".H" %}
 {%- set WM1 = cr.wb ~ ".L" %}
@@ -121,13 +128,14 @@
 
 # -- pass 1 over the virtual heads v (D = 256: two of 128 channels a head;
 # else one): steps 1 - (w - 1) T to the next tile, 1 - w T back to the unit's
-# first V^T row; the first V^T row.
+# first V^T row; the first V^T row; Ts - T more on the step back (V^T laid
+# out for Ts tiles).
     SET {{ ZERO }} CR0 ; SET {{ KS }} CR0 ; SET {{ vp }} CR0 ;;
     INC {{ KS }} 128 ; SUB {{ sl }} {{ ZERO }} {{ WT }} ;;
     INC {{ sl }} 1 ;;
     ADD {{ skt }} {{ sl }} {{ TS }} ; SET {{ hb }} CR0 ; SUB {{ sp }} {{ ZERO }} CR1 ;
     LD.MULT.CYCLIC {{ vp }} {{ cr.v }} {{ ZERO }} ;;
-    SET {{ pos }} CR0 ; SET {{ vpar }} CR0 ;;
+    SET {{ pos }} CR0 ; SET {{ vpar }} CR0 ; ADD {{ sl }} {{ sl }} {{ DTS }} ;;
 head:
     ADD {{ pp }} {{ hb }} CR1 ; SET {{ ti }} CR0 ; SET {{ ost }} {{ T2 }} ;;
     SUB {{ pp }} {{ pp }} {{ T2 }} ; DEC {{ ost }} 1 ;;

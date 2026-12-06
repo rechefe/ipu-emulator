@@ -17,29 +17,33 @@ lk          = { type = "int", min = 1, max = 8192 }
 q_tiles     = { type = "int", min = 0, max = 128, default = 0 }   # q row tiles a token (0: ceil(heads head_dim / 128))
 masked      = { type = "bool", default = true }
 softcap_inv = { type = "float", default = 0.0 }         # 1 / cap (Gemma-2: 0.02), 0 = no softcap
+kv_tiles    = { type = "int", min = 0, max = 64, default = 0 }    # K^T / mask row tiles Ts (0: ceil(lk / 128)): a call over the first lk keys of a longer layout
 mask_kind   = { type = "str", choices = ["prefix", "self", "cross", "random", "causal", "prefix_lm"], default = "random" }   # generator only
 
 [derived]
 group  = "heads / kv_heads"
 ktiles = "ceil(lk / 128)"
+kts    = "max(kv_tiles, ktiles)"          # Ts: the layout's key tiles
 np     = "ceil(lq / 2)"
 tq     = "max(q_tiles, ceil(heads * head_dim / 128))"
 tl     = "halves(ktiles - 1, lq)"
 dq     = "halves(head_dim - 1, tq - 1)"
-dt     = "halves(head_dim * ktiles, ktiles)"
+dt     = "halves(head_dim * kts, kts)"
 tg     = "halves(2 * ktiles, group)"
 qrew   = "lq * tq"
 slast  = "2 * heads * np * ktiles - 1"
 ds_qf  = "halves(ds(128), 2 * np)"
+mk     = "halves(1 + kts - ktiles, kts - ktiles)"   # LOW: masked (non-zero), the mask step at a last tile; HIGH: Ts - T
+mk_u   = "halves(0, kts - ktiles)"
 
 [inputs.q]
 shape = ["lq", "128 * tq"]               # row i * tq + j, heads at stride head_dim
 
 [inputs.k]
-shape = ["kv_heads * head_dim", "lk"]    # row (head_dim g + c) * ktiles + kt (gemm_tm cm_out)
+shape = ["kv_heads * head_dim", "max(lk, 128 * kv_tiles)"]    # row (head_dim g + c) * Ts + kt (gemm_tm cm_out)
 
 [inputs.m]
-shape = ["lq", "lk"]                     # row i * ktiles + kt: 0 or -1e30
+shape = ["lq", "max(lk, 128 * kv_tiles)"] # row i * Ts + kt: 0 or -1e30
 when = "masked"
 
 [outputs.s]
@@ -65,7 +69,8 @@ dt          = "CR9"
 tg          = "CR10"
 qrew        = "CR11"
 slast       = "CR12"
-masked      = "CR13"
+mk          = { register = "CR13", when = "masked" }
+mk_u        = { register = "CR13", when = "not masked" }
 softcap_inv = "CR14"
 ds_qf       = "CR15"
 
@@ -136,6 +141,28 @@ head_dim = 64
 lq = 2
 lk = 4374
 mask_kind = "cross"
+generator = "gen.py:qkm"
+
+[cases.kv_tiles]                         # one query block of a block-causal mask: 2 of 4 key tiles, GQA 2, odd lq
+heads = 4
+kv_heads = 2
+head_dim = [64, 72]
+lq = 3
+lk = 200
+kv_tiles = 4
+mask_kind = "causal"
+masked = [true, false]
+generator = "gen.py:qkm"
+
+[cases.kv_tiles_softcap]                 # the same with a softcap (the post-pass's mask rows at stride Ts)
+heads = 2
+kv_heads = 1
+head_dim = 64
+lq = 3
+lk = 140
+kv_tiles = 3
+softcap_inv = 0.019999999552965164
+mask_kind = "causal"
 generator = "gen.py:qkm"
 
 [cases.fused_q]                          # q as a slice of a wider fused row

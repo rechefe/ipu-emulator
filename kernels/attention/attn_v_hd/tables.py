@@ -29,11 +29,12 @@ def walk(p):  # noqa: C901 -- replays the program's loop nest
     w = min(d, 128)
     ncb = d // w
     hv, nbh = heads * ncb, -(-npq // 64)
+    ts = max(p.get("kv_tiles", 0), t)  # V^T's layout tiles
     to = -(-heads * d // 128)
 
     def vb(v):
         h = v // ncb
-        return (h // group) * d * t + (v % ncb) * 128 * t
+        return (h // group) * d * ts + (v % ncb) * 128 * ts
 
     e_rows, v_rows, st_rows, rv_rows = [], [vb(0)], [], []
     for v in range(hv):
@@ -42,15 +43,15 @@ def walk(p):  # noqa: C901 -- replays the program's loop nest
             pp = ((h * npq + i // 2) * t) * 2 + i % 2
             for kt in range(t):
                 e_rows.append(pp + 2 * kt)
-                v_rows += [vb(v) + c * t + kt for c in range(1, w)]
+                v_rows += [vb(v) + c * ts + kt for c in range(1, w)]
                 v_rows.append(vb(v) + kt + 1 if kt + 1 < t else vb(v))
             st_rows.append(v * lq + i)
         if v + 1 < hv:
             v_rows.append(vb(v + 1))
         else:
-            nxt = vb(v) + (-128 * t if ncb == 2 else 0)
+            nxt = vb(v) + (-128 * ts if ncb == 2 else 0)
             if (h % group) == group - 1:
-                nxt += d * t
+                nxt += d * ts
             v_rows.append(nxt)
     st_rows += [hv * lq, hv * lq, hv * lq]
     o_rows = list(range(lq * to))
@@ -68,7 +69,7 @@ def tables(plan):
     heads, kv, d, lk = p["heads"], p["kv_heads"], p["head_dim"], p["lk"]
     npq = -(-p["lq"] // 2)
     t = -(-lk // 128)
-    v_size, rv_size = kv * d * t, heads * -(-npq // 64)
+    v_size, rv_size = kv * d * max(p.get("kv_tiles", 0), t), heads * -(-npq // 64)
     return {
         "e": declare(e_rows),
         "v": declare(v_rows, max(0, max(v_rows) + 1 - v_size)),

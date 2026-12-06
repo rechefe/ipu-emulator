@@ -78,15 +78,33 @@ def _f32(x):
     return np.asarray(x, np.float32).astype(np.float64)
 
 
+def strided(x: np.ndarray, plan, rng, past) -> np.ndarray:
+    """kv_tiles: ``x [rows, lk]`` in a layout of Ts = kv_tiles key tiles: the
+    last computed tile's lanes past lk 0 (as the dense layout), the tiles
+    the call never reads filled with ``past`` values."""
+    p = plan.params
+    lk, ts = p["lk"], p.get("kv_tiles", 0)
+    if ts * LANES <= lk:
+        return x
+    out = np.zeros((x.shape[0], ts * LANES))
+    out[:, :lk] = x
+    out[:, tiles(lk) * LANES :] = past(rng, (x.shape[0], (ts - tiles(lk)) * LANES))
+    return out
+
+
+def _junk(rng, shape):
+    return rng.uniform(-50.0, 50.0, size=shape)
+
+
 def qkm(plan, rng):
     """attn_scores_hd's inputs: q, k (channel-major), the mask (when masked)."""
     p, d = plan.params, plan.derived
     heads, kv, hd, lq, lk = p["heads"], p["kv_heads"], p["head_dim"], p["lq"], p["lk"]
     q = rng.uniform(-1.0, 1.0, size=(lq, heads * hd))
     k = rng.uniform(-1.0, 1.0, size=(lk, kv * hd))
-    out = {"q": _f32(q_rows(q, d["tq"])), "k": _f32(to_cm(k))}
+    out = {"q": _f32(q_rows(q, d["tq"])), "k": _f32(strided(to_cm(k), plan, rng, _junk))}
     if p["masked"]:
-        out["m"] = mask_bias(allowed(p["mask_kind"], lq, lk, rng))
+        out["m"] = strided(mask_bias(allowed(p["mask_kind"], lq, lk, rng)), plan, rng, _junk)
     return out
 
 
@@ -98,4 +116,5 @@ def pv(plan, rng):
     n2 = 2 * (-(-lq // 2))
     w = _f32(rng.uniform(0.01, 1.0, size=(heads, n2, lk)))
     v = rng.uniform(-1.0, 1.0, size=(lk, kv * hd))
-    return {"e": _f32(to_pairs(w)), "rv": _f32(rv_rows(w.sum(axis=-1))), "v": _f32(to_cm(v))}
+    vt = strided(to_cm(v), plan, rng, _junk)
+    return {"e": _f32(to_pairs(w)), "rv": _f32(rv_rows(w.sum(axis=-1))), "v": _f32(vt)}

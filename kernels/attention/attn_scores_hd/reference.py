@@ -13,6 +13,7 @@ def reference(
     sci = p["softcap_inv"]
     t, npairs = -(-lk // LANES), -(-lq // 2)
     qh = q[:, : heads * d].reshape(lq, heads, d).permute(1, 0, 2)
+    k, m = k[:, :lk], (m[:, :lk] if m is not None else None)  # kv_tiles: the first lk keys
     kh = k.reshape(kv, d, lk).repeat_interleave(heads // kv, dim=0)
     s = qh @ kh  # [h, lq, lk]
     if sci:

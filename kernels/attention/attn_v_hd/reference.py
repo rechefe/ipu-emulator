@@ -12,6 +12,6 @@ def reference(e: torch.Tensor, rv: torch.Tensor, v: torch.Tensor, **p) -> dict[s
     eh = e.reshape(heads, npairs, t, 2, LANES).permute(0, 1, 3, 2, 4).reshape(heads, 2 * npairs, -1)
     eh = eh[:, :lq, :lk]
     r = rv.reshape(heads, -1)[:, :lq]
-    vh = v.reshape(kv, d, lk).repeat_interleave(heads // kv, dim=0)
+    vh = v[:, :lk].reshape(kv, d, lk).repeat_interleave(heads // kv, dim=0)
     o = torch.einsum("hik,hck->ihc", eh, vh) * r.T[:, :, None]
     return {"o": o.reshape(lq, heads * d)}

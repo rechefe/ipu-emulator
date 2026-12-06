@@ -33,10 +33,20 @@
     masked)) + lq tq (softcap) + per head ~12. Floor: D MACs per (unit,
     tile); lane use lk / (128 T).
 
+    Key-tile ranges (kv_tiles, the host's per-query-block table): K^T and the
+    mask may be laid out for Ts = kv_tiles >= T tiles (the whole sequence)
+    while a call computes only its first T (lk keys): one call per query
+    block of a structured mask (block-causal, causal), q / m / s / the
+    softmax / P V of the block, keys past the block's last allowed tile never
+    touched. Ts - T is added to the token step of K (sun) and to the mask
+    pointer at each token's last tile; Ts = T is the dense layout (same
+    words, same cycles).
+
     ABI: q CR2, k CR3, m CR4 (or no_mask), s CR5, qs CR6, CR7 = (T - 1 | lq),
-    CR8 = (D - 1 | tq - 1), CR9 = (D T | T), CR10 = (2 T | group), qrew = lq
-    tq CR11, slast = 2 heads np T - 1 CR12, masked CR13, softcap_inv CR14,
-    CR15 = (ds(128) | 2 np).
+    CR8 = (D - 1 | tq - 1), CR9 = (D Ts | Ts), CR10 = (2 T | group), qrew = lq
+    tq CR11, slast = 2 heads np T - 1 CR12, CR13 = (masked: 1 + Ts - T, the
+    mask step at a token's last tile, else 0 | Ts - T),
+    softcap_inv CR14, CR15 = (ds(128) | 2 np).
 ========================================================================== -#}
 {%- set DS = "CR15.L" %}
 {%- set QF = "CR15.L" %}
@@ -51,6 +61,8 @@
 {%- set T2 = cr.tg ~ ".L" %}
 {%- set GRP = cr.tg ~ ".H" %}
 {%- set SCI = cr.softcap_inv %}
+{%- set MSKD = "CR13.L" %}
+{%- set DTS = "CR13.H" %}
 {%- set ZERO = "LR0" %}
 {%- set KS = "LR1" %}
 {%- set MS = "LR2" %}
@@ -70,10 +82,10 @@
 
 {#- One output row (D MACs). msk: mask seed word; fn: store activation;
     step: K step of the last word; x0 / x1 / xc: extra LR ops; cond. -#}
-{%- macro row(name, msk, fn, step, x0, x1, xc, cond) %}
+{%- macro row(name, msk, fn, step, x0, x1, xc, cond, mstep="CR1") %}
 {{ name }}:
 {%- if msk %}
-    ADD {{ mp }} {{ mp }} CR1 ;
+    ADD {{ mp }} {{ mp }} {{ mstep }} ;
     LD.MULT.CYCLIC {{ mp }} {{ MASK }} {{ MS }} ;
     MULT.RC.VE {{ MS }} CR1 0 {{ ZERO }} {{ DS }} {{ QF }} ; ACC.ADD.FIRST ;;
 {%- endif %}
@@ -109,16 +121,16 @@
     LD.MULT R1 {{ qp }} {{ qt }} ;
     BZ {{ TM1 }} {{ t }}_l ;;
 {{ row(t ~ "_n", msk, fn, skt, "INC " ~ kt ~ " 1 ;", "", "", "BLT.S " ~ kt ~ " " ~ TM1 ~ " " ~ t ~ "_n") }}
-{{ row(t ~ "_l", msk, fn, sun, "INC " ~ ti ~ " 1 ;", "SET " ~ kt ~ " CR0 ;", "SUB " ~ ost ~ " " ~ ost ~ " " ~ T2 ~ " ;", "BLT.S " ~ ti ~ " " ~ LQ ~ " " ~ t ~ "_tok") }}
+{{ row(t ~ "_l", msk, fn, sun, "INC " ~ ti ~ " 1 ;", "SET " ~ kt ~ " CR0 ;", "SUB " ~ ost ~ " " ~ ost ~ " " ~ T2 ~ " ;", "BLT.S " ~ ti ~ " " ~ LQ ~ " " ~ t ~ "_tok", MSKD) }}
     B head_end ;;
 {%- endmacro %}
 
-# -- prologue: constants, K steps (to the next tile 1 - (D - 1) T, to the next token 1 - D T).
+# -- prologue: constants, K steps (to the next tile 1 - (D - 1) Ts, to the next token 1 - (D - 1) Ts - T + 1).
     SET {{ ZERO }} CR0 ; SET {{ KS }} CR0 ; SET {{ MS }} CR0 ;;
     INC {{ KS }} 128 ; INC {{ MS }} 128 ; SUB {{ sun }} {{ ZERO }} {{ DT }} ;;
     INC {{ MS }} 128 ; INC {{ sun }} 1 ; SET {{ kp }} CR0 ;;
     ADD {{ skt }} {{ sun }} {{ TS }} ; SET {{ pos }} CR0 ; SET {{ off }} CR0 ;;
-    SUB {{ op }} {{ ZERO }} CR1 ; SUB {{ qp }} {{ ZERO }} {{ TQM1 }} ;
+    SUB {{ op }} {{ ZERO }} CR1 ; SUB {{ qp }} {{ ZERO }} {{ TQM1 }} ; ADD {{ sun }} {{ sun }} {{ DTS }} ;
     BZ {{ SCI }} head_start ;;
 # softcap pre-pass: qs = q / cap, one word a Q row (ti = row, mp = store row).
     SET {{ ti }} CR0 ; SUB {{ mp }} {{ ZERO }} CR1 ; SET {{ kt }} {{ cr.qrew }} ;
@@ -139,7 +151,7 @@ head_start:
     LD.MULT.CYCLIC {{ ti }} {{ MASK }} {{ MS }} ;;
     SUB {{ ost }} {{ ost }} CR1 ; SET {{ kt }} CR0 ;
     BNZ {{ SCI }} c_tok ;;
-    BZ {{ cr.masked }} u_tok ;;
+    BZ {{ MSKD }} u_tok ;;
 {{ tokens("m", true, cr.q, "identity") }}
 {{ tokens("u", false, cr.q, "identity") }}
 {{ tokens("c", false, cr.qs, "tanh") }}
@@ -167,9 +179,9 @@ heads_left:
     BLT.S {{ op }} {{ cr.slast }} head_start ;;
 
 # -- softcap with a mask: s += m / cap, 2 words a score row. Rows (h, p, kt, m)
-# read mask rows (2 p + m) T + kt: two pointers T apart (ti for m = 0, mp for 1).
+# read mask rows (2 p + m) Ts + kt: two pointers Ts apart (ti for m = 0, mp for 1).
     BZ {{ SCI }} done ;;
-    BZ {{ cr.masked }} done ;;
+    BZ {{ MSKD }} done ;;
     SET {{ op }} CR0 ; SET {{ ti }} CR0 ; SET {{ mp }} {{ TS }} ;
     LD.MULT.CYCLIC {{ op }} {{ cr.s }} {{ ZERO }} ;;
     SUB {{ ix }} {{ ZERO }} CR1 ; SET {{ kt }} CR0 ; SET {{ qp }} CR0 ;;
@@ -189,7 +201,7 @@ fix_pair:
     INC {{ ti }} 1 ; INC {{ mp }} 1 ;
     BLE.S {{ kt }} {{ TM1 }} fix_pair ;;
     ADD {{ ti }} {{ ti }} {{ TS }} ; ADD {{ mp }} {{ mp }} {{ TS }} ; SET {{ kt }} CR0 ;;
-    INC {{ qp }} 2 ;;
+    INC {{ qp }} 2 ; ADD {{ ti }} {{ ti }} {{ DTS }} ; ADD {{ mp }} {{ mp }} {{ DTS }} ;;
     BLT.S {{ qp }} {{ LQ2 }} fix_pair ;;
     SET {{ qp }} CR0 ; SET {{ ti }} CR0 ; SET {{ mp }} {{ TS }} ;
     BLT.S {{ ix }} {{ cr.slast }} fix_pair ;;

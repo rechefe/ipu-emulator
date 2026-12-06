@@ -26,6 +26,7 @@ declare = _split.declare
 def walk(p):  # noqa: C901, PLR0912 -- replays the program's loop nest
     heads, kv, d, lq, lk = p["heads"], p["kv_heads"], p["head_dim"], p["lq"], p["lk"]
     group, t, npq = heads // kv, -(-lk // 128), -(-lq // 2)
+    ts = max(p.get("kv_tiles", 0), t)  # the K^T / mask layout's key tiles
     tq = max(p["q_tiles"], -(-heads * d // 128))
     soft, masked = bool(p["softcap_inv"]), p["masked"]
     rows = {"q": [], "qs": [], "k": [], "m": [], "s": []}
@@ -35,7 +36,7 @@ def walk(p):  # noqa: C901, PLR0912 -- replays the program's loop nest
         rows["qs"] = list(range(lq * tq))
     mrow = 0
     for h in range(heads):
-        kb = (h // group) * d * t
+        kb = (h // group) * d * ts
         j0 = h * d // 128
         rows["k"].append(kb)
         rows["m"].append(0)
@@ -45,9 +46,9 @@ def walk(p):  # noqa: C901, PLR0912 -- replays the program's loop nest
             pp, m = divmod(i, 2)
             for kt in range(t):
                 if masked and not soft:
-                    mrow += 1
+                    mrow = i * ts + kt + 1 if kt + 1 < t else (i + 1) * ts
                     rows["m"].append(mrow)
-                rows["k"] += [kb + c * t + kt for c in range(1, d)]
+                rows["k"] += [kb + c * ts + kt for c in range(1, d)]
                 rows["k"].append(kb + kt + 1 if kt + 1 < t else kb)
                 rows["s"].append(((h * npq + pp) * t + kt) * 2 + m)
         if lq % 2:
@@ -60,7 +61,7 @@ def walk(p):  # noqa: C901, PLR0912 -- replays the program's loop nest
         for _h in range(heads):
             for pp in range(npq):
                 for kt in range(t):
-                    rows["m"] += [2 * pp * t + kt, (2 * pp + 1) * t + kt]
+                    rows["m"] += [2 * pp * ts + kt, (2 * pp + 1) * ts + kt]
     return rows
 
 
@@ -81,6 +82,6 @@ def tables(plan):
             out[name] = declare(rows[name], over)
     del q_past
     mname = "m" if p["masked"] else "no_mask"
-    msize = lq * t if p["masked"] else 1
+    msize = lq * max(p.get("kv_tiles", 0), t) if p["masked"] else 1
     out[mname] = declare(rows["m"], max(0, max(rows["m"]) + 1 - msize))
     return out
