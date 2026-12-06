@@ -1,6 +1,7 @@
 {#- ==========================================================================
     layernorm_rows.asm -- y = act(LayerNorm over the features in the lanes), FP32;
-    act 0 none, 1 relu, 2 mish (TD-MPC2), 3 silu (HPT)
+    act 0 none, 1 relu, 2 mish (TD-MPC2), 3 silu (HPT), 4 gelu (exact erf
+    GELU, error 0 vs erf: ACTIVATE.EXACT gelu, not an approximation)
 
     One sample per row group, features in the lanes (token-major: DP3's
     obs_encoder final_projection on kernels/linear/gemv_act's y, SigLIP-style
@@ -20,10 +21,11 @@
     One binary for every shape and act: tiles, tiles - 1, tiles - 2, batch -
     1 and the tail's DS are CRs, act is a run-time branch (four copies of the
     V-M-Y block, one per store function). The dispatch rides branch slots DG
-    leaves free, so every act runs the same words: dg_last's word 1 -> silu's
-    copy of words 2-4, word 2 -> mish's copy of words 3-4, word 4 -> relu's V
-    or falls into identity's (T = 1: dg1 words 1, 2, 3 likewise; its word 3
-    falls into relu's). No Jinja touches a shape.
+    leaves free, so every act runs the same words: dg_last's word 1 (act >= 3)
+    -> silu's copy of words 2-4, whose word 3 (act 4) -> gelu's word 4; word
+    2 -> mish's copy of words 3-4, word 4 -> relu's V or falls into
+    identity's (T = 1: dg1 words 1, 2, 3 likewise, silu's word 2 -> gelu's
+    word 3; its word 3 falls into relu's). No Jinja touches a shape.
 
     LAYOUT (a CR holds a table ID; every row offset is an LR; T = tiles =
       ceil(features / 128)):
@@ -86,7 +88,7 @@
 {%- set DS = cr.ds_qf ~ ".L" %}
 {%- set QF = cr.ds_qf ~ ".H" %}
 {%- set TAIL = cr.tail_act ~ ".L" %}
-{%- set ACT = cr.tail_act ~ ".H" %}       {#- 0 none, 1 relu, 2 mish, 3 silu -#}
+{%- set ACT = cr.tail_act ~ ".H" %}       {#- 0 none, 1 relu, 2 mish, 3 silu, 4 gelu -#}
 {%- set Z = "LR0" %}      {#- 0: slot 0, lane 0, mu row, mask shift -#}
 {%- set ONE = "LR1" %}    {#- 1: the inv' / sqrt(F) row -#}
 {%- set S128 = "LR2" %}   {#- slot 1; Ra element 128 = R1[0] -#}
@@ -102,7 +104,7 @@
 {%- set gp = "LR12" %}    {#- Y: the G row loaded -#}
 {%- set yp = "LR13" %}    {#- Y: the y row stored -#}
 {%- set TWO = "LR14" %}   {#- 2: act == mish -#}
-{%- set THREE = "LR15" %} {#- 3: act == silu -#}
+{%- set THREE = "LR15" %} {#- 3: act >= 3 silu / gelu -#}
 
 {#- y's store: the hardware ACTIVATE for identity / relu, EXACT for the rest -#}
 {%- macro ystore(fn) -%}
@@ -254,7 +256,7 @@ dg_triple:
 dg_last:
     INC {{t}} 1 ; INC {{t1}} 1 ; LD.MULT.CYCLIC {{t}} {{cr.gsr}} {{Z}} ;  {#- slot 0 = gs_{T-1} -#}
     MULT.RC.VE {{Z}} CR1 0 {{Z}} {{DS}} {{QF}} ; ACC.ADD.FIRST ;
-    BEQ {{ACT}} {{THREE}} dgl2_s ;;
+    BGE.S {{ACT}} {{THREE}} dgl2_s ;;
 {{- dgl_w2() }} BEQ {{ACT}} {{TWO}} dgl3_m ;;
 {{- dgl_w3() }};
 {{- dgl_w4() }} BNE {{ACT}} CR0 v_seed_r ;;
@@ -263,21 +265,26 @@ dg1_b0:
     INC {{ya}} 1 ; LD.MULT.CYCLIC {{Z}} {{cr.gsr}} {{Z}} ;
     MULT.RC.VE {{S384}} {{S128}} 0 {{Z}} {{DS}} {{QF}} ; ACC.SUB ;
     ACTIVATE.QUANTIZE identity {{DS}} {{QF}} {{cr.dbuf}} {{Z}} ;
-    BEQ {{ACT}} {{THREE}} dg1_2_s ;;
+    BGE.S {{ACT}} {{THREE}} dg1_2_s ;;
 {{- dg1_w2() }} BEQ {{ACT}} {{TWO}} dg1_3_m ;;
 {{- dg1_w3() }} BEQ {{ACT}} CR0 v_seed ;;
 {{- vmy("relu", "_r") }}
 dgl2_s:
 {{- dgl_w2() }};
-{{- dgl_w3() }};
+{{- dgl_w3() }} BNE {{ACT}} {{THREE}} dgl4_g ;;
 {{- dgl_w4() }};
 {{- vmy("silu", "_s") }}
+dgl4_g:
+{{- dgl_w4() }};
+{{- vmy("gelu", "_g") }}
 dgl3_m:
 {{- dgl_w3() }};
 {{- dgl_w4() }};
 {{- vmy("mish", "_m") }}
 dg1_2_s:
-{{- dg1_w2() }};
+{{- dg1_w2() }} BNE {{ACT}} {{THREE}} dg1_3_g ;;
 {{- dg1_w3() }} B v_seed_s ;;
+dg1_3_g:
+{{- dg1_w3() }} B v_seed_g ;;
 dg1_3_m:
 {{- dg1_w3() }} B v_seed_m ;;

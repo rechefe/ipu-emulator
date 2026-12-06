@@ -8,7 +8,9 @@
                       groups channels and all T steps (n = cpg * T elements)
         z[t, c] = (x[t, c] - mu_g) * rsqrt(var_g + eps) * gamma[c] + beta[c]
         m       = act(z): 0 none, 1 relu, 2 mish = z * tanh(softplus(z)) (DP3),
-                  3 silu (one ACTIVATE.EXACT)
+                  3 silu, 4 gelu = z * Phi(z), the exact erf GELU (torch's
+                  default, error 0 vs erf GELU: not the tanh or 1.702 sigmoid
+                  approximation; one ACTIVATE.EXACT)
         y       = film ? scale[c] * m + bias[c] : m       (scale, not 1 + scale)
     z is computed as x * A + B with A = gamma * inv_g and B = beta - gamma *
     mu_g * inv_g, two lane vectors per 128-channel tile built once per call.
@@ -118,7 +120,7 @@
 {%- set TT = cr.dims_t ~ ".H" %}     {#- T -#}
 {%- set MODE = cr.mode_f if film else cr.mode_n %}
 {%- set FILM = MODE ~ ".L" %}        {#- 0 / 1 -#}
-{%- set ACT = MODE ~ ".H" %}         {#- 0 none, 1 relu, 2 mish, 3 silu -#}
+{%- set ACT = MODE ~ ".H" %}         {#- 0 none, 1 relu, 2 mish, 3 silu, 4 gelu -#}
 {%- set zero = "LR0" %}   {#- 0: the m ring row, R_CYCLIC slot 0, mask shift -#}
 {%- set one = "LR1" %}    {#- 1 -#}
 {%- set two = "LR2" %}    {#- 2 (builds five) -#}
@@ -316,7 +318,8 @@ w3_tile:
     The activation is an ACTIVATE immediate, so E has one copy per act. The
     dispatch rides the free COND slots of E's setup words 1..3 (no word
     added: every act runs the same words): word 1 -> identity's copy from
-    word 2, word 2 -> relu's from word 3, word 3 -> silu's from word 4, mish
+    word 2, word 2 (act >= 3) -> silu's from word 3, whose word 3 (act 4)
+    -> gelu's from word 4; word 3 (act 1) -> relu's from word 4, mish
     falls through. -#}
 {#- plain, 2 words a row, none a tile: z = x * A + B -> act -> y. Tiles
     alternate between two copies: X holds A in R0 and B in slot 0 and
@@ -346,9 +349,9 @@ w3_tile:
 {%- macro e_pass(fn, first) %}
 {%- if first == 1 %}
     SET {{pa}} CR0 ; SET {{pb}} {{TL}} ; SET {{xp}} CR0 ; BEQ {{ACT}} {{zero}} e2_identity ;;
-    INC {{pa}} 10 ; INC {{pb}} 10 ; SET {{t}} {{TT}} ; BEQ {{ACT}} {{one}} e3_relu ;;
+    INC {{pa}} 10 ; INC {{pb}} 10 ; SET {{t}} {{TT}} ; BGE.S {{ACT}} {{three}} e3_silu ;;
     LD.MULT R0 {{pa}} {{cr.buf}} ;
-    SET {{yp}} CR0 ; SET {{jn}} CR0 ; SET {{jp}} CR0 ; BEQ {{ACT}} {{three}} e4_silu ;;   {#- R0 = A[0] -#}
+    SET {{yp}} CR0 ; SET {{jn}} CR0 ; SET {{jp}} CR0 ; BEQ {{ACT}} {{one}} e4_relu ;;   {#- R0 = A[0] -#}
 {%- elif first == 2 %}
 e2_{{fn}}:
     INC {{pa}} 10 ; INC {{pb}} 10 ; SET {{t}} {{TT}} ;;
@@ -357,7 +360,7 @@ e2_{{fn}}:
 {%- elif first == 3 %}
 e3_{{fn}}:
     LD.MULT R0 {{pa}} {{cr.buf}} ;
-    SET {{yp}} CR0 ; SET {{jn}} CR0 ; SET {{jp}} CR0 ;;
+    SET {{yp}} CR0 ; SET {{jn}} CR0 ; SET {{jp}} CR0 ; BNE {{ACT}} {{three}} e4_gelu ;;   {#- act 4 -#}
 {%- else %}
 e4_{{fn}}:
 {%- endif %}
@@ -434,5 +437,6 @@ s_next_{{fn}}:
 {%- endmacro %}
 {{- e_pass("mish", 1) }}
 {{- e_pass("identity", 2) }}
-{{- e_pass("relu", 3) }}
-{{- e_pass("silu", 4) }}
+{{- e_pass("silu", 3) }}
+{{- e_pass("relu", 4) }}
+{{- e_pass("gelu", 4) }}

@@ -1,4 +1,4 @@
-# groupnorm_mish_tm: GroupNorm + an activation (none / relu / mish / silu) +
+# groupnorm_mish_tm: GroupNorm + an activation (none / relu / mish / silu / gelu) +
 # optional FiLM: the DP3 / Diffusion Policy Conv1dBlock epilogue in the DP3
 # UNet's TIME-MAJOR layout (channels in the lanes), and GroupNorm-2D on a
 # pixel-major [H * W, C] map (conv2d_tm's layout, T = H * W: Diffusion
@@ -16,7 +16,7 @@ T        = { type = "int", min = 1, max = 32767 }  # time steps or pixels (H * W
 groups   = { type = "int", min = 1, max = 64 }     # G; channels % groups == 0 (cpg below)
 eps      = { type = "float", default = 9.999999747378752e-06 }   # 1e-5 as FP32 holds it (a CR constant must encode exactly)
 film     = { type = "bool", default = false }      # y = scale * act(z) + bias
-act      = { type = "int", choices = [0, 1, 2, 3], default = 2 }   # 0 none, 1 relu, 2 mish (DP3), 3 silu
+act      = { type = "int", choices = [0, 1, 2, 3, 4], default = 2 }   # 0 none, 1 relu, 2 mish (DP3), 3 silu, 4 gelu (exact erf: ACTIVATE.EXACT gelu, Gato's GN -> GELU)
 w64      = { type = "int", min = 0, max = 32767, default = 0 }     # 0: one pixel (step) a row; W > 0: P64, T = H * W
 
 [derived]
@@ -171,7 +171,7 @@ generator = "gen.py:offset_groups"
 channels = 200
 T = 9
 groups = 8
-act = [0, 1, 2, 3]
+act = [0, 1, 2, 3, 4]
 film = [false, true]
 generator = "gen.py:offset_groups"
 

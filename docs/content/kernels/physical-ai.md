@@ -657,7 +657,7 @@ Query: `groupnorm_mish_tm channels=C T=T groups=G film=true` (and the same for
 | `groups` | 1..64 | 1..64 |
 | `eps` | float, default `1e-5` as FP32 holds it | the same |
 | `film` | bool, default false; a run-time branch, the same binary | the same |
-| `act` | 0 none, 1 relu, 2 mish (default), 3 silu; a run-time branch, same cycles | mish only |
+| `act` | 0 none, 1 relu, 2 mish (default), 3 silu, 4 gelu (exact erf GELU, Gato's GN -> GELU); a run-time branch, same cycles | mish only |
 
 | Tensor | `groupnorm_mish_tm` | `groupnorm_mish` |
 |---|---|---|

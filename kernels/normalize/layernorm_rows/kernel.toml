@@ -16,7 +16,7 @@ features = { type = "int", min = 1, max = 32768 }    # the normalized axis, in t
                                                      # count is a whole CR (tiles <= 256), only the
                                                      # tail DS rides a half: no packing bound below 32768
 eps      = { type = "float", min = 0.0, default = 1e-5 }
-act      = { type = "int", choices = [0, 1, 2, 3], default = 0 }   # 0 none, 1 relu, 2 mish, 3 silu (groupnorm_mish_tm's)
+act      = { type = "int", choices = [0, 1, 2, 3, 4], default = 0 }   # 0 none, 1 relu, 2 mish, 3 silu, 4 gelu (exact erf; groupnorm_mish_tm's)
 
 [derived]
 tiles     = "ceil(features / 128)"
@@ -133,10 +133,10 @@ features = [64, 129, 768]
 act = 1
 generator = "gen.py:offset"
 
-[cases.acts]                             # mish / silu copies: T = 1 (dg1 dispatch), 2, 3 tiles
+[cases.acts]                             # mish / silu / gelu copies: T = 1 (dg1 dispatch), 2, 3 tiles
 batch = 3
 features = [64, 256, 300]
-act = [2, 3]
+act = [2, 3, 4]
 generator = "gen.py:offset"
 
 [cases.tdmpc2]                           # TD-MPC2 Linear -> LN(512) -> Mish, 512 tokens scaled to 8

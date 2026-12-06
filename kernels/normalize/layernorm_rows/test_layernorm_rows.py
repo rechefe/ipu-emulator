@@ -12,6 +12,8 @@ prefetch) fails even when the values are right.
 
 from __future__ import annotations
 
+import math
+
 import numpy as np
 import pytest
 
@@ -33,12 +35,16 @@ def _mish(y):
     return y * np.tanh(np.logaddexp(0.0, y))
 
 
-ACTS = (lambda y: y, lambda y: np.maximum(y, 0.0), _mish, lambda y: y / (1.0 + np.exp(-y)))
+def _gelu(y):
+    return y * 0.5 * (1.0 + np.vectorize(math.erf)(y / math.sqrt(2.0)))
+
+
+ACTS = (lambda y: y, lambda y: np.maximum(y, 0.0), _mish, lambda y: y / (1.0 + np.exp(-y)), _gelu)
 
 
 def layernorm(x, gamma, beta, eps, act=0):
     """float64 LayerNorm over the last axis (biased variance), then act
-    (0 none, 1 relu, 2 mish, 3 silu)."""
+    (0 none, 1 relu, 2 mish, 3 silu, 4 gelu)."""
     x = np.asarray(x, dtype=np.float64)
     mu = x.mean(axis=1, keepdims=True)
     var = ((x - mu) ** 2).mean(axis=1, keepdims=True)
@@ -137,7 +143,15 @@ def test_relu_zeroes_exactly_the_negative_outputs(kernel, cases, run_case):
 
 
 @pytest.mark.parametrize(
-    "name", ["acts[features=64,act=2]", "acts[features=300,act=3]", "tdmpc2", "hpt"]
+    "name",
+    [
+        "acts[features=64,act=2]",
+        "acts[features=300,act=3]",
+        "acts[features=64,act=4]",
+        "acts[features=300,act=4]",
+        "tdmpc2",
+        "hpt",
+    ],
 )
 def test_mish_and_silu_match_the_float64_reference(kernel, cases, run_case, name):
     """The EXACT stores apply the act named, on the normalized value: a
@@ -150,7 +164,7 @@ def test_mish_and_silu_match_the_float64_reference(kernel, cases, run_case, name
     assert 0.2 < (pre < 0).mean() < 0.8
     y = np.asarray(result.outputs["y"])
     np.testing.assert_allclose(y, ACTS[p["act"]](pre), rtol=1e-4, atol=1e-5)
-    for other in {0, 1, 2, 3} - {p["act"]}:
+    for other in {0, 1, 2, 3, 4} - {p["act"]}:
         assert not np.allclose(y, ACTS[other](pre), rtol=1e-3, atol=1e-3), other
 
 
