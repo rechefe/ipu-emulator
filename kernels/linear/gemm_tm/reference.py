@@ -3,7 +3,7 @@ import torch.nn.functional as F
 
 LANES = 128
 
-#: act_out by its code: 0 none, 1 silu, 2 gelu_tanh, 3 relu.
+#: act_out by its code: 0 none, 1 silu, 2 gelu_tanh, 3 relu, 4 gelu, 5 relu6, 6 elu (alpha 1), 7 tanh.
 ACTS = {
     0: lambda v: v,
     1: F.silu,
@@ -11,6 +11,8 @@ ACTS = {
     3: F.relu,
     4: F.gelu,
     5: F.relu6,
+    6: F.elu,
+    7: torch.tanh,
 }
 
 #: gate_act by its code: 0 silu (SwiGLU), 1 gelu_tanh (GeGLU, Gemma), 2 gelu (erf), 3 relu.

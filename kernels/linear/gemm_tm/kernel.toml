@@ -1,7 +1,7 @@
 # gemm_tm: token-major linear for SmolVLA, FP32.
 # y[t, o] = act_out(seed[t, o] + SUM_i W[o, i] * a[t, i]); seed = none / bias /
 # residual / bias + residual; a = x or (gated) silu(g) * u; act_out in
-# {0 none, 1 silu, 2 gelu_tanh, 3 relu}; cm_out writes y channel-major (K/V).
+# {0 none, 1 silu, 2 gelu_tanh, 3 relu, 4 gelu, 5 relu6, 6 elu, 7 tanh}; cm_out writes y channel-major (K/V).
 # One binary for every shape, seed, activation and layout (gemm_tm.asm).
 [kernel]
 op = "linear_tm"
@@ -17,7 +17,7 @@ out_features = { type = "int", min = 1, max = 65536 }    # fused qkv 1600, gate/
 # in_features stays 16384: cm's CR11.L = 128 ct_in is a sign-extended half.
 has_bias     = { type = "bool", default = false }        # SigLIP and the suffix MLPs
 has_residual = { type = "bool", default = false }        # o_proj / down_proj / out_proj / fc2 + the residual add
-act_out      = { type = "int", choices = [0, 1, 2, 3, 4, 5], default = 0 }   # 0 none, 1 silu, 2 gelu_tanh, 3 relu, 4 gelu (erf), 5 relu6
+act_out      = { type = "int", choices = [0, 1, 2, 3, 4, 5, 6, 7], default = 0 }   # 0 none, 1 silu, 2 gelu_tanh, 3 relu, 4 gelu (erf), 5 relu6, 6 elu, 7 tanh
 gated        = { type = "bool", default = false }        # a = gate(g) * u from gu (SwiGLU / GeGLU down_proj)
 gate_act     = { type = "int", choices = [0, 1, 2, 3], default = 0 }   # gated: 0 silu, 1 gelu_tanh (GeGLU), 2 gelu (erf), 3 relu
 cm_out       = { type = "bool", default = false }        # yc ["out", "cache_keys"]: keys in lanes; seed bias only, no act_out
@@ -290,6 +290,16 @@ has_bias = [false, true]
 has_residual = [false, true]
 act_out = [0, 1, 2, 3, 4, 5]
 agg_last = 1
+generator = "gen.py:fan_in"
+
+[cases.elu_tanh]                         # DreamerV3 / locomotion ELU MLPs, tanh heads: both paths, bias (+ residual)
+tokens = 2
+in_features = 129
+out_features = 160
+has_bias = true
+has_residual = [false, true]
+act_out = [6, 7]
+agg_last = [0, 1]
 generator = "gen.py:fan_in"
 
 [cases.seeds_ve]                         # the same on the VE-only path

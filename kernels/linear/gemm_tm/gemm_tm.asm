@@ -9,7 +9,8 @@
     from the gate/up GEMM's output (SwiGLU / GeGLU down_proj: the gating
     pass runs here, 3 words a row; gate_act 0 silu, 1 gelu_tanh (Gemma's
     GeGLU), 2 gelu (erf), 3 relu, one pass copy each). act_out: 0 none,
-    1 silu, 2 gelu_tanh, 3 relu, 4 gelu (erf), 5 relu6. One
+    1 silu, 2 gelu_tanh, 3 relu, 4 gelu (erf), 5 relu6, 6 elu (alpha 1),
+    7 tanh. One
     binary for every shape, seed, activation and layout: all are CRs.
 
     LAYOUT (token-major, features in the lanes; kernel.toml)
@@ -61,14 +62,14 @@
               y row, the last store final). Without agg AS runs 1 word.
       token   2: R1 (weight row 0, exit test) and R2 (the first seed).
     The store and the seed loads are the only words that differ by act_out
-    and seed, so the token loop is held 24 times (one macro) and picked
+    and seed, so the token loop is held 32 times (one macro) and picked
     once at start; cm_out is one more body (no seed, no act).
 
     CYCLES (token-major) = 9 + 3 G (R + 1) + act_out + tokens * (2 + n_ve
              (in + ct_in + s) + (agg ? aw + ct_in (r + 1) : 1))
     G = gated, + 4 + gate_act with a gate other than silu (the silu
     copy's first word, gsel, the return); the 9: start, dispatch, the last
-    R1, HALT; act_out 4 / 5 take 4 / 5 dispatch words. test_gemm_tm pins
+    R1, HALT; act_out k takes 1 + k dispatch words. test_gemm_tm pins
     it for every case, and the cm_out count:
       cm_out = 11 + 3 G (R + 1) + sel + SUM_kt (6 + out (ct_in (nt + 1) + 1
                + c0)), sel = 0 / 1 / 2 (zero / bias / cache), c0 = sel > 0,
@@ -166,6 +167,7 @@
 {%- set pa = "LR14" %}     {#- gated pass: ax row; cm: first lane - 1 -#}
 {%- set srow = "LR15" %}   {#- gated pass: gate(g) row; cm: bias row -#}
 {%- set c4 = "LR13" %}     {#- 4 (dispatch) -#}
+{%- set c6 = "LR15" %}     {#- 6 (dispatch) -#}
 
 {#- the token-major token loop for one (seed, act_out); entered at r1_<k> #}
 {%- macro tm(S, fn, k) %}
@@ -267,14 +269,17 @@ as2_{{k}}:
 {%- endif %}
 {%- endmacro %}
 
-{#- seed -> act dispatch: 4 words at most #}
+{#- seed -> act dispatch: 1 + act_out words (c6 = c4 + c2, set by the first) #}
 {%- macro acts(S) %}
+    ADD {{c6}} {{c4}} {{c2}} ;
     BEQ {{ACT}} CR0 r1_{{S}}0 ;;
     BEQ {{ACT}} CR1 r1_{{S}}1 ;;
     BEQ {{ACT}} {{c2}} r1_{{S}}2 ;;
     BLT.S {{ACT}} {{c4}} r1_{{S}}3 ;;
     BEQ {{ACT}} {{c4}} r1_{{S}}4 ;;
-    B r1_{{S}}5 ;;
+    BLT.S {{ACT}} {{c6}} r1_{{S}}5 ;;
+    BEQ {{ACT}} {{c6}} r1_{{S}}6 ;;
+    B r1_{{S}}7 ;;
 {%- endmacro %}
 
     SET {{zero}} CR0 ; SET {{c128}} CR0 ; SET {{c126}} CR0 ;;
@@ -328,7 +333,7 @@ d_nob:
 d_n:
 {{ acts("n") }}
 {%- for S in ["n", "b", "r", "br"] %}
-{%- for fn in ["identity", "silu", "gelu_tanh", "relu", "gelu", "relu6"] %}
+{%- for fn in ["identity", "silu", "gelu_tanh", "relu", "gelu", "relu6", "elu", "tanh"] %}
 {{ tm(S, fn, S ~ loop.index0) }}
 {%- endfor %}
 {%- endfor %}

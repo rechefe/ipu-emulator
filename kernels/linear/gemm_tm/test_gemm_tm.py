@@ -64,6 +64,8 @@ ACTS = {
     3: lambda v: np.maximum(v, 0.0),
     4: _gelu,
     5: lambda v: np.clip(v, 0.0, 6.0),
+    6: lambda v: np.where(v > 0.0, v, np.expm1(np.minimum(v, 0.0))),
+    7: np.tanh,
 }
 GATES = {0: _silu, 1: _gelu_tanh, 2: _gelu, 3: ACTS[3]}
 
@@ -447,6 +449,8 @@ def _model(ins, p):
         "seeds_acts[has_bias=true,has_residual=false,act_out=4]",
         "seeds_acts[has_bias=false,has_residual=true,act_out=5]",
         "suffix[in_features=720,out_features=32]",
+        "elu_tanh[has_residual=true,act_out=6,agg_last=1]",
+        "elu_tanh[has_residual=false,act_out=7,agg_last=0]",
         "wide_out[out_features=32768]",
     ],
 )
