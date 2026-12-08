@@ -50,6 +50,7 @@ KERNELS = {
         "depthwise_conv_stride2_16",
         "depthwise_conv_stride2_narrow",
         "depthwise_conv_tpl",
+        "dwconv2d_cm",
         "dwconv2d_tm",
         "dwconv2d_tm_c64",
         "pointwise_conv_tpl",
