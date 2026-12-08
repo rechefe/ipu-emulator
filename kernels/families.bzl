@@ -35,6 +35,7 @@ KERNELS = {
     "conformance": ["vector_tour"],
     "convolutions": [
         "conv1d_tm",
+        "conv1d_tm_c64",
         "conv1x1",
         "cm_tm_convert",
         "cm_tm_convert_bf",
