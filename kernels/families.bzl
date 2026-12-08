@@ -35,6 +35,7 @@ KERNELS = {
     "convolutions": [
         "conv1d_tm",
         "conv1x1",
+        "conv2d_cm_smallcout",
         "conv2d_tm",
         "conv2d_tm_c3",
         "conv2d_tm_c64",
