@@ -131,7 +131,7 @@ KERNELS = {
 #: example attention uses softmax's layouts.
 FAMILY_DEPS = {
     "attention": ["softmax", "linear", "elementwise"],
-    "convolutions": ["linear"],
+    "convolutions": ["linear", "normalize"],
     "elementwise": ["linear", "normalize", "pooling"],
     "linear": ["pooling"],
     "normalize": ["linear"],

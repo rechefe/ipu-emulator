@@ -18,6 +18,7 @@ import importlib.util
 from pathlib import Path
 
 import numpy as np
+import pytest
 import torch
 import torch.nn.functional as F
 
@@ -58,14 +59,21 @@ def assert_ring_zero(chain, resident, channels, stage):
     assert flat[:, ~keep].any(), f"{stage}: the pixels are all zero"
 
 
-def reference(x, p):
+GROUPS = 4
+
+
+def reference(x, p, gn=False):
     """x [h, w, c] token-major -> y [h, w, c]."""
     xc = torch.from_numpy(x).permute(2, 0, 1)
     t = lambda a: torch.from_numpy(a)  # noqa: E731
-    e = F.silu(torch.einsum("oc,chw->ohw", t(p["w1"]), xc) + t(p["b1"])[:, None, None])
-    d = F.silu(
-        F.conv2d(e[None], t(p["wd"]).reshape(EXP, 1, 3, 3), t(p["bd"]), padding=1, groups=EXP)[0]
-    )
+    e = torch.einsum("oc,chw->ohw", t(p["w1"]), xc) + t(p["b1"])[:, None, None]
+    if gn:
+        e = F.group_norm(e[None], GROUPS, t(p["g1"]), t(p["be1"]), 1e-5)[0]
+    e = F.silu(e)
+    d = F.conv2d(e[None], t(p["wd"]).reshape(EXP, 1, 3, 3), t(p["bd"]), padding=1, groups=EXP)[0]
+    if gn:
+        d = F.group_norm(d[None], GROUPS, t(p["g2"]), t(p["be2"]), 1e-5)[0]
+    d = F.silu(d)
     pooled = d.mean(dim=(1, 2))
     z = t(p["w3"]) @ F.silu(t(p["w2"]) @ pooled + t(p["b2"])) + t(p["b3"])
     s = torch.sigmoid(z)
@@ -85,6 +93,10 @@ def make_case(seed):
         "w3": rng.uniform(-1.5, 1.5, (EXP, SQ)),
         "b3": rng.uniform(-0.5, 0.5, EXP),
         "w4": rng.uniform(-0.3, 0.3, (CIN, EXP)),
+        "g1": rng.uniform(0.5, 1.5, EXP),
+        "be1": rng.uniform(-0.5, 0.5, EXP),
+        "g2": rng.uniform(0.5, 1.5, EXP),
+        "be2": rng.uniform(-0.5, 0.5, EXP),
         "b4": rng.uniform(-0.2, 0.2, CIN),
     }
     p = {k: _f32(v) for k, v in p.items()}
@@ -92,11 +104,21 @@ def make_case(seed):
     return x, p
 
 
-def run_chain(x, p):
+def run_chain(x, p, gn=False):
     chain = Chain(FP32)
     conv = HERE
     lin = kernel_tree() / "linear" / "gemm_tm"
     cyc = {}
+
+    def normalize(step, name, gamma, beta, x):
+        s = step(
+            name,
+            load_manifest(kernel_tree() / "normalize" / "groupnorm_cm"),
+            {"channels": EXP, "groups": GROUPS, "h": H, "w": W, "pad": PAD, "act": 3},
+            {"x": x, "gamma": gamma.astype(np.float32), "beta": beta.astype(np.float32)},
+        )
+        assert_ring_zero(chain, s.resident["y"], EXP, name)
+        return s.resident["y"]
 
     def step(name, kernel, params, inputs):
         s = chain.run(kernel, params, inputs, check=True)
@@ -118,19 +140,25 @@ def run_chain(x, p):
     expand = step(
         "expand",
         load_manifest(conv / "pwconv2d_cm"),
-        {"cin": CIN, "cout": EXP, **plane, "act": 1},
+        {"cin": CIN, "cout": EXP, **plane, "act": 0 if gn else 1},
         {"x": x_cm, "wb": wb1},
     )
     assert_ring_zero(chain, expand.resident["y"], EXP, "expand")
+    e_cm = expand.resident["y"]
+    if gn:
+        e_cm = normalize(step, "gn1", p["g1"], p["be1"], e_cm)
 
     wbd = np.concatenate([p["wd"], p["bd"][:, None]], 1).astype(np.float32)
     dw = step(
         "dw",
         load_manifest(conv / "dwconv2d_cm"),
-        {"channels": EXP, **plane, "k": 3, "act": 1},
-        {"x": expand.resident["y"], "wb": wbd},
+        {"channels": EXP, **plane, "k": 3, "act": 0 if gn else 1},
+        {"x": e_cm, "wb": wbd},
     )
-    d_cm = chain.hold(dw.resident["y"])
+    d_cm = dw.resident["y"]
+    if gn:
+        d_cm = normalize(step, "gn2", p["g2"], p["be2"], d_cm)
+    d_cm = chain.hold(d_cm)
     assert_ring_zero(chain, d_cm, EXP, "dw")
 
     pool = step(
@@ -175,10 +203,11 @@ def run_chain(x, p):
     return np.asarray(out.result.outputs["y_tm"], np.float64).reshape(H, W, CIN), cyc
 
 
-def test_the_mbconv_chain_matches_torch():
+@pytest.mark.parametrize("gn", [False, True], ids=["plain", "groupnorm"])
+def test_the_mbconv_chain_matches_torch(gn):
     x, p = make_case(7)
-    got, cyc = run_chain(x, p)
-    want = reference(x, p)
+    got, cyc = run_chain(x, p, gn)
+    want = reference(x, p, gn)
     np.testing.assert_allclose(got, want, rtol=1e-4, atol=2e-5)
     assert want.std() > 0.1 and not np.allclose(want, x, atol=1e-2)
-    print(f"mbconv cm chain cycles {cyc} = {sum(cyc.values())}")
+    print(f"mbconv cm chain (groupnorm={gn}) cycles {cyc} = {sum(cyc.values())}")
