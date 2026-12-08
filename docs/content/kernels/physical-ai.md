@@ -1150,7 +1150,7 @@ depthwise layers of EfficientNet-B3 (300x300) 10% to 45%: 10% at 40 channels,
 
 ### New modes of existing kernels
 
-- **`groupnorm_mish_tm` `act`, `T`, `w64`.** `act` is none, relu, mish or silu
+- **`groupnorm_mish_tm` `act`, `T`, `w64`.** `act` is none, relu, mish, silu or gelu
   (CR12.H, a run-time branch, same cycles). `T` is time steps or the pixels
   `H * W` of a pixel-major map (GroupNorm-2D). `w64` = W > 0 reads P64 in place:
   the 2C-lane, `T = H * ceil(W / 2)` run, plus `2 H + 5` words for an odd W. One
@@ -1162,17 +1162,44 @@ depthwise layers of EfficientNet-B3 (300x300) 10% to 45%: 10% at 40 channels,
   3,140 cycles. pi0's flow Euler update `x += dt v` is gate = dt over 50 x 32:
   104 cycles.
 
+### Later additions: new kernels and modes
+
+Same rules as above (FP32, one binary a kernel, shapes in CRs, exact cycle
+formula pinned in the kernel's test). Formulas are the `.asm` header's;
+"headline" is the model number from the pinned formulas.
+
+| Kernel or mode | What it does | Cycles | Headline |
+|---|---|---|---|
+| `conv2d_tm_c3` (op `conv2d_stem`) | 7x7 s2 3 to 64 stem (`cin` <= 16, `cout` <= 64, ReLU) on host pair patches; two output pixels an accumulator row, P64 output, every word a MULT | `4 + pairs (nl + 1)`, `pairs = h_out ceil(w_out / 2)`, stem `nl` = 189 | 95 words a pixel, **77.4%** (ceiling 77.8%) against `gemm_tm`'s 55.3% (133 words) |
+| `conv2d_tm`, `cin` tail (`kw` = 1) | any `cin` for 1x1 convs: a part-filled last input tile costs no padded MAC; MBConv pointwise also runs on `gemm_tm` | the `conv2d_tm` formula, tail tile shortened | 35 RT-1 / Octo / Dreamer convs with `cin` 144, 192, 288, 576, 816, 1392 no longer refused |
+| `rmsnorm_rows` `act` | none / relu / mish / silu after the weighted norm (weight mode only; `weight = 0` and `modulate` take `act` 0) | unchanged for every `act` (branch slots were empty) | DreamerV3 norm to SiLU |
+| `layernorm_rows` `act` 0..4 | none / relu / mish / silu / **exact erf GELU** (4) | unchanged for every `act` | TD-MPC2 (mish), HPT, Gato |
+| `groupnorm_mish_tm` `act` 4 | exact erf GELU in the GroupNorm epilogue (also in the parameter table above) | unchanged | Gato's ResNet patch block |
+| `dwconv2d_tm_c64` | depthwise 3x3 / 5x5, stride 1 / 2, on P64 (two pixels a row; a kernel row's x rows load once into R_CYCLIC, both pixels' taps are windows of that ring) | header formula; MULT busy `kwu / (n + kwu)` (50% at 3x3) | EfficientNet-B3 stage-1 depthwise (24 / 40 ch at 150x150) **2.78x** faster, 3% of RT-1's encoder |
+| `maxpool2d_tm_ct` | 2x2 or 3x3 stride-2 max pool for `channels` up to 2048 in `ct` = ceil(C / 128) tiles | `2 + h_out (ct (k^2 w_out + 3 + [k = 3] (1 + [w_out > 1])) + 3) + [k = 3, h_in odd > 1]` | DreamerV3 encoder pools (96 / 144 / 192 ch, 64x64 to 8x8): 7,236 |
+| `gemm_tm` `cm_row`, pitched output | `cm_row`: 1-token K / V cache append (switches in automatically where cheaper, cache <= 255 key tiles); pitched: `y` and `r` rows at `t P + ot` | `cm_row`: `15 + c0 + 3 G (R + 1) + ct_out (in + ct_in + 1)`; pitch adds none | OpenVLA decode k / v 270k to 140k (about 13% of a decode step); DreamerV3 block-GRU outputs into one tensor. `out_pitch > 0` with `pitched = false` is not refused |
+| `attn_scores_hd`, `attn_v_hd` `kv_tiles` | K^T / mask laid out for `Ts` >= `T` tiles; the host issues one call per query block and each computes only its visible key tiles | words unchanged, tiles cut | Octo attention **-24.6%**, causal 1024x1024 **-42.4%**. `attn_*_tm` has no `kv_tiles` yet |
+| `attn_decode_hd` | one-query (`lq` = 1) decode attention in one call over the existing K^T / V^T cache: all heads, `D` 48..256, GQA / MQA, keys past `lk` cut by a DS tail, scale in `exp2_scale` | per head `3 + T D + (T = 1: 6, else 4 T + 1)` + P.V + tail 3 (exact form in the header) | 1.31x over the three-call sum at `lk` 16, 4 x 48 (locomotion), 1.14x Gato (`lk` 300), 1.06x OpenVLA |
+| `conv2d_cm_smallcout` (op `conv2d_cm`) | few output channels: **pixels in the lanes** on zero-padded channel-major planes of pitch `P`; `acc` mode adds into `y_in` (3-D conv as depth-tap calls); `k` = 1 refused | `5 + (k > 3) + cout nb (4 + acc + k (cin k + 1) + 3 (k - 1) + ((k - 1) (P % 128)) // 128 + 3) + cout - 1` | DreamerV3 decoder 96 to 3 k5 at 64x64: 9.63M to **240,182** (2.4% to **95.9%**); PerAct 3x3x3 64 to 1 at 100^3: **14.1M**, 95.9% |
+| `pwconv2d_cm` | pixels-in-lanes 1x1 conv for small-channel MBConv (`act`, residual seed); one binary | `5 + mode + cout (2 + nb (cin + 1 + res))`, `mode = act + 4 res` | 87% at 48x48, 96 to 98% at 150x150; NoMaD project 32 to 16 at 48x48: 92k to 11k |
+| `patchify_tm` | on-chip ViT patchify from a pixel-major image: no host im2col (`P C` <= 127) | `4 + tokens (3 P + 4) + gh (2 + cl)` | 224 px, patch 14: 11,828 cycles, +1.3% on SigLIP's patch GEMM |
+
+| `dwconv2d_cm` | pixels-in-lanes depthwise 3x3 / 5x5, stride 1, on `pwconv2d_cm`'s planes (expand, depthwise, project with no repack); bias, `act`; pad ring stored zero; k5 refused when the window spans more than 5 R_CYCLIC rows | `7 + hi + mode + C (1 + nb (k^2 + 1))`, `hi = (127 + kp P + kp) // 128`, `mode = act + 4 [k = 5]` | about 88% at 150x150, 81% at 48x48; RT-1 s1 40 ch: 226k to 72k; NoMaD s1 32 ch: 63.8k to 6.4k |
+
+Stride-2 depthwise has no cm kernel yet (it stays on `dwconv2d_tm`), and no
+cm to token-major conversion kernel exists, so the whole-block MBConv figures
+below are estimates.
+
 ### Known limits and open items
 
 - **Narrow conv stages.** `conv2d_tm` at 64 channels fills half the lanes
   (48%); `conv2d_tm_c64` packs two pixels a row (layout P64) and reaches
-  73.9% of a 75% ceiling at 3x3. The `cin` = 3 stem runs as `gemm_tm` over
-  host im2col patches (`12 + 133 pixels`, 54.4%). ResNet-18 at 224: 69.8% ->
-  85.9% (15.27M cycles).
+  73.9% of a 75% ceiling at 3x3. The `cin` = 3 stem now runs on
+  `conv2d_tm_c3` (77.4%, table above); the `gemm_tm` path over host patches was
+  54.4%.
 - **P64 neighbours: closed.** `maxpool2d_tm` writes P64, `groupnorm_mish_tm`
   `w64` normalizes it and `gated_residual_rows` `act` = relu fuses the block exit.
-  Still open: the 7x7 stem conv runs as `gemm_tm` over host im2col patches
-  (55% at crop 76), and `conv2d_tm_c64` stays at its 75% two-pixel ceiling.
+  `conv2d_tm_c64` stays at its 75% two-pixel ceiling (see [Known gaps](#known-gaps)).
 - **Depthwise 10-45%** (`dwconv2d_tm`): two LOADs a tap, MULT at most 50%
   busy, times the lane fill. Keeping tap weights resident does not reach
   past 60% (3x3) / 53% (5x5) even with every lane full: MULT reads only
@@ -1183,7 +1210,8 @@ depthwise layers of EfficientNet-B3 (300x300) 10% to 45%: 10% at 40 channels,
   and CogACT DiT-S 12% are key-lane fill; DINOv2 (261 keys) 64%, SpatialVLA
   76%, Llama-2 prefill 70%.
 - **`conv2d_tm` bounds.** `cin` must be at most 128 or a multiple of 128 unless
-  `kw = 1` (the tail tile then costs no padded MAC); the
+  `kw = 1` (the tail tile then costs no padded MAC; a `kw` > 1 conv with such a
+  `cin` is still refused); the
   kernel refuses `pad >= k` and any shape where `(kh + sh) * pitch` or
   `kh kw cin + 1` overflows the 16-bit halves.
 - **`rmsnorm_heads_tm` is `head_dim` 64 only**, and `rnn_cell_tm`'s gate rows
@@ -1227,3 +1255,121 @@ scheduler update (`scale` 82 + `gated_residual_rows` 36 = 118 cycles for DDIM,
 +36 for DDPM's noise term) are costed too. Ops without a kernel: pi0.5's
 adaRMS scale/shift/gate split (assumed free tile addressing) and the host work
 above (im2col, embeddings, masks, time embedding, scheduler coefficients).
+
+### All mapped models, one table
+
+One inference at 1 GHz, FP32, from each kernel's pinned formula (not an
+end-to-end run). "% of SOL" is MACs / (128 cycles) over our cycles. "Rate" is
+the achieved rate against the model's real control rate where the mapping
+notes give one. **[M]** marks a config or control rate taken from memory and
+not verified; **[E]** an estimate no kernel pins. The per-model tables sit in
+the session notes (`sol/*_detail.md`), not in the repo.
+
+| Model | Cycles per inference | % of SOL | Rate (1 GHz) against the real control rate | Fits 512 MiB |
+|---|--:|--:|---|---|
+| SmolVLA (action chunk of 50) | 3,299 M | 98.2 | 0.30 chunks/s, about 15 actions/s | no, weights streamed |
+| pi0 | 17,316 M | 98.8 | 0.058 inf/s, 2.9 actions/s | no, weights streamed |
+| pi0.5 | 19,847 M | 98.9 | 0.05 inf/s, 2.5 actions/s | no, weights streamed |
+| OpenVLA-7B | 16,672 M (OFT 1 image 19,146 M, 2 images 34,347 M) | 98.2 (OFT 98.9, 98.8) | 0.060 inf/s = 0.42 actions/s; OFT 2.9 / 1.6 actions/s | no, 27 GB of weights |
+| GR00T N1.5 (1 camera) | 2,241 M | 98.6 | 0.45 inf/s, 7.1 actions/s | not costed (3B parameters, streamed) |
+| ACT (4 cameras 480x640, chunk 100) | 619.1 M | 90.0 | 1.6 inf/s, 161 actions/s | not costed |
+| Diffusion Policy (robomimic, 2 cameras) | 717.0 M (100 DDPM); 78.2 M (10 DDIM) | 98.7; 97.6 | 1.40; 12.8 inf/s | no, weights streamed |
+| DP3 | 71.3 M | 98.9 (real-tap) | 14 inf/s | not costed |
+| Octo-Base (B / cached C) | 518.6 M / 273.1 M | 97.0 | 7.7 / 14.6 actions/s against about 5 Hz **[M]** | yes, 496 of 537 MB; T5-base runs on the host |
+| RT-1 (6 images; cached) | 180.9 M; 37.0 M | 55.4; 61.7 | 5.5 / 27 steps/s against 3 Hz **[M]** | yes, 163 MiB |
+| TD-MPC2 5M / 19M / 48M (one MPPI step) | 192.7 M / 632.4 M / 1,505.9 M | 96.8 / 97.9 / 98.4 | 5.2 / 1.6 / 0.66 Hz against 50 Hz (DMControl): 9.6x / 32x / 76x short | yes, 35 / 96 / 226 MiB |
+| HPT-Large (2 cameras, config inferred **[M]**) | 44.7 M | 88.7 | 22.4 inf/s, 179 actions/s | yes, 276 MB |
+| DreamerV3-L, acting | 9.0 M | 58.6 | 111 steps/s | yes, 371 MiB (imagination in chunks; 10.2 G cycles a batch, 95.4%) |
+| Gato-79M (config from memory **[M]**), steady step | 41.9 M (prefill 697 M) | 76.6 (prefill 79.5) | 24 Hz against 10 to 20 Hz **[M]** | steady 455 MB yes; prefill only in 4 query chunks |
+| PerAct (keyframe) | 4,551 M as run; about 3.4 G with the new small-`cout` conv **[E]** | 60.5 as run | 0.22 inf/s, keyframe policy (no fixed rate) | weights 159 MB; the voxel phase needs depth-slab streaming |
+| DINO-WM | encode 51.4 M; predictor 189 M a sample-step; default CEM plan 6.56 T | 93.1 encode, 93 predictor | plan 1.8 h at 1 GHz | weights 160 MiB; CEM in groups of 5 samples (362 MiB) |
+| MDT | 42.9 M | 91.6 | 23.3 inf/s = 233 actions/s against 10 to 30 Hz **[M]** | yes, 310 MB |
+| Mamba Policy (parameter count 36.9 M against the paper's 47.9 M, unresolved) | 5.49 M | 83.4 | 182 inf/s, 729 actions/s against about 10 Hz **[M]** | yes, 141 to 183 MiB |
+| RVT-2 (both stages; host renderer not counted) | 508 M | 97.7 | 1.97 inf/s (keyframe) | yes, 376 MB |
+| NoMaD (deploy: 8 samples, 1 goal) | 10.82 M | 55.3 | 92 inf/s against 4 Hz **[E]** | yes, under 110 MiB |
+| Locomotion, batch 1 | transformer 20.4 us; MLP 1.6 to 2.3 us; GRU-256 2.8 us | 64.5; about 96; 96.5 | about 1000x the 50 Hz need | yes |
+
+What the new kernels changed in these rows:
+
+- **DreamerV3 decoder** (96 to 3, k5, 64x64): 9.63 M to 240,182 cycles (95.9%)
+  on `conv2d_cm_smallcout`. **PerAct** `trans_decoder` (3x3x3, 64 to 1 at
+  100^3, 25% of the keyframe at 1.2% utilization): 14.1 M cycles at 95.9%. The
+  PerAct total above is the run before this kernel; the re-estimate is not a
+  new pinned run.
+- **RT-1 and NoMaD small-channel 1x1 convs** are covered by `pwconv2d_cm`
+  (87% at 48x48, 96 to 98% at 150x150) and their stride-1 depthwise by
+  `dwconv2d_cm`. Estimate **[E]** (stride-2 depthwise kept on `dwconv2d_tm`,
+  layout conversions not counted): RT-1 stages 1 and 2 about 10.06 M to 2.91 M,
+  one image 28.75 M to about 21.6 M (-25%); NoMaD stem to stage 2 about 522k to
+  150k a frame, about 1.9 M (-17%) of the deploy inference. The totals above
+  are the runs before these kernels. NoMaD still needs a GroupNorm on cm planes.
+- **Octo** attention uses `kv_tiles` (-24.6%), **Gato** and **HPT** `act`
+  GELU / mish on the norms, **OpenVLA** decode `cm_row` (-13% of a step); these
+  are already in the cycles of the pinned formulas, not in the table.
+
+### Memory fit
+
+The XMEM is 512 MiB (536.9 MB) and every kernel here is FP32 (4 B a value).
+
+- **Do not fit: SmolVLA, pi0, pi0.5, OpenVLA and Diffusion Policy.** FP32
+  weights run from about 1 GB (SmolVLA, Diffusion Policy's UNet; derived from
+  the parameter count, not measured) to 27 GB (OpenVLA, 0.8 GB a Llama layer).
+  Every cycle total above **assumes the weights stream into XMEM for free**:
+  bandwidth, not compute, then sets the real time. A bf16 or int8 weight path
+  is the fix and is a system decision, not a kernel gap.
+- **Fit with room:** Octo-Base (496 of 537 MB, T5 on the host), RT-1, TD-MPC2
+  (all three sizes), HPT, MDT, Mamba Policy, RVT-2 (376 MB), NoMaD, DreamerV3
+  acting.
+- **Fit only with chunking:** DreamerV3 imagination (371 MiB weights, run in
+  chunks), Gato prefill (4 query chunks), DINO-WM CEM (groups of 5 samples),
+  PerAct (head groups of 2 to 4 in the attention phase; depth-slab streaming
+  in the voxel phase, 15 M cycles counted).
+
+## Known gaps
+
+From the whole-model mappings. Section (c) lists **proposals for a decision**;
+none is implemented or scheduled.
+
+### Kernel gaps still open
+
+| Gap | Models and share | Note |
+|---|---|---|
+| `conv2d_tm_c64` 64-channel 3x3 at 75% (two-pixel ceiling; studied best layout about 87% at 56x56, hard bound about 90%) | ACT layer1 19% of the model, MDT 10%, HPT 5.6% | not built; a 2x2-block layout needs a two-phase pass with scratch |
+| Stride-2 depthwise on cm planes, cm to token-major conversion, GroupNorm on cm planes (`groupnorm_mish_tm` caps `T` at 128 there) | RT-1 stride-2 stages, NoMaD (a GN after every conv) | stride-1 `dwconv2d_cm` and `pwconv2d_cm` are built; depthwise MULT at most about 88%, `dwconv2d_tm` 10 to 45% |
+| Short-sequence attention key-lane fill (49 keys 33%, 17 keys 12%) | GR00T DiT, HPT (49 keys), CogACT | ISA-blocked: see proposals |
+| `head_dim` 16 / 32 refused by `attn_scores_hd` / `attn_v_hd` (padded to 48, +22% of the transformer) | Gato, Mamba Policy | |
+| `gemm_tm` `in_features` > 16384 (CR11.L of `cm_out`); `layernorm_rows` features > 4096 | OpenVLA OFT head (28672), GR00T connector (4608); under 0.1% | |
+| `attn_*_tm`: `kv_tiles`, `lk` > 4096 (`attn_softmax_tm`), `lq` 2048 | PerAct (8000 keys; `_hd` takes up to 8192), Octo / DINO-WM block-causal skipping (DINO-WM about 9% of a plan) | `_hd` pair has `kv_tiles`; the host-side per-block split is not yet in a chain test |
+| Small-act and norm arms: `softmax_groups_tm` group 9 and 48, `groupnorm_mish_tm` groups > 64, clamp act, `gemm_tm` ELU and tanh `act_out`, `attn_softmax_tm` | RVT-2 convex upsample (padded 9 to 16), Dreamer classes (about 3% of imagination), NoMaD, locomotion | each at most 0.5% of its model |
+| Selective scan (`mamba`) | Mamba Policy, about 0.7% with the proposal in its notes | unbuilt |
+| K / V ring buffer readable by attention (or a vector-store append) | locomotion transformer: `cm_row` append is 2 cycles an output, 31% of the step | |
+| 2-D ConvTranspose; 3-D global max / argmax over 1M voxels (about 1M cycles each); 1-D UNet 64-channel blocks on half the lanes (pack 2 samples a row, about 7% of NoMaD) | DreamerV3 decoder (training only), PerAct, NoMaD | |
+
+### Host-side work
+
+| Class | Items | Model share |
+|---|---|---|
+| **Kernel-doable** | on-chip patchify beyond `patchify_tm` (pair-patch pack, ResNet stems; ACT ships 180 MB of im2col a step) | every ViT and ResNet policy |
+| | diffusion scheduler updates (Octo, MDT, Mamba, HPT; Diffusion Policy is already on chip as `scale` + `gated_residual_rows`) | small |
+| | argmax as a one-hot (`AGG.MAX`, compare, dot with an iota) | OpenVLA, RT-1, Gato, PerAct 1M voxels |
+| | symlog / symexp, two-hot decode, tanh squash, unnormalise | needs the missing functions in (c) |
+| | nearest 2x upsample, P64 to token-major repack, ACT temporal ensembling | small |
+| | text encoders (T5, CLIP, USE), once per instruction | memory, not kernels |
+| **ISA-blocked** | embedding gather (only as a one-hot GEMM), voxelisation scatter, farthest-point sampling, top-k / sort (TD-MPC2, DINO-WM CEM), categorical sampling (DreamerV3: 15,360 round trips a batch), point-cloud rendering (RVT-2: scatter and z-buffer, twice an inference, 6 MB a stage), no RNG (noise comes from host tables) | no LR load from XMEM, no data-dependent address |
+| **Not a gap** | constant tables (RoPE, sinusoid, masks), offline weight folds (BatchNorm, `1 + w`, LayerScale), resize and normalise (folded into the first layer), the 1 kHz PD loop and obs history ring | |
+
+### ISA proposals (for the user's decision)
+
+Not decided and not implemented. The share is of the listed models' cycles
+(or the stated saving), from the mapping notes.
+
+| Proposal | Would unblock | Models and share |
+|---|---|---|
+| `MULT.RC.VE2`: two scalars (lanes 0 to 63 times `R[srcA]`, 64 to 127 times `R[srcB]`) | P64 3x3 64-channel conv from 75% to about 97% | ACT 19% of the model, MDT 10%, HPT 5.6% |
+| Partitioned `MULT.RC.VE` (scalar per DS partition, `idx + g * stride`) with a segmented `AGG.SUM` (one sum per partition to `dest + g`) | packing several heads' keys in one 128-lane row for short `lk`; also `gemm_tm` `cm_out` per-head lane offset | about 2x on GR00T DiT self-attention and HPT (`lk` 49), about 4x on CogACT (`lk` 17); GR00T 0.5% of the model |
+| A second load port or several `R_ACC` | depthwise MULT above 50% | RT-1 12% of an image, NoMaD |
+| `ACTIVATE` result into `R0` / `R1`, or a gated `act(a) * b` (relates to issue #129) | no store and reload when an activation feeds a multiply: `swiglu_gate` 3 cycles a row, the `gemm_tm` gated pass 3 words a row, `rnn_cell_tm` LSTM 10 loads, GroupNorm FiLM 4 words against 2 | every gated MLP (SmolVLA, pi0, OpenVLA, GR00T), the RNN cells (Dreamer, locomotion) |
+| `ACTIVATE` pre-scale CR or a softcap function | `cap * tanh(x / cap)` without the pre-pass and post-pass in `attn_scores_hd` | SpatialVLA, Gemma-2 |
+| Missing functions `leaky_relu`, `log` / `ln`, `abs` / `sign` (`sqrt` minor) | PerAct (relu is substituted today: wrong numerics), DreamerV3 symlog / symexp, TD-MPC2 symexp, log-probs (on the host today) | small |
+| LR load from XMEM (a data-dependent address) | embedding gather, voxelisation, top-k, categorical sampling | token embeddings of every language-conditioned model, DreamerV3, RVT-2 / PerAct input |
+| A random number generator | on-chip noise for diffusion, MPPI and sampling | Diffusion Policy, TD-MPC2 (1.3 MB of samples a step), Dreamer |
