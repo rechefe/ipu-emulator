@@ -1196,6 +1196,7 @@ formula pinned in the kernel's test). Formulas are the `.asm` header's;
 | `gather_rows` | row gather `y[i] = table[idx_i]`, scatter, scatter-add, for indices the **host** knows (tokenizer ids, fixed tables): 15 indices a call in CRs, each 0..65535 | `3 + count (ct + 1)`; scatter-add `4 + count (2 ct + 1)` | 50-token embedding: SmolVLA 462 cycles, OpenVLA 1,662 (4 calls) |
 | `onehot_gather` | exact one-hot from indices **computed on chip** (float index row), `relu(1 - (v - idx)^2)`, for `gemm_tm` to select rows of a small table (V <= 2048) | `5 + cv (3 tokens + 2)`, `cv = ceil(V / 128)` | DreamerV3 32 x 32 classes: 103; RT-1 action bins 11 x 256: 75 |
 | `attn_scores_tm`, `attn_v_tm` `kv_tiles`; `attn_softmax_tm` `lk` <= 8192 | as the `_hd` pair: K^T / V^T / mask laid out for `Ts` tiles, a call computes its first `T`; `attn_scores_tm` CR14 is now `mk` / `mk_u` | words unchanged | DINO-WM predictor attention 58.99 M to 39.09 M a sample (-33.7%) |
+| `conv2d_tm_c64b` | 3x3 stride-1 64 to 64 conv on the same P64 rows as `conv2d_tm_c64` (no repack), 2x2 output blocks: two V rows `(a|d)`, `(e|b)` and two H rows `(a|b)`, `(d|e)`, 1280 MACs for 1152 rows of work; routed over `conv2d_tm_c64` where it applies (even `h`, `w`; `act` none or relu) | interior block 1299 cycles (1298 without residual); full sum in the `.asm` header | 56x56 89.1% (was 73.9%), 28x28 89.5%; ACT layer1 4.78 M to 3.96 M (-17.1%) |
 
 Converting costs about 1 cycle an element, so a model switches layout only at
 stage boundaries (see the RT-1 and NoMaD rows below).
@@ -1209,7 +1210,7 @@ stage boundaries (see the RT-1 and NoMaD rows below).
   54.4%.
 - **P64 neighbours: closed.** `maxpool2d_tm` writes P64, `groupnorm_mish_tm`
   `w64` normalizes it and `gated_residual_rows` `act` = relu fuses the block exit.
-  `conv2d_tm_c64` stays at its 75% two-pixel ceiling (see [Known gaps](#known-gaps)).
+  `conv2d_tm_c64` stays at its 75% two-pixel ceiling; `conv2d_tm_c64b` (table above) takes the 3x3 stride-1 64-channel convs to 89%.
 - **Depthwise 10-45%** (`dwconv2d_tm`): two LOADs a tap, MULT at most 50%
   busy, times the lane fill. Keeping tap weights resident does not reach
   past 60% (3x3) / 53% (5x5) even with every lane full: MULT reads only
@@ -1345,7 +1346,6 @@ none is implemented or scheduled.
 
 | Gap | Models and share | Note |
 |---|---|---|
-| `conv2d_tm_c64` 64-channel 3x3 at 75% (two-pixel ceiling; studied best layout about 87% at 56x56, hard bound about 90%) | ACT layer1 19% of the model, MDT 10%, HPT 5.6% | not built; a 2x2-block layout needs a two-phase pass with scratch |
 | cm path limits: a stem that writes cm directly (up to 0.97 M an RT-1 image **[E]**), no strided cm to cm (about 1 M an image **[E]**), a faster multi-pass transpose for `cm_tm_convert` (0.1 to 0.2 cycles an element, unbuilt) | RT-1, NoMaD | depthwise MULT at most about 88% on cm, `dwconv2d_tm` 10 to 45% |
 | Short-sequence attention key-lane fill (49 keys 33%, 17 keys 12%) | GR00T DiT, HPT (49 keys), CogACT | ISA-blocked: see proposals |
 | `gemm_tm` `in_features` > 16384 (CR11.L of `cm_out`); `layernorm_rows` features > 4096 | OpenVLA OFT head (28672), GR00T connector (4608); under 0.1% | |
@@ -1376,7 +1376,7 @@ Not decided and not implemented. The share is of the listed models' cycles
 
 | Proposal | Would unblock | Models and share |
 |---|---|---|
-| `MULT.RC.VE2`: two scalars (lanes 0 to 63 times `R[srcA]`, 64 to 127 times `R[srcB]`) | P64 3x3 64-channel conv from 75% to about 97% | ACT 19% of the model, MDT 10%, HPT 5.6% |
+| `MULT.RC.VE2`: two scalars (lanes 0 to 63 times `R[srcA]`, 64 to 127 times `R[srcB]`) | P64 3x3 64-channel conv from 89% (`conv2d_tm_c64b`) to about 97% | ACT 19% of the model, MDT 10%, HPT 5.6% |
 | Partitioned `MULT.RC.VE` (scalar per DS partition, `idx + g * stride`) with a segmented `AGG.SUM` (one sum per partition to `dest + g`) | packing several heads' keys in one 128-lane row for short `lk`; also `gemm_tm` `cm_out` per-head lane offset | about 2x on GR00T DiT self-attention and HPT (`lk` 49), about 4x on CogACT (`lk` 17); GR00T 0.5% of the model |
 | A second load port or several `R_ACC` | depthwise MULT above 50% | RT-1 12% of an image, NoMaD |
 | `ACTIVATE` result into `R0` / `R1`, or a gated `act(a) * b` (relates to issue #129) | no store and reload when an activation feeds a multiply: `swiglu_gate` 3 cycles a row, the `gemm_tm` gated pass 3 words a row, `rnn_cell_tm` LSTM 10 loads, GroupNorm FiLM 4 words against 2 | every gated MLP (SmolVLA, pi0, OpenVLA, GR00T), the RNN cells (Dreamer, locomotion) |
