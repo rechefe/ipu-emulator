@@ -1283,20 +1283,20 @@ the session notes (`sol/*_detail.md`), not in the repo.
 | pi0.5 | 19,847 M | 98.9 | 0.05 inf/s, 2.5 actions/s | no, weights streamed |
 | OpenVLA-7B | 16,672 M (OFT 1 image 19,146 M, 2 images 34,347 M) | 98.2 (OFT 98.9, 98.8) | 0.060 inf/s = 0.42 actions/s; OFT 2.9 / 1.6 actions/s | no, 27 GB of weights |
 | GR00T N1.5 (1 camera) | 2,241 M | 98.6 | 0.45 inf/s, 7.1 actions/s | not costed (3B parameters, streamed) |
-| ACT (4 cameras 480x640, chunk 100) | 619.1 M | 90.0 | 1.6 inf/s, 161 actions/s | not costed |
+| ACT (4 cameras 480x640, chunk 100) | 598.6 M (was 619.1 M) | 93.1 | 1.67 inf/s, 167 actions/s | not costed |
 | Diffusion Policy (robomimic, 2 cameras) | 717.0 M (100 DDPM); 78.2 M (10 DDIM) | 98.7; 97.6 | 1.40; 12.8 inf/s | no, weights streamed |
 | DP3 | 71.3 M | 98.9 (real-tap) | 14 inf/s | not costed |
 | Octo-Base (B / cached C) | 518.6 M / 273.1 M | 97.0 | 7.7 / 14.6 actions/s against about 5 Hz **[M]** | yes, 496 of 537 MB; T5-base runs on the host |
 | RT-1 (6 images; cached) | 155.6 M; 32.8 M (was 180.9 M; 37.0 M) | 64.5; 69.7 | 6.4 / 30.5 steps/s against 3 Hz **[M]** | yes, 163 MiB |
 | TD-MPC2 5M / 19M / 48M (one MPPI step) | 192.7 M / 632.4 M / 1,505.9 M | 96.8 / 97.9 / 98.4 | 5.2 / 1.6 / 0.66 Hz against 50 Hz (DMControl): 9.6x / 32x / 76x short | yes, 35 / 96 / 226 MiB |
-| HPT-Large (2 cameras, config inferred **[M]**) | 44.7 M | 88.7 | 22.4 inf/s, 179 actions/s | yes, 276 MB |
+| HPT-Large (2 cameras, config inferred **[M]**) | 43.0 M (was 44.7 M) | 92.0 | 23.2 inf/s, about 186 actions/s | yes, 276 MB |
 | DreamerV3-L, acting | 9.0 M | 58.6 | 111 steps/s | yes, 371 MiB (imagination in chunks; 10.2 G cycles a batch, 95.4%) |
-| Gato-79M (config from memory **[M]**), steady step | 41.9 M (prefill 697 M) | 76.6 (prefill 79.5) | 24 Hz against 10 to 20 Hz **[M]** | steady 455 MB yes; prefill only in 4 query chunks |
+| Gato-79M (config from memory **[M]**), steady step | 33.9 M (was 41.1 M; prefill 570 M, was 697 M) | 93.6 (prefill 97.1) | 29 Hz against 10 to 20 Hz **[M]** | steady 455 MB yes; prefill only in 4 query chunks |
 | PerAct (keyframe) | 4,551 M as run; about 3.4 G with the new small-`cout` conv **[E]** | 60.5 as run | 0.22 inf/s, keyframe policy (no fixed rate) | weights 159 MB; the voxel phase needs depth-slab streaming |
-| DINO-WM | encode 51.4 M; predictor 189 M a sample-step; default CEM plan 6.56 T | 93.1 encode, 93 predictor | plan 1.8 h at 1 GHz | weights 160 MiB; CEM in groups of 5 samples (362 MiB) |
-| MDT | 42.9 M | 91.6 | 23.3 inf/s = 233 actions/s against 10 to 30 Hz **[M]** | yes, 310 MB |
-| Mamba Policy (parameter count 36.9 M against the paper's 47.9 M, unresolved) | 5.49 M | 83.4 | 182 inf/s, 729 actions/s against about 10 Hz **[M]** | yes, 141 to 183 MiB |
-| RVT-2 (both stages; host renderer not counted) | 508 M | 97.7 | 1.97 inf/s (keyframe) | yes, 376 MB |
+| DINO-WM | encode 51.4 M; predictor 189 M a sample-step before key-tile skipping; default CEM plan 5.93 T (was 6.56 T) | 93.1 encode; plan 93.3 | plan 1.65 h at 1 GHz | weights 160 MiB; CEM in groups of 5 samples (362 MiB) |
+| MDT | 42.2 M (was 42.9 M) | 93.0 | 23.7 inf/s = 237 actions/s against 10 to 30 Hz **[M]** | yes, 310 MB |
+| Mamba Policy (parameter count 36.9 M against the paper's 47.9 M, unresolved) | 5.16 M (was 5.49 M; selective scan 0.8% **[E]**) | 88.8 | 194 inf/s, about 776 actions/s against about 10 Hz **[M]** | yes, 141 to 183 MiB |
+| RVT-2 (both stages; host renderer not counted) | 508.8 M (9-tap softmax now pinned; gap 1.33 M to 0.24 M **[E]**) | 97.5 | 1.97 inf/s (keyframe) | yes, 376 MB |
 | NoMaD (deploy: 8 samples, 1 goal) | 10.21 M (was 10.82 M) | 58.6 | 98 inf/s against 4 Hz **[E]** | yes, under 110 MiB |
 | Locomotion, batch 1 | transformer 20.4 us; MLP 1.6 to 2.3 us; GRU-256 2.8 us | 64.5; about 96; 96.5 | about 1000x the 50 Hz need | yes |
 
@@ -1318,6 +1318,12 @@ What the new kernels changed in these rows:
 - **Octo** attention uses `kv_tiles` (-24.6%), **Gato** and **HPT** `act`
   GELU / mish on the norms, **OpenVLA** decode `cm_row` (-13% of a step); these
   are already in the cycles of the pinned formulas, not in the table.
+- **Refresh of 2026-12-08** (pinned formulas, layers swapped in the mapping
+  scripts): `conv2d_tm_c64b` (ACT, MDT, HPT, Gato's patch conv; odd-sized
+  layer1 such as MDT's 21x21 gripper camera stays on `conv2d_tm_c64`),
+  `head_dim` 32 and `attn_decode_hd` (Gato), key-tile skipping (DINO-WM),
+  any softmax group (RVT-2), `act_out` tanh / ELU (HPT, locomotion) and
+  `gather_rows` embeddings (a few hundred to a few thousand cycles a model).
 
 ### Memory fit
 
