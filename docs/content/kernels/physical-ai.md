@@ -1302,6 +1302,10 @@ the session notes (`sol/*_detail.md`), not in the repo.
 | RVT-2 (both stages; host renderer not counted) | 508.8 M (9-tap softmax now pinned; gap 1.33 M to 0.24 M **[E]**) | 97.5 | 1.97 inf/s (keyframe) | yes, 376 MB |
 | NoMaD (deploy: 8 samples, 1 goal) | 8.62 M (was 10.82 M) **[E]** | 69.4 | 116 inf/s against 4 Hz **[E]** | yes, under 110 MiB |
 | Locomotion, batch 1 | transformer 20.4 us; MLP 1.6 to 2.3 us; GRU-256 2.8 us | 64.5; about 96; 96.5 | about 1000x the 50 Hz need | yes |
+| VQ-BeT (one 84 px ResNet-18, GPT d512 x 8 x 11 tokens; config **[M]**) | 4.45 M | 92.9 | 225 inf/s against about 10 Hz **[M]** | yes, 45 MiB |
+| RDT-1B (3 cameras x 2 frames, SigLIP so400m, 28-layer DiT, 5 steps) | 15,590 M (SigLIP 51%, adaptors + cross K/V over 4,374 image tokens 28%, DiT 21%) | 98.1 | 0.064 inf/s, 4.1 actions/s against about 6 Hz | no: 6.1 GiB of weights (stream a 160 MiB layer at a time), cross K/V cache 0.93 GiB |
+| Depth Anything V2-S (518 px; 266 px) | 482.7 M; 99.8 M | 93.1; 92.5 | 2.1 / 10.0 fps (perception, 10 to 30 Hz) | yes, about 95 MiB weights + up to 300 MiB activations |
+| 3D Diffuser Actor (4 cameras, 100 DDPM steps; config **[M]**) | 115.7 M (ResNet-50 trunk 82%) | 86.2 | 8.6 Hz (keyframe) | yes, 18 MiB |
 
 What the new kernels changed in these rows:
 
