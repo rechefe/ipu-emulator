@@ -1196,7 +1196,7 @@ formula pinned in the kernel's test). Formulas are the `.asm` header's;
 | `gather_rows` | row gather `y[i] = table[idx_i]`, scatter, scatter-add, for indices the **host** knows (tokenizer ids, fixed tables): 15 indices a call in CRs, each 0..65535 | `3 + count (ct + 1)`; scatter-add `4 + count (2 ct + 1)` | 50-token embedding: SmolVLA 462 cycles, OpenVLA 1,662 (4 calls) |
 | `onehot_gather` | exact one-hot from indices **computed on chip** (float index row), `relu(1 - (v - idx)^2)`, for `gemm_tm` to select rows of a small table (V <= 2048) | `5 + cv (3 tokens + 2)`, `cv = ceil(V / 128)` | DreamerV3 32 x 32 classes: 103; RT-1 action bins 11 x 256: 75 |
 | `attn_scores_tm`, `attn_v_tm` `kv_tiles`; `attn_softmax_tm` `lk` <= 8192 | as the `_hd` pair: K^T / V^T / mask laid out for `Ts` tiles, a call computes its first `T`; `attn_scores_tm` CR14 is now `mk` / `mk_u` | words unchanged | DINO-WM predictor attention 58.99 M to 39.09 M a sample (-33.7%) |
-| `conv2d_tm_c64b` | 3x3 stride-1 64 to 64 conv on the same P64 rows as `conv2d_tm_c64` (no repack), 2x2 output blocks: two V rows `(a|d)`, `(e|b)` and two H rows `(a|b)`, `(d|e)`, 1280 MACs for 1152 rows of work; routed over `conv2d_tm_c64` where it applies (even `h`, `w`; `act` none or relu) | interior block 1299 cycles (1298 without residual); full sum in the `.asm` header | 56x56 89.1% (was 73.9%), 28x28 89.5%; ACT layer1 4.78 M to 3.96 M (-17.1%) |
+| `conv2d_tm_c64b` | 3x3 stride-1 64 to 64 conv on the same P64 rows as `conv2d_tm_c64` (no repack), 2x2 output blocks: two V rows `(a|d)`, `(e|b)` and two H rows `(a|b)`, `(d|e)`, 1280 MACs for 1152 rows of work; routed over `conv2d_tm_c64` for `act` none or relu, any `h`, `w` >= 2 (odd sizes add half-block tail passes) | interior block 1299 cycles (1298 without residual); full sum in the `.asm` header | 56x56 89.1% (was 73.9%), 28x28 89.5%, 21x21 87.2%, 19x19 87.0%; ACT layer1 4.78 M to 3.96 M (-17.1%); Diffusion Policy layer1 1.19 M to 0.99 M |
 
 Converting costs about 1 cycle an element, so a model switches layout only at
 stage boundaries (see the RT-1 and NoMaD rows below).
@@ -1210,7 +1210,7 @@ stage boundaries (see the RT-1 and NoMaD rows below).
   54.4%.
 - **P64 neighbours: closed.** `maxpool2d_tm` writes P64, `groupnorm_mish_tm`
   `w64` normalizes it and `gated_residual_rows` `act` = relu fuses the block exit.
-  `conv2d_tm_c64` stays at its 75% two-pixel ceiling; `conv2d_tm_c64b` (table above) takes the 3x3 stride-1 64-channel convs to 89%.
+  `conv2d_tm_c64` stays at its 75% two-pixel ceiling; `conv2d_tm_c64b` (table above) takes the 3x3 stride-1 64-channel convs to 87 to 89%.
 - **Depthwise 10-45%** (`dwconv2d_tm`): two LOADs a tap, MULT at most 50%
   busy, times the lane fill. Keeping tap weights resident does not reach
   past 60% (3x3) / 53% (5x5) even with every lane full: MULT reads only
@@ -1320,7 +1320,7 @@ What the new kernels changed in these rows:
   are already in the cycles of the pinned formulas, not in the table.
 - **Refresh of 2026-12-08** (pinned formulas, layers swapped in the mapping
   scripts): `conv2d_tm_c64b` (ACT, MDT, HPT, Gato's patch conv; odd-sized
-  layer1 such as MDT's 21x21 gripper camera stays on `conv2d_tm_c64`),
+  odd sizes such as MDT's 21x21 gripper camera and Diffusion Policy's 19x19 / 21x21 came later and are not in these totals),
   `head_dim` 32 and `attn_decode_hd` (Gato), key-tile skipping (DINO-WM),
   any softmax group (RVT-2), `act_out` tanh / ELU (HPT, locomotion) and
   `gather_rows` embeddings (a few hundred to a few thousand cycles a model).
