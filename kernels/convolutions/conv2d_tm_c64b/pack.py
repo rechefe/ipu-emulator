@@ -50,7 +50,7 @@ def walk() -> list[tuple[int, int, int, tuple[int, int], tuple[int, int]]]:
     for s in (0, 1):  # VB = (e | b): lanes 191..0 of X(y, p) ++ X(y, p + 1)
         out += [(s, lane // HALF, lane % HALF, E, B) for lane in range(191, -1, -1)]
     for dy, lo, hi in ((-1, A, B), (2, D, E)):  # H1 = (a | b), H2 = (d | e)
-        out += [(dy, 2, lane, lo, hi) for lane in range(HALF)]  # seg b: X(y, p + 1) lo
+        out += [(dy, 2, lane, lo, hi) for lane in range(HALF - 1, -1, -1)]  # seg b: X(y, p + 1) lo
         out += [(dy, lane // HALF - 2, lane % HALF, lo, hi) for lane in range(64, 256)]
     assert len(out) == MACS
     return out

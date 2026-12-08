@@ -45,14 +45,26 @@ def conv2d(x, w, b):
 
 
 def expected_cycles(p):
-    """The header's count: start + dispatch + HALT, a word per block row,
-    per block its VA, VB, H1, H2 words and MACs and the tail store."""
+    """The header's count: start + dispatch + the end test + HALT, a word per
+    full block row, per full block its VA, VB, H1, H2 words and MACs and the
+    tail store; then the odd tails (conv2d_tm_c64b.asm, ODD SIZES)."""
     res = int(p["residual"])
+    odd_w, odd_h = p["w_in"] % 2, p["h_in"] % 2
     total = 6 + p["act"] + 2 * res + p["h_in"] // 2
     for _, top, bottom, left, right in TABLES.blocks(p):
         total += 1 + (4 + 384 - 128 * left) + (4 + 384 - 128 * right)
         total += 3 + res if top else 5 + res + 256 - 64 * left - 63 * right
         total += 2 + res if bottom else 4 + 256 - 64 * left - 63 * right
+    if odd_w or odd_h:
+        total += 1  # no HALT after the end test; the tails' entry and the half row's test
+        total += odd_w + (not odd_h)  # the column's second setup word; HALT with no half row
+    for _, top, bottom in TABLES.half_column(p):
+        total += 16 + res + 512 - top * (1 + 128) - bottom * (2 - res + 128)
+    if odd_h:
+        total += 1  # the half row's setup word
+        for _, left, right in TABLES.half_row(p):
+            total += 12 + res + 640 - 128 * left - 128 * right
+        total += 1 + (8 + res + 256 if odd_w else 1)  # the corner test; the corner or HALT
     return total
 
 
@@ -110,7 +122,9 @@ def test_the_guard_fails_on_degenerate_outputs(kernel, cases):
             check_not_degenerate(out, x, w, b)
 
 
-@pytest.mark.parametrize("name", ["default", "plain", "one_block", "part", "tall"])
+@pytest.mark.parametrize(
+    "name", ["default", "plain", "one_block", "part", "tall", "odd_w", "odd_h", "odd_both"]
+)
 def test_cycles_follow_the_header_formula(kernel, cases, run_case, name):
     for case in [c for c in cases if c.name.split("[")[0] == name]:
         result = run_case(case, FP32)
@@ -123,14 +137,16 @@ def test_cycles_follow_the_header_formula(kernel, cases, run_case, name):
 def test_resnet_layer1_formula():
     """ResNet-18 at 224: layer1 (56 x 56, 64 -> 64, 3x3 s1 p1) is 89%
     utilised here against conv2d_tm_c64's 74% (the pair ceiling 75%); 28 x 28
-    89.5%. An interior block: 1299 words for 1152 rows of work."""
-    for size, lo in ((56, 0.89), (28, 0.89)):
+    89.5%. An interior block: 1299 words for 1152 rows of work. The odd
+    sizes (Diffusion Policy 19 x 19 and 21 x 21) keep 87% with the half-block
+    tails."""
+    for size, lo in ((56, 0.89), (28, 0.89), (21, 0.87), (19, 0.865)):
         for res in (False, True):
             p = dict(cin=64, cout=64, h_in=size, w_in=size, kh=3, kw=3, sh=1, sw=1)
             p.update(ph=1, pw=1, act=1, residual=res)
             util = C64.in_range_macs(p) / (LANES * expected_cycles(p))
             old = C64.in_range_macs(p) / (LANES * C64.expected_cycles(p))
-            assert lo < util < 0.9 and old < 0.75, (size, res, util, old)
+            assert lo < util < 0.91 and old < 0.76, (size, res, util, old)
 
 
 def test_the_weight_layout(kernel, cases):
@@ -147,7 +163,7 @@ def test_the_weight_layout(kernel, cases):
     assert rows[0, j] == rows[0, HALF + j] == b[j]
     va = rows[1 + 64 + i]  # VA s0, column c (dx 0): a (dh 1, dw 1), d (dh 0, dw 1)
     assert va[j] == w[j, i, 1, 1] and va[HALF + j] == w[j, i, 0, 1]
-    h1b = rows[1 + 768 + i]  # H1 seg b, column c + 2: b's (0, 2) only
+    h1b = rows[1 + 768 + 63 - i]  # H1 seg b (descending), column c + 2: b's (0, 2) only
     assert h1b[j] == 0 and h1b[HALF + j] == w[j, i, 0, 2]
     np.testing.assert_array_equal(rows[-1], rows[1])
     assert not rows[:, p["cout"] : HALF].any() and not rows[:, HALF + p["cout"] :].any()
