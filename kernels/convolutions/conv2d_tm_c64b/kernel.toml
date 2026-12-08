@@ -1,0 +1,137 @@
+# conv2d_tm_c64b: ResNet-18 layer1's 3x3 s1 p1 conv, 64 -> 64 channels, in
+# 2x2 output blocks (H and V accumulator rows, the V rows through scratch):
+# 89% at 56 x 56 against conv2d_tm_c64's 74%. P64 in and out (conv2d_tm_c64's
+# layout): chains with it and with itself. One binary for every shape,
+# activation and residual setting (conv2d_tm_c64b.asm).
+[kernel]
+op = "conv2d"
+cost = 1                                 # an alternative to conv2d_tm_c64 until the routing is switched
+formats = ["fp32"]
+tables = "tables.py:tables"              # the edge paths decide the walks
+
+[params]
+cin      = { type = "int", min = 1, max = 64 }
+cout     = { type = "int", min = 1, max = 64 }
+h_in     = { type = "int", min = 2, max = 1024, multiple_of = 2 }
+w_in     = { type = "int", min = 2, max = 1024, multiple_of = 2 }
+kh       = { type = "int", choices = [3], default = 3 }
+kw       = { type = "int", choices = [3], default = 3 }
+sh       = { type = "int", choices = [1], default = 1 }
+sw       = { type = "int", choices = [1], default = 1 }
+ph       = { type = "int", choices = [1], default = 1 }
+pw       = { type = "int", choices = [1], default = 1 }
+act      = { type = "int", choices = [0, 1], default = 0 }     # 0 none, 1 relu
+residual = { type = "bool", default = false }                  # y = act(conv + b + r)
+
+[derived]
+w2      = "w_in // 2"                                         # x rows an image row
+fits    = "1 / (1 + max(0, h_in * w2 - 32767))"               # 16-bit halves
+pitch   = "halves(w2, w2 - 1)"                                # LOW: w2; HIGH: w2 - 1 (the last p)
+pitch2  = "halves(w2 + 1, 2 * w2)"
+pitch3  = "halves(2 * w2 - 1, 2 * w2 + 1)"
+bot     = "halves((h_in - 2) * w2, 320)"                      # LOW: the bottom block row's X(r, 0); HIGH: the (d | e) window
+lims    = "halves(254, 62)"                                   # the ascending loops' last lane - 1
+c64s    = "halves(64, 128)"
+c256s   = "halves(256, 384)"
+mode_nr = "halves(ds(128), act)"                              # LOW: every lane; HIGH: the copy
+mode_r  = "halves(ds(128), act + 2)"
+
+[inputs.x]
+shape = ["h_in", "w_in", "cin"]          # P64: row h * w2 + w // 2, lanes 64 (w % 2) + i
+pack = "pixels64"
+
+[inputs.wb]
+shape = ["cout", "cin * kh * kw + 1"]    # torch's weight flattened, then the bias (conv2d_tm's)
+pack = "conv2d_tm_c64b_weights"          # pack.py: the bias row, the 1280 MAC rows in walk order, row 1 again
+
+[inputs.r]
+shape = ["h_in", "w_in", "cout"]         # the residual (shortcut), y's layout
+pack = "pixels64"
+when = "residual"
+
+[outputs.y]
+shape = ["h_in", "w_in", "cout"]         # P64
+pack = "pixels64"
+
+# Placeholder: the one binary names CR4 in every case; without a residual a
+# 1-row region no executed word reads.
+[scratch.no_r]
+shape = [1, 128]
+when = "not residual"
+
+[scratch.vs]                             # VA (a | d), VB (e | b): stored, then reloaded into slots 2 and 3
+shape = [2, 128]
+
+[scratch.lanes]                          # the R_MASK image: slot 1 lanes 0..63, slot 2 lanes 64..127
+shape = [1, 128]
+bytes = "gen.py:lane_masks"
+
+[abi]
+x       = "CR2"
+wb      = "CR3"
+r       = { register = "CR4", when = "residual" }
+no_r    = { register = "CR4", when = "not residual" }
+y       = "CR5"
+vs      = "CR6"
+lanes   = "CR7"
+pitch   = "CR8"
+pitch2  = "CR9"
+pitch3  = "CR10"
+bot     = "CR11"
+lims    = "CR12"
+c64s    = "CR13"
+c256s   = "CR14"
+mode_nr = { register = "CR15", when = "not residual" }
+mode_r  = { register = "CR15", when = "residual" }
+
+[golden]
+reference = "reference.py:reference"
+tolerance = { fp32 = "FP32_LONG" }       # up to 9 * 64 = 576 fp32 ACC.ADD terms a lane, merged through scratch
+
+[cases.default]                          # a ResNet-18 basic block's second conv: + shortcut, ReLU; every edge kind + an interior block
+cin = 64
+cout = 64
+h_in = 6
+w_in = 6
+act = 1
+residual = true
+generator = "gen.py:fan_in"
+
+[cases.plain]                            # the basic block's first conv without its ReLU: no residual
+cin = 64
+cout = 64
+h_in = 6
+w_in = 6
+generator = "gen.py:fan_in"
+
+[cases.one_block]                        # 2 x 2: one block, clipped on all four sides
+cin = 5
+cout = 7
+h_in = 2
+w_in = 2
+act = [0, 1]
+residual = [false, true]
+generator = "gen.py:fan_in"
+
+[cases.part]                             # part-filled lanes, a wide image (several interior columns)
+cin = 20
+cout = 33
+h_in = 4
+w_in = 8
+act = 1
+generator = "gen.py:fan_in"
+
+[cases.tall]                             # one pair column (left = right edge), several block rows
+cin = 64
+cout = 64
+h_in = 8
+w_in = 2
+residual = true
+generator = "gen.py:fan_in"
+
+[benchmark]
+per = "h_in"
+points = [
+    { cin = 64, cout = 64, h_in = 8, w_in = 8, act = 1, residual = true },
+    { cin = 64, cout = 64, h_in = 8, w_in = 8, act = 1, residual = false },
+]

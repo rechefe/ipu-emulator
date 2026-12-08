@@ -41,6 +41,7 @@ KERNELS = {
         "conv2d_tm",
         "conv2d_tm_c3",
         "conv2d_tm_c64",
+        "conv2d_tm_c64b",
         "conv3x3_relu",
         "conv3x3_relu_cin1",
         "conv_first_layer",
