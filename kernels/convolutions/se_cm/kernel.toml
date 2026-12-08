@@ -7,7 +7,7 @@ formats = ["fp32"]                       # ACTIVATE.EXACT sigmoid
 tables = "tables.py:tables"
 
 [params]
-channels = { type = "int", min = 1, max = 255 }    # pwconv2d_cm's cin range (the cm stages)
+channels = { type = "int", min = 1, max = 4096 }   # fold > 255: pwconv2d_cm's chunked table
 fold     = { type = "bool", default = false }      # false: pool, true: fold
 h        = { type = "int", min = 1, max = 1024, default = 1 }
 w        = { type = "int", min = 1, max = 1024, default = 1 }
@@ -20,7 +20,12 @@ nbm1   = "nb - 1"
 tb0    = "min(channels, 128) - 1"
 cm1    = "channels - 1"
 cn     = "channels"
-big    = "min(1, max(0, channels - 128))"
+big    = "halves(min(1, max(0, channels - 128)), min(1, max(0, channels - 255)))"
+fstep  = "halves(2 * ceil(channels / 255) - 1, ceil(channels / 128) - 1)"
+fch    = "halves(ceil(channels / 255), 2 * ceil(channels / 255))"
+fbd    = "(cout - 1) * 2 * ceil(channels / 255)"
+fm     = "halves(2 * ceil(channels / 255) + 2, 2 * ceil(channels / 255) + 3)"
+fe     = "halves(3, 4)"
 lp     = "2 * cout - 2"
 
 [inputs.x]
@@ -52,11 +57,11 @@ pack = "cm_pw_weights"
 when = "fold"
 
 [scratch.e]
-shape = [3, 128]
+shape = [5, 128]
 bytes = "pack.py:half_bias"
 
 [scratch.ws]
-shape = [2, 128]
+shape = ["2 * ceil(channels / 255) + 4", 128]
 
 [abi]
 x    = { register = "CR2", when = "not fold" }
@@ -68,11 +73,16 @@ wb   = { register = "CR4", when = "fold" }
 e    = "CR5"
 ws   = "CR6"
 fold = "CR7"
-nb   = "CR8"
-nbm1 = "CR9"
-tb0  = "CR10"
-cm1  = "CR11"
-cn   = "CR12"
+nb   = { register = "CR8", when = "not fold" }
+nbm1 = { register = "CR9", when = "not fold" }
+tb0  = { register = "CR10", when = "not fold" }
+cm1  = { register = "CR11", when = "not fold" }
+cn   = { register = "CR12", when = "not fold" }
+fstep = { register = "CR8", when = "fold" }
+fch  = { register = "CR9", when = "fold" }
+fbd  = { register = "CR10", when = "fold" }
+fm   = { register = "CR11", when = "fold" }
+fe   = { register = "CR12", when = "fold" }
 big  = "CR13"
 lp   = "CR14"
 
@@ -87,7 +97,7 @@ w = 9
 generator = "gen.py:data"
 
 [cases.pool_tiles]                       # two channel tiles (store + re-seed), one row a channel
-channels = [144, 255]
+channels = [144, 300]
 h = 3
 w = 3
 pad = 0
@@ -99,6 +109,12 @@ channels = [40, 128, 144, 255]
 cout = [1, 24]
 generator = "gen.py:data"
 
+[cases.fold_big]                         # chunked tables: 2 chunks; 3 (the last ONE channel)
+fold = true
+channels = [300, 511]
+cout = [1, 3]
+generator = "gen.py:data"
+
 [benchmark]
 per = "channels"
 points = [
@@ -108,4 +124,7 @@ points = [
     { channels = 144, fold = true, cout = 24 },        # NoMaD s2b2 fold
     { channels = 40, h = 150, w = 150 },               # RT-1 s1 pool
     { channels = 192, fold = true, cout = 32 },        # RT-1 s2 fold
+    { channels = 288, h = 38, w = 38 },                # RT-1 s3 pool
+    { channels = 288, fold = true, cout = 48 },        # RT-1 s3 fold
+    { channels = 576, fold = true, cout = 96 },        # RT-1 s4 fold
 ]

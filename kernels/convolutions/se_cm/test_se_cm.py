@@ -27,6 +27,8 @@ _spec.loader.exec_module(PACK)
 def expected_cycles(p):
     """The header's counts."""
     c = p["channels"]
+    if p["fold"] and c > 255:
+        return 16 + -(-c // LANES) + PACK.chunks(c) * (10 + 2 * p["cout"])
     if p["fold"]:
         return 13 + 2 * p["cout"] + 5 * (c > LANES)
     tiles = -(-c // LANES)
@@ -46,9 +48,10 @@ def test_model_shapes_from_the_formula():
     assert expected_cycles(fold(32, 16)) == 45  # channel_scale_rows 2 309
     assert expected_cycles(pool(40, 150)) == 7_246  # 11 254
     assert expected_cycles(fold(40, 24)) == 61  # 11 255
+    assert expected_cycles(fold(576, 96)) == 16 + 5 + 3 * (10 + 192)
 
 
-@pytest.mark.parametrize("name", ["default", "pool_tiles", "fold"])
+@pytest.mark.parametrize("name", ["default", "pool_tiles", "fold", "fold_big"])
 def test_cycles_follow_the_header_formula(kernel, cases, run_case, name):
     for case in [c for c in cases if c.name.split("[")[0] == name]:
         result = run_case(case, FP32)
@@ -57,8 +60,9 @@ def test_cycles_follow_the_header_formula(kernel, cases, run_case, name):
         assert result.cycles == expected_cycles(p), (case.name, result.cycles)
 
 
-def test_fold_equals_gating_the_plane(kernel, cases, run_case):
-    case = next(c for c in cases if c.name.startswith("fold") and "144" in c.name)
+@pytest.mark.parametrize("width", ["144", "511"])
+def test_fold_equals_gating_the_plane(kernel, cases, run_case, width):
+    case = next(c for c in cases if c.name.startswith("fold") and width in c.name)
     plan = plan_case(kernel, case.values, FP32, case=case.decl)
     t = inputs_for(case, plan).tensors
     result = run_case(case, FP32)

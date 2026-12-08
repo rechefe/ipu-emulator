@@ -23,15 +23,20 @@ _spec = importlib.util.spec_from_file_location("pwconv2d_cm_pack", HERE / "pack.
 PACK = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(PACK)
 
-NAMES = ["default", "project_res", "wide_cin", "edges", "identity"]
+NAMES = ["default", "project_res", "wide_cin", "big_cin", "edges", "identity"]
 
 
 def expected_cycles(p):
-    """The header's count: start + dispatch, per output channel 2 + nb rows."""
+    """The header's count: start + dispatch, per output channel 2 + nb rows
+    (big cin: CH chunk reloads a row)."""
     res = int(p["res"])
     mode = p["act"] + 4 * res
     nb = PACK.geometry(p)["nb"]
-    return 5 + mode + p["cout"] * (2 + nb * (p["cin"] + 1 + res))
+    cin, ch = p["cin"], PACK.chunks(p["cin"])
+    if ch == 1:
+        return 5 + mode + p["cout"] * (2 + nb * (cin + 1 + res))
+    one = cin - 255 * (ch - 1) == 1
+    return 14 + mode + p["cout"] * nb * (cin + 1 + res + 2 * ch - one)
 
 
 def utilisation(p):
@@ -53,6 +58,9 @@ def test_model_shapes_from_the_formula():
     assert utilisation(nomad_project) > 0.86
     assert utilisation(rt1_project) > 0.95
     assert utilisation(rt1_expand) > 0.93
+    rt1_s4 = shape(576, 96, 19, res=True)  # three chunks
+    assert expected_cycles(rt1_s4) == 14 + 4 + 96 * 4 * (576 + 2 + 6)
+    assert utilisation(rt1_s4) > 0.68  # the 19 x 19 plane fills 70% of its rows
 
 
 @pytest.mark.parametrize("name", NAMES)

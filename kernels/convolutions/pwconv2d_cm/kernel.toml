@@ -7,7 +7,7 @@ formats = ["fp32"]                       # ACTIVATE.EXACT silu
 tables = "tables.py:tables"
 
 [params]
-cin   = { type = "int", min = 1, max = 255 }      # + the bias: one R0 / R1 pair
+cin   = { type = "int", min = 1, max = 4096 }     # > 255: chunks of 255, one R0 / R1 pair each
 cout  = { type = "int", min = 1, max = 4096 }
 h     = { type = "int", min = 1, max = 1024 }
 w     = { type = "int", min = 1, max = 1024 }
@@ -18,11 +18,16 @@ res   = { type = "bool", default = false }        # y = act(conv + b + r): the M
 [derived]
 pitch  = "w + pad"
 nb     = "ceil(((h + 2 * pad) * (w + pad) + pad) / 128)"   # rows a channel
-lb     = "cin - 3"
+chunks = "ceil(cin / 255)"
+bidx   = "min(cin, 255)"
+lb     = "cin - 255 * (ceil(cin / 255) - 1) - 3"
 nbm1   = "nb - 1"
 ylast  = "cout * nb - 1"
-mode_nr = "act"
-mode_r  = "act + 4"
+mode_nr = "act + 8 * min(1, ceil(cin / 255) - 1)"
+mode_r  = "act + 4 + 8 * min(1, ceil(cin / 255) - 1)"
+# CR13.H: the chunk after which a last chunk of ONE channel follows (else 32767)
+chk    = "halves(ceil(cin / 255) - 1, (1 - min(1, cin - 255 * (ceil(cin / 255) - 1) - 1)) * max(0, ceil(cin / 255) - 2) + min(1, cin - 255 * (ceil(cin / 255) - 1) - 1) * 32767)"
+wstep  = "halves(2 * ceil(cin / 255), 253)"
 
 [inputs.x]
 shape = ["cin", "h", "w"]
@@ -30,7 +35,7 @@ pack = "cm_plane"                        # pack.py: nb rows a channel, pad ring 
 
 [inputs.wb]
 shape = ["cout", "cin + 1"]              # torch's [cout, cin] weight, then the bias
-pack = "cm_pw_weights"                   # pack.py: two rows an output channel + one zero row
+pack = "cm_pw_weights"                   # pack.py: 2 CH rows an output channel + one zero row
 
 [inputs.r]
 shape = ["cout", "h", "w"]
@@ -56,13 +61,15 @@ y     = "CR4"
 m     = "CR5"
 r     = { register = "CR6", when = "res" }
 no_r  = { register = "CR6", when = "not res" }
-cin   = "CR7"
+bidx  = "CR7"
 nb    = "CR8"
 lb    = "CR9"
 nbm1  = "CR10"
 ylast = "CR11"
 mode_nr = { register = "CR12", when = "not res" }
 mode_r  = { register = "CR12", when = "res" }
+chk   = "CR13"
+wstep = "CR14"
 
 [golden]
 reference = "reference.py:reference"
@@ -94,6 +101,15 @@ w = 30
 act = 2
 generator = "gen.py:fan_in"
 
+[cases.big_cin]                          # cin > 255: two chunks (45 in the last); three, the last ONE channel
+cin = [300, 511]
+cout = 2
+h = 3
+w = 5
+res = [false, true]
+act = 1
+generator = "gen.py:fan_in"
+
 [cases.edges]                            # cin 1 (the loop skipped), no pad ring, one row
 cin = 1
 cout = [1, 5]
@@ -120,4 +136,6 @@ points = [
     { cin = 40, cout = 24, h = 150, w = 150 },                     # RT-1 s1b1 project
     { cin = 24, cout = 144, h = 150, w = 150, act = 1 },           # RT-1 s2b1 expand
     { cin = 192, cout = 32, h = 75, w = 75, res = true },          # RT-1 s2b2 project
+    { cin = 288, cout = 48, h = 38, w = 38, res = true },          # RT-1 s3b2 project
+    { cin = 576, cout = 96, h = 19, w = 19, res = true },          # RT-1 s4b2 project
 ]
