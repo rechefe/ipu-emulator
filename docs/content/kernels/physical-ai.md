@@ -1187,9 +1187,12 @@ formula pinned in the kernel's test). Formulas are the `.asm` header's;
 
 | `dwconv2d_cm` | pixels-in-lanes depthwise 3x3 / 5x5, stride 1, on `pwconv2d_cm`'s planes (expand, depthwise, project with no repack); bias, `act`; pad ring stored zero; k5 refused when the window spans more than 5 R_CYCLIC rows | `7 + hi + mode + C (1 + nb (k^2 + 1))`, `hi = (127 + kp P + kp) // 128`, `mode = act + 4 [k = 5]` | about 88% at 150x150, 81% at 48x48; RT-1 s1 40 ch: 226k to 72k; NoMaD s1 32 ch: 63.8k to 6.4k |
 
-Stride-2 depthwise has no cm kernel yet (it stays on `dwconv2d_tm`), and no
-cm to token-major conversion kernel exists, so the whole-block MBConv figures
-below are estimates.
+| `groupnorm_cm` | GroupNorm + `act` (0..4 as `groupnorm_mish_tm`) on cm planes; statistics over the real pixels only, pad ring stored zero; groups <= 64, a group may not straddle a 128-channel tile | `19 + act + 4 C nb + 3 C + 3 G + 16 ceil(C / 128)` (two passes, 2 MULT words a row each) | NoMaD stem to stage 2 GroupNorms 53.7k to 26.7k a frame |
+| `se_cm` | squeeze-excite on cm planes: `pool` writes the channel means in `gemm_tm`'s one-token layout; `fold` scales the next `pwconv2d_cm`'s weight columns by `sigmoid(z)` (exact: the SE output feeds only the project); the two FCs run on `gemm_tm`; channels <= 255 | pool `4 + C (nb + 1) + 2 T + [T > 1]`; fold `13 + 2 cout + 5 [C > 128]` | RT-1 stages 1 and 2 SE 112.5k to 36.8k an image |
+| `cm_tm_convert` | cm planes to token-major and back (direction in a CR), pad ring and pad lanes stored zero; cm to tm can decimate by 2; `MULT.RC.VE` picks an element, `AGG.SUM` places it: 1 word an element, the single-pass floor | about `C h_out w_out` (cm to tm), about `C (h w + 2 nb + 4 h)` (tm to cm); exact count in `walk.py` | RT-1 150x150, 40 channels: 902k / 966k; NoMaD 48x48, 32 channels: 74k / 85k |
+
+Converting costs about 1 cycle an element, so a model switches layout only at
+stage boundaries (see the RT-1 and NoMaD rows below).
 
 ### Known limits and open items
 
@@ -1277,7 +1280,7 @@ the session notes (`sol/*_detail.md`), not in the repo.
 | Diffusion Policy (robomimic, 2 cameras) | 717.0 M (100 DDPM); 78.2 M (10 DDIM) | 98.7; 97.6 | 1.40; 12.8 inf/s | no, weights streamed |
 | DP3 | 71.3 M | 98.9 (real-tap) | 14 inf/s | not costed |
 | Octo-Base (B / cached C) | 518.6 M / 273.1 M | 97.0 | 7.7 / 14.6 actions/s against about 5 Hz **[M]** | yes, 496 of 537 MB; T5-base runs on the host |
-| RT-1 (6 images; cached) | 180.9 M; 37.0 M | 55.4; 61.7 | 5.5 / 27 steps/s against 3 Hz **[M]** | yes, 163 MiB |
+| RT-1 (6 images; cached) | 155.6 M; 32.8 M (was 180.9 M; 37.0 M) | 64.5; 69.7 | 6.4 / 30.5 steps/s against 3 Hz **[M]** | yes, 163 MiB |
 | TD-MPC2 5M / 19M / 48M (one MPPI step) | 192.7 M / 632.4 M / 1,505.9 M | 96.8 / 97.9 / 98.4 | 5.2 / 1.6 / 0.66 Hz against 50 Hz (DMControl): 9.6x / 32x / 76x short | yes, 35 / 96 / 226 MiB |
 | HPT-Large (2 cameras, config inferred **[M]**) | 44.7 M | 88.7 | 22.4 inf/s, 179 actions/s | yes, 276 MB |
 | DreamerV3-L, acting | 9.0 M | 58.6 | 111 steps/s | yes, 371 MiB (imagination in chunks; 10.2 G cycles a batch, 95.4%) |
@@ -1287,7 +1290,7 @@ the session notes (`sol/*_detail.md`), not in the repo.
 | MDT | 42.9 M | 91.6 | 23.3 inf/s = 233 actions/s against 10 to 30 Hz **[M]** | yes, 310 MB |
 | Mamba Policy (parameter count 36.9 M against the paper's 47.9 M, unresolved) | 5.49 M | 83.4 | 182 inf/s, 729 actions/s against about 10 Hz **[M]** | yes, 141 to 183 MiB |
 | RVT-2 (both stages; host renderer not counted) | 508 M | 97.7 | 1.97 inf/s (keyframe) | yes, 376 MB |
-| NoMaD (deploy: 8 samples, 1 goal) | 10.82 M | 55.3 | 92 inf/s against 4 Hz **[E]** | yes, under 110 MiB |
+| NoMaD (deploy: 8 samples, 1 goal) | 10.21 M (was 10.82 M) | 58.6 | 98 inf/s against 4 Hz **[E]** | yes, under 110 MiB |
 | Locomotion, batch 1 | transformer 20.4 us; MLP 1.6 to 2.3 us; GRU-256 2.8 us | 64.5; about 96; 96.5 | about 1000x the 50 Hz need | yes |
 
 What the new kernels changed in these rows:
@@ -1297,13 +1300,14 @@ What the new kernels changed in these rows:
   100^3, 25% of the keyframe at 1.2% utilization): 14.1 M cycles at 95.9%. The
   PerAct total above is the run before this kernel; the re-estimate is not a
   new pinned run.
-- **RT-1 and NoMaD small-channel 1x1 convs** are covered by `pwconv2d_cm`
-  (87% at 48x48, 96 to 98% at 150x150) and their stride-1 depthwise by
-  `dwconv2d_cm`. Estimate **[E]** (stride-2 depthwise kept on `dwconv2d_tm`,
-  layout conversions not counted): RT-1 stages 1 and 2 about 10.06 M to 2.91 M,
-  one image 28.75 M to about 21.6 M (-25%); NoMaD stem to stage 2 about 522k to
-  150k a frame, about 1.9 M (-17%) of the deploy inference. The totals above
-  are the runs before these kernels. NoMaD still needs a GroupNorm on cm planes.
+- **RT-1 and NoMaD on the cm kernels** (`pwconv2d_cm`, `dwconv2d_cm`,
+  `groupnorm_cm`, `se_cm`, `cm_tm_convert`; a layout search picks cm or tm per
+  op and charges every conversion; formulas only, no end-to-end run). RT-1: one
+  image 28.78 M to 24.57 M (-15%); NoMaD deploy 10.82 M to 10.21 M (-6%). The
+  gain is smaller than the per-layer numbers suggest: conversions cost 2.16 M
+  an RT-1 image (8.8%) and 13.9% of a NoMaD frame, cm stops where the expanded
+  channels pass 255 (the `pwconv2d_cm` / `se_cm` limit), and stride-2 depthwise
+  is 4 to 9 times cheaper on `dwconv2d_tm` than stride-1 cm plus decimation.
 - **Octo** attention uses `kv_tiles` (-24.6%), **Gato** and **HPT** `act`
   GELU / mish on the norms, **OpenVLA** decode `cm_row` (-13% of a step); these
   are already in the cycles of the pinned formulas, not in the table.
@@ -1336,7 +1340,7 @@ none is implemented or scheduled.
 | Gap | Models and share | Note |
 |---|---|---|
 | `conv2d_tm_c64` 64-channel 3x3 at 75% (two-pixel ceiling; studied best layout about 87% at 56x56, hard bound about 90%) | ACT layer1 19% of the model, MDT 10%, HPT 5.6% | not built; a 2x2-block layout needs a two-phase pass with scratch |
-| Stride-2 depthwise on cm planes, cm to token-major conversion, GroupNorm on cm planes (`groupnorm_mish_tm` caps `T` at 128 there) | RT-1 stride-2 stages, NoMaD (a GN after every conv) | stride-1 `dwconv2d_cm` and `pwconv2d_cm` are built; depthwise MULT at most about 88%, `dwconv2d_tm` 10 to 45% |
+| cm path limits: `pwconv2d_cm` / `se_cm` channels > 255 (slicing `cin` through the residual seed: RT-1 to about 23.2 M an image **[E]**), a stem that writes cm directly (up to 0.97 M an RT-1 image **[E]**), no strided cm to cm (about 1 M an image **[E]**), a faster multi-pass transpose for `cm_tm_convert` (0.1 to 0.2 cycles an element, unbuilt) | RT-1, NoMaD | depthwise MULT at most about 88% on cm, `dwconv2d_tm` 10 to 45% |
 | Short-sequence attention key-lane fill (49 keys 33%, 17 keys 12%) | GR00T DiT, HPT (49 keys), CogACT | ISA-blocked: see proposals |
 | `gemm_tm` `in_features` > 16384 (CR11.L of `cm_out`); `layernorm_rows` features > 4096 | OpenVLA OFT head (28672), GR00T connector (4608); under 0.1% | |
 | `attn_*_tm`: `kv_tiles`, `lk` > 4096 (`attn_softmax_tm`), `lq` 2048 | PerAct (8000 keys; `_hd` takes up to 8192), Octo / DINO-WM block-causal skipping (DINO-WM about 9% of a plan) | `_hd` pair has `kv_tiles`; the host-side per-block split is not yet in a chain test |
