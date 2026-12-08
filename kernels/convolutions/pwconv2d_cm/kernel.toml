@@ -1,0 +1,123 @@
+# pwconv2d_cm: channel-major (pixels in the lanes) pointwise Conv2d, FP32:
+# y[o, q] = act(m[q] b[o] + SUM_c w[o, c] x[c, q] (+ r[o, q])) on the
+# zero-padded cm plane (pad ring kept zero). One binary for every shape.
+[kernel]
+op = "pwconv2d_cm"
+formats = ["fp32"]                       # ACTIVATE.EXACT silu
+tables = "tables.py:tables"
+
+[params]
+cin   = { type = "int", min = 1, max = 255 }      # + the bias: one R0 / R1 pair
+cout  = { type = "int", min = 1, max = 4096 }
+h     = { type = "int", min = 1, max = 1024 }
+w     = { type = "int", min = 1, max = 1024 }
+pad   = { type = "int", min = 0, max = 3, default = 1 }   # the ring a k = 2 pad + 1 depthwise reads
+act   = { type = "int", choices = [0, 1, 2, 3], default = 0 }   # identity, silu, relu, relu6
+res   = { type = "bool", default = false }        # y = act(conv + b + r): the MBConv skip
+
+[derived]
+pitch  = "w + pad"
+nb     = "ceil(((h + 2 * pad) * (w + pad) + pad) / 128)"   # rows a channel
+lb     = "cin - 3"
+nbm1   = "nb - 1"
+ylast  = "cout * nb - 1"
+mode_nr = "act"
+mode_r  = "act + 4"
+
+[inputs.x]
+shape = ["cin", "h", "w"]
+pack = "cm_plane"                        # pack.py: nb rows a channel, pad ring zero
+
+[inputs.wb]
+shape = ["cout", "cin + 1"]              # torch's [cout, cin] weight, then the bias
+pack = "cm_pw_weights"                   # pack.py: two rows an output channel + one zero row
+
+[inputs.r]
+shape = ["cout", "h", "w"]
+pack = "cm_plane"
+when = "res"
+
+[outputs.y]
+shape = ["cout", "h", "w"]
+pack = "cm_plane"                        # the pad ring is stored zero (test_pwconv2d_cm)
+
+[scratch.m]                              # the plane's pixel mask (1.0 / 0.0); row nb = row 0
+shape = ["nb + 1", 128]
+bytes = "pack.py:mask_bytes"
+
+[scratch.no_r]                           # placeholder: the one binary names CR6 in every case
+shape = [1, 128]
+when = "not res"
+
+[abi]
+x     = "CR2"
+wb    = "CR3"
+y     = "CR4"
+m     = "CR5"
+r     = { register = "CR6", when = "res" }
+no_r  = { register = "CR6", when = "not res" }
+cin   = "CR7"
+nb    = "CR8"
+lb    = "CR9"
+nbm1  = "CR10"
+ylast = "CR11"
+mode_nr = { register = "CR12", when = "not res" }
+mode_r  = { register = "CR12", when = "res" }
+
+[golden]
+reference = "reference.py:reference"
+tolerance = { fp32 = "FP32_LONG" }       # up to cin + 2 fp32 ACC.ADD terms a lane
+
+[cases.default]                          # silu expand, two rows a channel
+cin = 6
+cout = 3
+h = 9
+w = 14
+act = 1
+generator = "gen.py:fan_in"
+
+[cases.project_res]                      # MBConv project + skip, k5 ring, relu6 (mode 7)
+cin = 24
+cout = 4
+h = 6
+w = 20
+pad = 2
+act = 3
+res = true
+generator = "gen.py:fan_in"
+
+[cases.wide_cin]                         # cin past 128: weights and bias in R1
+cin = [200, 255]
+cout = 2
+h = 4
+w = 30
+act = 2
+generator = "gen.py:fan_in"
+
+[cases.edges]                            # cin 1 (the loop skipped), no pad ring, one row
+cin = 1
+cout = [1, 5]
+h = 3
+w = 3
+pad = 0
+res = [false, true]
+generator = "gen.py:fan_in"
+
+[cases.identity]                         # three rows a channel, no ring
+cin = 3
+cout = 5
+h = 10
+w = 30
+pad = 0
+generator = "gen.py:fan_in"
+
+[benchmark]
+per = "h"
+points = [
+    { cin = 32, cout = 16, h = 48, w = 48 },                       # NoMaD s1 project
+    { cin = 16, cout = 96, h = 48, w = 48, act = 1 },              # NoMaD s2b1 expand
+    { cin = 144, cout = 24, h = 24, w = 24, res = true },          # NoMaD s2b2 project
+    { cin = 40, cout = 24, h = 150, w = 150 },                     # RT-1 s1b1 project
+    { cin = 24, cout = 144, h = 150, w = 150, act = 1 },           # RT-1 s2b1 expand
+    { cin = 192, cout = 32, h = 75, w = 75, res = true },          # RT-1 s2b2 project
+]
