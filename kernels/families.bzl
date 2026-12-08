@@ -70,6 +70,7 @@ KERNELS = {
     ],
     "mobilevit": [],
     "normalize": [
+        "groupnorm_cm",
         "groupnorm_mish",
         "groupnorm_mish_tm",
         "l2_normalize_channels",
