@@ -1,0 +1,132 @@
+# attn_decode_hd: one-query (decode) attention over a K/V cache, all heads,
+# any head_dim (48, 64, 72, 96, 128, 256), FP32: scores, softmax (scale
+# folded into exp2) and P V in one call. K^T / V^T channel-major (gemm_tm
+# cm_out / cm_row's cache, capacity kv_tiles), q and o token-major. MHA /
+# GQA / MQA, one binary (attn_decode_hd.asm). Replaces attn_scores_hd +
+# attn_softmax_tm + attn_v_hd at lq = 1.
+[kernel]
+op = "attn_decode_hd"
+formats = ["fp32"]                       # ACTIVATE.EXACT identity / exp2 / reciprocal
+tables = "tables.py:tables"
+
+[params]
+heads      = { type = "int", min = 1, max = 64 }
+kv_heads   = { type = "int", min = 1, max = 64 }      # heads % kv_heads == 0 (MQA: 1)
+head_dim   = { type = "int", choices = [48, 64, 72, 96, 128, 256], default = 64 }
+lk         = { type = "int", min = 1, max = 8192 }    # cached keys attended (keys past lk ignored)
+kv_tiles   = { type = "int", min = 0, max = 64, default = 0 }    # cache capacity Ts in key tiles (0: ceil(lk / 128))
+q_tiles    = { type = "int", min = 0, max = 128, default = 0 }   # q row tiles (0: ceil(heads head_dim / 128))
+exp2_scale = { type = "float", default = 0.20823509991168976 }   # scale * log2(e): fp32(log2(e) / sqrt(48))
+
+[derived]
+group  = "heads / kv_heads"
+ktiles = "ceil(lk / 128)"
+kts    = "max(kv_tiles, ktiles)"         # Ts: the cache's key tiles
+tq     = "max(q_tiles, ceil(heads * head_dim / 128))"
+w      = "min(head_dim, 128)"            # channels a P V block
+ncb    = "head_dim / w"                  # blocks a head (2 at 256)
+hv     = "heads * ncb"
+tt     = "halves(ktiles - 1, max(0, ktiles - 2))"
+dg     = "halves(head_dim - 1, group)"
+dt     = "halves(head_dim * kts, kts)"
+wb     = "halves(w - 1, w - 4)"
+wn     = "halves(w * kts, (ncb - 1) * w * kts)"
+nh     = "halves(hv, heads)"
+ds2    = "halves(ds(128), ds(lk - 128 * (ktiles - 1)))"
+
+[inputs.q]
+shape = [1, "128 * tq"]                  # heads at stride head_dim
+
+[inputs.k]
+shape = ["kv_heads * head_dim", "max(lk, 128 * kv_tiles)"]    # K^T: row (head_dim g + c) * Ts + kt
+
+[inputs.v]
+shape = ["kv_heads * head_dim", "max(lk, 128 * kv_tiles)"]    # V^T: row (head_dim g + c) * Ts + kt
+
+[outputs.o]
+shape = [1, "heads * head_dim"]          # heads at stride head_dim
+
+[scratch.sc]                             # rows 0 .. T - 1 scores / e of the head, T + h max / 1 / sum
+shape = ["ktiles + heads", 128]
+
+[scratch.st]                             # a staging row a virtual head, then a zero row
+shape = ["hv + 1", 128]
+
+[abi]
+q          = "CR2"
+k          = "CR3"
+v          = "CR4"
+o          = "CR5"
+sc         = "CR6"
+st         = "CR7"
+exp2_scale = "CR8"
+tt         = "CR9"
+dg         = "CR10"
+dt         = "CR11"
+wb         = "CR12"
+wn         = "CR13"
+nh         = "CR14"
+ds2        = "CR15"
+
+[golden]
+reference = "reference.py:reference"
+tolerance = { fp32 = "TRANSCENDENT" }    # exp2, a reciprocal, head_dim- and lk-term fp32 sums
+
+[cases.default]                          # Radosavovic locomotion transformer: 4 x 48, 16 cached steps
+heads = 4
+kv_heads = 4
+head_dim = 48
+lk = 16
+
+[cases.head_dims]                        # every other head_dim, GQA 2, a partial second key tile
+heads = 2
+kv_heads = 1
+head_dim = [64, 72, 96, 128, 256]
+lk = 130
+
+[cases.groups]                           # group 3 / 7, heads straddling Q / O row tiles
+heads = [3, 7]
+kv_heads = 1
+head_dim = [48, 72]
+lk = 40
+
+[cases.long_keys]                        # 3 and 5 key tiles (middle tiles of every pass)
+heads = 2
+kv_heads = 1
+head_dim = 48
+lk = [300, 520]
+
+[cases.cache]                            # a 4-tile cache holding 200 keys (stale keys past lk), GQA 2
+heads = 4
+kv_heads = 2
+head_dim = 64
+lk = 200
+kv_tiles = 4
+
+[cases.mqa]                              # Gemma-style: 8 heads over one 256 KV head
+heads = 8
+kv_heads = 1
+head_dim = 256
+lk = 20
+
+[cases.fused_q]                          # q a slice of a wider fused row
+heads = 2
+kv_heads = 1
+head_dim = 96
+lk = 5
+q_tiles = 4
+
+[cases.large_logits]                     # c s up to ~200: exp2 would overflow without the max
+heads = 2
+kv_heads = 2
+head_dim = 128
+lk = 70
+exp2_scale = 20.0
+
+[benchmark]
+per = "heads"
+points = [
+    { heads = 4, kv_heads = 4, head_dim = 48, lk = 16 },
+    { heads = 24, kv_heads = 24, head_dim = 48, lk = 300 },
+    { heads = 32, kv_heads = 32, head_dim = 128, lk = 300, exp2_scale = 0.127517431974411 },
+]
