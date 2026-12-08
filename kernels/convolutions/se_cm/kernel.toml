@@ -1,0 +1,111 @@
+# se_cm: squeeze-excite on cm planes, FP32. pool: p[c] = mean over the
+# pixels of x[c]; fold: pwconv2d_cm's weights with column c times
+# sigmoid(z[c]), the bias kept. One binary, the mode is a CR (se_cm.asm).
+[kernel]
+op = "se_cm"
+formats = ["fp32"]                       # ACTIVATE.EXACT sigmoid
+tables = "tables.py:tables"
+
+[params]
+channels = { type = "int", min = 1, max = 255 }    # pwconv2d_cm's cin range (the cm stages)
+fold     = { type = "bool", default = false }      # false: pool, true: fold
+h        = { type = "int", min = 1, max = 1024, default = 1 }
+w        = { type = "int", min = 1, max = 1024, default = 1 }
+pad      = { type = "int", min = 0, max = 3, default = 1 }
+cout     = { type = "int", min = 1, max = 4096, default = 1 }   # fold: the project's cout
+
+[derived]
+nb     = "ceil(((h + 2 * pad) * (w + pad) + pad) / 128)"
+nbm1   = "nb - 1"
+tb0    = "min(channels, 128) - 1"
+cm1    = "channels - 1"
+cn     = "channels"
+big    = "min(1, max(0, channels - 128))"
+lp     = "2 * cout - 2"
+
+[inputs.x]
+shape = ["channels", "h", "w"]
+pack = "cm_plane"
+when = "not fold"
+
+[outputs.p]
+shape = ["channels"]                     # gemm_tm's token row (tokens = 1)
+when = "not fold"
+
+[scratch.inv]
+shape = [1, 128]
+fill = "1 / (h * w)"
+when = "not fold"
+
+[inputs.z]
+shape = ["channels"]                     # FC2's output (gemm_tm), lanes past C zero
+when = "fold"
+
+[inputs.wb]
+shape = ["cout", "channels + 1"]         # pwconv2d_cm's weights + bias
+pack = "cm_pw_weights"
+when = "fold"
+
+[outputs.wbs]
+shape = ["cout", "channels + 1"]
+pack = "cm_pw_weights"
+when = "fold"
+
+[scratch.e]
+shape = [3, 128]
+bytes = "pack.py:half_bias"
+
+[scratch.ws]
+shape = [2, 128]
+
+[abi]
+x    = { register = "CR2", when = "not fold" }
+z    = { register = "CR2", when = "fold" }
+p    = { register = "CR3", when = "not fold" }
+wbs  = { register = "CR3", when = "fold" }
+inv  = { register = "CR4", when = "not fold" }
+wb   = { register = "CR4", when = "fold" }
+e    = "CR5"
+ws   = "CR6"
+fold = "CR7"
+nb   = "CR8"
+nbm1 = "CR9"
+tb0  = "CR10"
+cm1  = "CR11"
+cn   = "CR12"
+big  = "CR13"
+lp   = "CR14"
+
+[golden]
+reference = "reference.py:reference"
+tolerance = { fp32 = "TRANSCENDENT" }    # sigmoid (fold); pool sums up to nb * 128 terms
+
+[cases.default]                          # pool, NoMaD s1-like (32 ch)
+channels = 32
+h = 6
+w = 9
+generator = "gen.py:data"
+
+[cases.pool_tiles]                       # two channel tiles (store + re-seed), one row a channel
+channels = [144, 255]
+h = 3
+w = 3
+pad = 0
+generator = "gen.py:data"
+
+[cases.fold]                             # the project's weights: C <= 127, = 128 (R1 = e row 2), > 128
+fold = true
+channels = [40, 128, 144, 255]
+cout = [1, 24]
+generator = "gen.py:data"
+
+[benchmark]
+per = "channels"
+points = [
+    { channels = 32, h = 48, w = 48 },                 # NoMaD s1 pool
+    { channels = 144, h = 24, w = 24 },                # NoMaD s2b2 pool
+    { channels = 32, fold = true, cout = 16 },         # NoMaD s1 fold
+    { channels = 144, fold = true, cout = 24 },        # NoMaD s2b2 fold
+    { channels = 40, h = 150, w = 150 },               # RT-1 s1 pool
+    { channels = 192, fold = true, cout = 32 },        # RT-1 s2 fold
+]

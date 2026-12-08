@@ -55,6 +55,7 @@ KERNELS = {
         "dwconv2d_tm_c64",
         "pointwise_conv_tpl",
         "pwconv2d_cm",
+        "se_cm",
     ],
     "detect": ["channel_peak", "score_threshold"],
     "elementwise": ["channel_scale_rows", "gated_residual_rows", "residual_add", "residual_add_rows", "rnn_cell_tm", "rope", "rope_tm", "scale", "swiglu_gate"],
