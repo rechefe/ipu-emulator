@@ -5,7 +5,7 @@
 # activation and residual setting (conv2d_tm_c64b.asm).
 [kernel]
 op = "conv2d"
-cost = 1                                 # an alternative to conv2d_tm_c64 until the routing is switched
+cost = -1                                # wins over conv2d_tm_c64 wherever it applies (even h, w; act none or relu)
 formats = ["fp32"]
 tables = "tables.py:tables"              # the edge paths decide the walks
 
