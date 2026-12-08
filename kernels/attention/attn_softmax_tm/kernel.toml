@@ -11,7 +11,7 @@ tables = "tables.py:tables"
 [params]
 heads      = { type = "int", min = 1, max = 64 }
 lq         = { type = "int", min = 1, max = 4096 }
-lk         = { type = "int", min = 1, max = 4096 }
+lk         = { type = "int", min = 1, max = 8192 }   # only T = ceil(lk / 128) chunk counts in CRs
 exp2_scale = { type = "float", default = 0.1803368777036667 }    # scale * log2(e): fp32(0.125 * log2(e))
 spread     = { type = "float", default = 8.0 }                   # generator only: s ~ N(0, spread)
 mask_kind  = { type = "str", choices = ["prefix", "self", "cross", "random"], default = "random" }   # generator only
@@ -84,6 +84,12 @@ generator = "gen.py:scores"
 heads = 2
 lq = [128, 130, 256]
 lk = 100
+generator = "gen.py:scores"
+
+[cases.long_keys]                          # past the old 4096 cap: 40 chunks a row, a partial tail
+heads = 1
+lq = 3
+lk = 5000
 generator = "gen.py:scores"
 
 [cases.very_negative]                      # real scores ~ -1e4 next to masked keys: the max is the real one

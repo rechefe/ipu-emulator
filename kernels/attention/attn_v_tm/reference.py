@@ -15,6 +15,6 @@ def reference(
     eh = e.reshape(heads, npairs, t, 2, LANES).permute(0, 1, 3, 2, 4).reshape(heads, 2 * npairs, -1)
     eh = eh[:, :lq, :lk]  # [h, lq, lk]
     r = rv.reshape(heads, -1)[:, :lq]  # [h, lq]
-    vh = v.reshape(kv_heads, HEAD_DIM, lk).repeat_interleave(heads // kv_heads, dim=0)
+    vh = v[:, :lk].reshape(kv_heads, HEAD_DIM, lk).repeat_interleave(heads // kv_heads, dim=0)
     o = torch.einsum("hik,hck->ihc", eh, vh) * r.T[:, :, None]
     return {"o": o.reshape(lq, heads * HEAD_DIM)}

@@ -14,16 +14,18 @@ kv_heads  = { type = "int", min = 1, max = 32 }
 head_dim  = { type = "int", choices = [64], default = 64 }
 lq        = { type = "int", min = 1, max = 2047 }
 lk        = { type = "int", min = 1, max = 4096 }
+kv_tiles  = { type = "int", min = 0, max = 64, default = 0 }   # V^T row tiles Ts (0: ceil(lk / 128)): a call over the first lk keys of a longer layout
 
 [derived]
 group  = "heads / kv_heads"
 ktiles = "ceil(lk / 128)"
+kts    = "max(kv_tiles, ktiles)"            # Ts: V^T's key tiles
 np     = "ceil(lq / 2)"
 to     = "ceil(heads / 2)"                  # O row tiles a token
-tb     = "halves(ktiles, 61)"
-ck     = "halves(64 * ktiles, kv_heads - 1)"   # V^T rows of a KV head
+tb     = "halves(ktiles, kts)"
+ck     = "halves(64 * kts, kv_heads - 1)"   # V^T rows of a KV head
 nbh    = "ceil(np / 64)"                    # rv rows a head
-vs     = "halves(63 * ktiles - 1, nbh)"     # V^T row: channel 63 of tile kt -> channel 0 of tile kt + 1
+vs     = "halves(63 * kts - 1, nbh)"     # V^T row: channel 63 of tile kt -> channel 0 of tile kt + 1
 gh     = "halves(group * np, heads % 2)"
 ot     = "halves(2 * to, to)"
 qn     = "halves(lq // 2, np)"
@@ -37,7 +39,7 @@ shape = ["heads * np * ktiles * 2", 128]    # row ((h * np + q) * ktiles + kt) *
 shape = ["heads * nbh", 128]                # row h * nbh + q // 64, lane 2 (q % 64) + m
 
 [inputs.v]
-shape = ["kv_heads * head_dim", "lk"]       # row (64 g + c) * ktiles + kt
+shape = ["kv_heads * head_dim", "max(lk, 128 * kv_tiles)"]   # row (64 g + c) * Ts + kt
 
 [outputs.o]
 shape = ["lq", "heads * head_dim"]          # row i * to + j
@@ -109,6 +111,14 @@ heads = 15
 kv_heads = 5
 lq = 3
 lk = 100
+generator = "gen.py:pv"
+
+[cases.kv_tiles]                           # one query block: 2 of 4 V^T tiles, group 1 / 2 / 3 / 6, odd heads (lone head)
+heads = [3, 6]
+kv_heads = [1, 3]
+lq = 3
+lk = 200
+kv_tiles = 4
 generator = "gen.py:pv"
 
 [cases.shapes]

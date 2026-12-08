@@ -14,6 +14,7 @@ def reference(
     group = heads // kv_heads
     t, npairs = -(-lk // LANES), -(-lq // 2)
     qh = q[:, : heads * HEAD_DIM].reshape(lq, heads, HEAD_DIM).permute(1, 0, 2)  # [h, lq, d]
+    k, m = k[:, :lk], (m[:, :lk] if m is not None else None)  # kv_tiles: the first lk keys
     kt = torch.zeros(kv_heads * HEAD_DIM, t * LANES, dtype=k.dtype)
     kt[:, :lk] = k
     kt = kt.reshape(kv_heads, HEAD_DIM, -1)

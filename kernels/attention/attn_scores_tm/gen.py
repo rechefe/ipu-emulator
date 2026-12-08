@@ -44,7 +44,11 @@ def tiles(n: int) -> int:
 
 
 def allowed(kind: str, lq: int, lk: int, rng) -> np.ndarray:
-    """``[lq, lk]`` bool: query i attends key s."""
+    """``[lq, lk]`` bool: query i attends key s. ``causal``: query i of the last
+    lq of lk positions sees keys 0 .. lk - lq + i (one query block of a
+    block-causal / causal mask)."""
+    if kind == "causal":
+        return np.arange(lk)[None, :] <= np.arange(lk - lq, lk)[:, None]
     return _gqa_gen().allowed(kind, lq, lk, rng)
 
 
@@ -89,15 +93,30 @@ def _f32(x):
     return np.asarray(x, np.float32).astype(np.float64)
 
 
+def strided(x: np.ndarray, plan, rng) -> np.ndarray:
+    """kv_tiles: ``x [rows, lk]`` in a layout of Ts = kv_tiles key tiles: the
+    last computed tile's lanes past lk 0 (as the dense layout), the tiles
+    the call never reads junk."""
+    lk, ts = plan.params["lk"], plan.params.get("kv_tiles", 0)
+    if ts * LANES <= lk:
+        return x
+    out = np.zeros((x.shape[0], ts * LANES))
+    out[:, :lk] = x
+    out[:, tiles(lk) * LANES :] = rng.uniform(
+        -50.0, 50.0, size=(x.shape[0], (ts - tiles(lk)) * LANES)
+    )
+    return out
+
+
 def qkm(plan, rng):
     """attn_scores_tm's inputs: q, k (key-tiled), the mask (when masked)."""
     p, d = plan.params, plan.derived
     heads, kv, lq, lk = p["heads"], p["kv_heads"], p["lq"], p["lk"]
     q = rng.uniform(-1.0, 1.0, size=(lq, heads * HEAD_DIM))
     k = rng.uniform(-1.0, 1.0, size=(lk, kv * HEAD_DIM))
-    out = {"q": _f32(q_rows(q, d["tq"])), "k": _f32(to_cm(k))}
+    out = {"q": _f32(q_rows(q, d["tq"])), "k": _f32(strided(to_cm(k), plan, rng))}
     if p["masked"]:
-        out["m"] = mask_bias(allowed(p["mask_kind"], lq, lk, rng))
+        out["m"] = strided(mask_bias(allowed(p["mask_kind"], lq, lk, rng)), plan, rng)
     return out
 
 
@@ -146,5 +165,5 @@ def pv(plan, rng):
     return {
         "e": _f32(to_pairs(w)),
         "rv": _f32(rv_rows(w.sum(axis=-1))),
-        "v": _f32(to_cm(v)),
+        "v": _f32(strided(to_cm(v), plan, rng)),
     }

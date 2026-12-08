@@ -42,15 +42,22 @@
     (lq // 2) + ~3). Per (unit, tile) 64 MAC words: the MULT floor; lane use
     lk / (128 T).
 
+    Key-tile ranges (kv_tiles): V^T may be laid out for Ts = kv_tiles >= T
+    tiles (the whole sequence) while a call sums only its first T (lk keys):
+    one call per query block of a structured mask (attn_scores_tm), the
+    tiles past the block's last allowed key never touched. V^T channels are
+    Ts rows apart; the step back at a pair's end stays T. Ts = T is the
+    dense layout (same words, same cycles).
+
     ABI: e CR2, v CR3, o CR4, st CR5, lanes CR6 (the R_MASK image), CR7 =
-    (T | 61), CR8 = (64 T | kv_heads - 1), CR9 = (63 T - 1 | nbh), rv CR10,
+    (T | Ts), CR8 = (64 Ts | kv_heads - 1), CR9 = (63 Ts - 1 | nbh), rv CR10,
     CR11 = (group * np | heads % 2), CR12 = (2 to | to), CR13 = (lq // 2 |
     np), CR14 = (heads // 2 | lq % 2), CR15 = (ds(128) | qf).
 ========================================================================== -#}
 {%- set DS = "CR15.L" %}
 {%- set QF = "CR15.H" %}
-{%- set TS = cr.tb ~ ".L" %}
-{%- set B61 = cr.tb ~ ".H" %}
+{%- set TT = cr.tb ~ ".L" %}
+{%- set TS = cr.tb ~ ".H" %}
 {%- set C64T = cr.ck ~ ".L" %}
 {%- set VS1 = cr.vs ~ ".L" %}
 {%- set NBH = cr.vs ~ ".H" %}
@@ -76,6 +83,7 @@
 {%- set send = "LR10" %}
 {%- set g = "LR11" %}
 {%- set H64 = "LR12" %}
+{%- set B61 = "LR13" %}   {#- the c-loop bound 61 (pass 1) #}
 {#- pass 2 names #}
 {%- set C64 = "LR2" %}
 {%- set x = "LR3" %}
@@ -125,7 +133,7 @@
 {#- After a pair's last tile: zero R_ACC, V^T row 0 of the group; next pair
     at `nxt`, else the group end (V^T of the next group). -#}
 {%- macro pair_end(nxt) %}
-    SUB {{ vp }} {{ vp }} {{ TS }} ; INC {{ st }} 1 ; SET {{ kt }} CR0 ;
+    SUB {{ vp }} {{ vp }} {{ TT }} ; INC {{ st }} 1 ; SET {{ kt }} CR0 ;
     LD.MULT R0 {{ vp }} {{ cr.v }} ;
     MULT.RC.VE {{ ZERO }} CR0 0 {{ ZERO }} {{ DS }} {{ QF }} ; ACC.ADD.FIRST ;
     BLT.S {{ st }} {{ send }} {{ nxt }} ;;
@@ -141,14 +149,14 @@
     LD.MULT.CYCLIC {{ pa }} {{ cr.e }} {{ ZERO }} ;;
     INC {{ pa }} 1 ; INC {{ C256 }} 128 ; SET {{ send }} {{ CPG }} ;
     LD.MULT R0 {{ vp }} {{ cr.v }} ;;
-    INC {{ C256 }} 128 ; SET {{ lo }} CR0 ; SET {{ st }} CR0 ;
+    INC {{ C256 }} 128 ; SET {{ B61 }} CR0 ; SET {{ st }} CR0 ;
     LD.MULT.CYCLIC {{ pa }} {{ cr.e }} {{ C128 }} ;;
-    ADD {{ C384 }} {{ C256 }} {{ C128 }} ; DEC {{ lo }} 1 ; DEC {{ send }} 1 ;
+    ADD {{ C384 }} {{ C256 }} {{ C128 }} ; SUB {{ lo }} {{ ZERO }} CR1 ; DEC {{ send }} 1 ;
     MULT.RC.VE {{ ZERO }} CR0 0 {{ ZERO }} {{ DS }} {{ QF }} ; ACC.ADD.FIRST ;;
     SET {{ kt }} CR0 ; SET {{ g }} CR0 ; SET {{ H64 }} CR0 ;;
-    INC {{ H64 }} 64 ;;
-{{ step("even", ZERO, C128, C256, C384, "BGE.S " ~ kt ~ " " ~ TS ~ " even_end") }}
-{{ step("odd", C256, C384, ZERO, C128, "BLT.S " ~ kt ~ " " ~ TS ~ " even") }}
+    INC {{ H64 }} 64 ; INC {{ B61 }} 61 ;;
+{{ step("even", ZERO, C128, C256, C384, "BGE.S " ~ kt ~ " " ~ TT ~ " even_end") }}
+{{ step("odd", C256, C384, ZERO, C128, "BLT.S " ~ kt ~ " " ~ TT ~ " even") }}
 {{ pair_end("even") }}
 even_end:
 {{ pair_end("odd") }}

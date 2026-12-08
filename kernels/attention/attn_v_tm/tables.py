@@ -27,15 +27,16 @@ def walk(p):  # noqa: C901 -- replays the program's loop nest
     heads, kv, lq, lk = p["heads"], p["kv_heads"], p["lq"], p["lk"]
     group, t, npq = heads // kv, -(-lk // 128), -(-lq // 2)
     to = -(-heads // 2)
+    ts = max(p.get("kv_tiles", 0), t)  # V^T's layout tiles
     p_rows, v_rows, st_rows, o_rows = [0, 1], [0], [], []
     pa = 1
     for g in range(kv):
-        vb = g * 64 * t
+        vb = g * 64 * ts
         if g:
             v_rows.append(vb)
         for pair in range(group * npq):
             for kt in range(t):
-                v_rows += [vb + c * t + kt for c in range(1, 64)]
+                v_rows += [vb + c * ts + kt for c in range(1, 64)]
                 v_rows.append(vb + kt + 1)
                 p_rows += [pa + 1, pa + 2]
                 pa += 2

@@ -9,7 +9,7 @@ the program touches in its order (attn_scores_tm.asm) and splits them as
 * k: per head pair the first row kb0 (g0's tile 0, channel 0); per token
   and row channels 1 .. 63 of its tile and then the next row's channel 0;
 * m (masked): per head pair row 0, then one row per (token, tile), the last
-  one (row lq * ktiles) past the mask;
+  one (row lq * Ts) past the mask; K^T / mask rows Ts (kv_tiles) apart;
 * s: every output row, then the phantom rows of an odd lq.
 """
 
@@ -40,11 +40,12 @@ def walk(p):  # noqa: C901 -- replays the program's loop nest
     """The (q, k, m, s) row sequences of one call."""
     heads, kv, lq, lk = p["heads"], p["kv_heads"], p["lq"], p["lk"]
     group, t, npairs = heads // kv, -(-lk // 128), -(-lq // 2)
+    ts = max(p.get("kv_tiles", 0), t)  # the K^T / mask layout's key tiles
     tq = max(p["q_tiles"], -(-heads // 2))
     q_rows, k_rows, m_rows, s_rows = [], [], [], []
     for j in range(-(-heads // 2)):
         hs = [h for h in (2 * j, 2 * j + 1) if h < heads]
-        bases = [(h // group) * 64 * t for h in hs]  # row (64 g + c) * t + kt
+        bases = [(h // group) * 64 * ts for h in hs]  # row (64 g + c) * ts + kt
         k_rows.append(bases[0])
         m_rows.append(0)
         mrow = 0
@@ -53,7 +54,7 @@ def walk(p):  # noqa: C901 -- replays the program's loop nest
             pp, m = divmod(i, 2)
             for kt in range(t):
                 for n, (h, kb) in enumerate(zip(hs, bases, strict=True)):
-                    k_rows += [kb + c * t + kt for c in range(1, 64)]
+                    k_rows += [kb + c * ts + kt for c in range(1, 64)]
                     if n + 1 < len(hs):
                         k_rows.append(bases[n + 1] + kt)
                     elif kt + 1 < t:
@@ -61,7 +62,7 @@ def walk(p):  # noqa: C901 -- replays the program's loop nest
                     else:
                         k_rows.append(bases[0])
                     if n + 1 == len(hs):
-                        mrow += 1
+                        mrow += 1 if kt + 1 < t else 1 + ts - t
                         m_rows.append(mrow)
                     s_rows.append(((h * npairs + pp) * t + kt) * 2 + m)
         if lq % 2:

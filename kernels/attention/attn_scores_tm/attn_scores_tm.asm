@@ -42,10 +42,19 @@
     LOAD floor: one K^T row a MAC). Lane use = lk / (128 T): 94% at 241,
     76% at 291, 100% at 1024, independent of lq.
 
+    Key-tile ranges (kv_tiles, the host's per-query-block table): K^T and the
+    mask may be laid out for Ts = kv_tiles >= T tiles (the whole sequence)
+    while a call computes only its first T (lk keys): one call per query
+    block of a structured mask (block-causal, causal), keys past the block's
+    last allowed tile never touched. K^T channels are Ts rows apart; Ts - T
+    is added to the K step to the next token and to the mask pointer at a
+    token's last tile. Ts = T is the dense layout (same words, same cycles).
+
     ABI: q CR2, k CR3, m CR4 (or no_mask), s CR5, CR6 = (2 np | T - 1), CR7 =
     (60 | 124: c-loop bounds), CR8 = (tq | lq), hstride = 2 np T CR9, CR10 =
-    (64 T | T), CR11 = (2 T | group), qrew = lq tq - 1 CR12, CR13 = (heads //
-    2 | ceil(heads / 2)), masked CR14, CR15 = (ds(128) | qf).
+    (64 Ts | Ts), CR11 = (2 T | group), qrew = lq tq - 1 CR12, CR13 = (heads
+    // 2 | ceil(heads / 2)), CR14 = (masked: 1 + Ts - T, the mask step at a
+    token's last tile, else 0 | Ts - T), CR15 = (ds(128) | qf).
 ========================================================================== -#}
 {%- set DS = "CR15.L" %}
 {%- set QF = "CR15.H" %}
@@ -62,6 +71,8 @@
 {%- set TS = cr.k64t ~ ".H" %}
 {%- set NPR = cr.jn ~ ".L" %}
 {%- set NJ = cr.jn ~ ".H" %}
+{%- set MSKD = "CR14.L" %}
+{%- set DTS = "CR14.H" %}
 {%- set ZERO = "LR0" %}
 {%- set KS = "LR1" %}
 {%- set MS = "LR2" %}
@@ -84,12 +95,12 @@
     step of the last word (to the next row's channel 0); oh = store pointer;
     ldm = the seed word loads the next mask row; x0 / x1 / xc = extra LR ops
     of W0 / W1 / Wc; cond = the last word's branch. -#}
-{%- macro row(name, msk, mod, bnd, step, oh, ldm, x0, x1, xc, cond) %}
+{%- macro row(name, msk, mod, bnd, step, oh, ldm, x0, x1, xc, cond, mstep="CR1") %}
 {{ name }}:
 {%- if msk %}
     MULT.RC.VE {{ MS }} CR1 0 {{ ZERO }} {{ DS }} {{ QF }} ; ACC.ADD.FIRST ;
 {%- if ldm %}
-    ADD {{ mp }} {{ mp }} CR1 ; LD.MULT.CYCLIC {{ mp }} {{ MASK }} {{ MS }} ;
+    ADD {{ mp }} {{ mp }} {{ mstep }} ; LD.MULT.CYCLIC {{ mp }} {{ MASK }} {{ MS }} ;
 {%- endif %};
 {%- endif %}
     INC.MODP2 {{ ix }} CR1 {{ mod }} ; ADD {{ kp }} {{ kp }} {{ TS }} ; {{ x0 }}
@@ -125,14 +136,14 @@
 {{ row(t ~ "_h0n", msk, 7, B0, sa, o0, false, "INC " ~ kt ~ " 1 ;", "", "", "") }}
 {{ row(t ~ "_h1n", msk, 7, B1, sb, o1, true, "", "", "", "BLT.S " ~ kt ~ " " ~ TM1 ~ " " ~ t ~ "_h0n") }}
 {{ row(t ~ "_h0l", msk, 7, B0, sa, o0, false, "INC " ~ ti ~ " 1 ;", "SUB " ~ ost ~ " " ~ ost ~ " " ~ M2T ~ " ;", "", "") }}
-{{ row(t ~ "_h1l", msk, 7, B1, sc, o1, true, "ADD " ~ qp ~ " " ~ qp ~ " " ~ TQ ~ " ;", "SET " ~ kt ~ " CR0 ;", "", "BLT.S " ~ ti ~ " " ~ LQ ~ " " ~ t ~ "_pair") }}
+{{ row(t ~ "_h1l", msk, 7, B1, sc, o1, true, "ADD " ~ qp ~ " " ~ qp ~ " " ~ TQ ~ " ;", "SET " ~ kt ~ " CR0 ;", "", "BLT.S " ~ ti ~ " " ~ LQ ~ " " ~ t ~ "_pair", MSKD) }}
     B pair_end ;;
 {{ t }}_single:
     ADD {{ o0 }} {{ o0 }} {{ ost }} ; SUB {{ ost }} {{ ZERO }} {{ ost }} ; SET {{ kt }} CR0 ;
     LD.MULT R0 {{ qp }} {{ cr.q }} ;
     BZ {{ TM1 }} {{ t }}_s_l ;;
 {{ row(t ~ "_s_n", msk, 6, B0, sb, o0, true, "INC " ~ kt ~ " 1 ;", "", "", "BLT.S " ~ kt ~ " " ~ TM1 ~ " " ~ t ~ "_s_n") }}
-{{ row(t ~ "_s_l", msk, 6, B0, sc, o0, true, "INC " ~ ti ~ " 1 ;", "SUB " ~ ost ~ " " ~ ost ~ " " ~ M2T ~ " ;", "ADD " ~ qp ~ " " ~ qp ~ " " ~ TQ ~ " ;", "BLT.S " ~ ti ~ " " ~ LQ ~ " " ~ t ~ "_single") }}
+{{ row(t ~ "_s_l", msk, 6, B0, sc, o0, true, "INC " ~ ti ~ " 1 ;", "SUB " ~ ost ~ " " ~ ost ~ " " ~ M2T ~ " ;", "ADD " ~ qp ~ " " ~ qp ~ " " ~ TQ ~ " ;", "BLT.S " ~ ti ~ " " ~ LQ ~ " " ~ t ~ "_single", MSKD) }}
     B single_end ;;
 {%- endmacro %}
 
@@ -143,7 +154,8 @@
     SUB {{ o0 }} {{ ZERO }} CR1 ;;
     ADD {{ o1 }} {{ o0 }} {{ cr.hstride }} ;;
 
-# -- per head pair: the K steps from delta = [h1 starts a new KV group], counters, first loads.
+# -- per head pair: the K steps from delta = [h1 starts a new KV group] (to the
+# next token: + Ts - T), counters, first loads.
 j_start:
     SET {{ sa }} {{ TS }} ; ADD {{ sc }} {{ pos }} CR1 ; SUB {{ ix }} {{ ZERO }} CR1 ;
     LD.MULT.CYCLIC {{ kp }} {{ cr.k }} {{ ZERO }} ;;
@@ -154,16 +166,16 @@ j_start:
 no_delta:
     SUB {{ sc }} {{ sb }} {{ TS }} ; SET {{ ti }} CR0 ;
     LD.MULT.CYCLIC {{ mp }} {{ MASK }} {{ MS }} ;;
-    SUB {{ ost }} {{ ost }} CR1 ; SET {{ kt }} CR0 ;
+    SUB {{ ost }} {{ ost }} CR1 ; SET {{ kt }} CR0 ; ADD {{ sc }} {{ sc }} {{ DTS }} ;
     BLT.S {{ qp }} {{ NPR }} j_pair ;;
-# single mode: K steps 1 - 63 T to the next tile, 1 - 64 T to the next token
+# single mode: K steps 1 - 63 Ts to the next tile, 1 - 64 Ts + Ts - T to the next token
     SUB {{ sc }} {{ ZERO }} {{ K64 }} ;;
     ADD {{ sb }} {{ sc }} {{ TS }} ; INC {{ sc }} 1 ;;
-    INC {{ sb }} 1 ;
-    BZ {{ cr.masked }} u_single ;;
+    INC {{ sb }} 1 ; ADD {{ sc }} {{ sc }} {{ DTS }} ;
+    BZ {{ MSKD }} u_single ;;
     B m_single ;;
 j_pair:
-    BZ {{ cr.masked }} u_pair ;;
+    BZ {{ MSKD }} u_pair ;;
     B m_pair ;;
 
 {{ token_loops("m", true) }}
