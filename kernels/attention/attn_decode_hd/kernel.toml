@@ -1,5 +1,5 @@
 # attn_decode_hd: one-query (decode) attention over a K/V cache, all heads,
-# any head_dim (48, 64, 72, 96, 128, 256), FP32: scores, softmax (scale
+# any head_dim (16, 32, 48, 64, 72, 96, 128, 256), FP32: scores, softmax (scale
 # folded into exp2) and P V in one call. K^T / V^T channel-major (gemm_tm
 # cm_out / cm_row's cache, capacity kv_tiles), q and o token-major. MHA /
 # GQA / MQA, one binary (attn_decode_hd.asm). Replaces attn_scores_hd +
@@ -12,7 +12,7 @@ tables = "tables.py:tables"
 [params]
 heads      = { type = "int", min = 1, max = 64 }
 kv_heads   = { type = "int", min = 1, max = 64 }      # heads % kv_heads == 0 (MQA: 1)
-head_dim   = { type = "int", choices = [48, 64, 72, 96, 128, 256], default = 64 }
+head_dim   = { type = "int", choices = [16, 32, 48, 64, 72, 96, 128, 256], default = 64 }
 lk         = { type = "int", min = 1, max = 8192 }    # cached keys attended (keys past lk ignored)
 kv_tiles   = { type = "int", min = 0, max = 64, default = 0 }    # cache capacity Ts in key tiles (0: ceil(lk / 128))
 q_tiles    = { type = "int", min = 0, max = 128, default = 0 }   # q row tiles (0: ceil(heads head_dim / 128))
@@ -81,13 +81,13 @@ lk = 16
 [cases.head_dims]                        # every other head_dim, GQA 2, a partial second key tile
 heads = 2
 kv_heads = 1
-head_dim = [64, 72, 96, 128, 256]
+head_dim = [16, 32, 64, 72, 96, 128, 256]
 lk = 130
 
 [cases.groups]                           # group 3 / 7, heads straddling Q / O row tiles
 heads = [3, 7]
 kv_heads = 1
-head_dim = [48, 72]
+head_dim = [32, 48, 72]
 lk = 40
 
 [cases.long_keys]                        # 3 and 5 key tiles (middle tiles of every pass)
@@ -99,7 +99,7 @@ lk = [300, 520]
 [cases.cache]                            # a 4-tile cache holding 200 keys (stale keys past lk), GQA 2
 heads = 4
 kv_heads = 2
-head_dim = 64
+head_dim = [32, 64]
 lk = 200
 kv_tiles = 4
 

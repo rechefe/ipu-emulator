@@ -1,5 +1,5 @@
 {#- ==========================================================================
-    attn_scores_hd.asm -- token-major attention scores for any head_dim D (48..256), keys in the lanes: S[h, i, keys] = SUM_c Q[i, D h + c] * K^T[(D g + c), keys] + M[i, keys], g = h // group, optional tanh softcap, FP32.
+    attn_scores_hd.asm -- token-major attention scores for any even head_dim D (16..256), keys in the lanes: S[h, i, keys] = SUM_c Q[i, D h + c] * K^T[(D g + c), keys] + M[i, keys], g = h // group, optional tanh softcap, FP32.
 
     The general-head_dim twin of attn_scores_tm (which stays the D = 64
     head-pair kernel of SmolVLA). One binary for every shape, MHA / GQA /

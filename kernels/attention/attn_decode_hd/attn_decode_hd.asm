@@ -1,5 +1,5 @@
 {#- ==========================================================================
-    attn_decode_hd.asm -- one-query (decode) attention over a K/V cache, all heads, any head_dim D (48..256): o[D h + c] = SUM_s softmax_s(scale q_h . k_g[:, s]) v_g[c, s], g = h // group, FP32.
+    attn_decode_hd.asm -- one-query (decode) attention over a K/V cache, all heads, any even head_dim D (16..256): o[D h + c] = SUM_s softmax_s(scale q_h . k_g[:, s]) v_g[c, s], g = h // group, FP32.
 
     attn_scores_hd + attn_softmax_tm + attn_v_hd fused for lq = 1: one call,
     no score / e round trip between kernels, no query-pair padding, no

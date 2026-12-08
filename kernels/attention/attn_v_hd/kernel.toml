@@ -1,4 +1,4 @@
-# attn_v_hd: token-major attention output for any head_dim (48, 64, 72, 96,
+# attn_v_hd: token-major attention output for any head_dim (16, 32, 48, 64, 72, 96,
 # 128, 256), FP32: o[i, D h + c] = rv[h, i] SUM_s e[h, i, s] v^T[(D g + c), s],
 # e and rv from attn_softmax_tm, V^T channel-major (gemm_tm cm_out), O
 # token-major with heads at stride D. MHA / GQA / MQA, one binary
@@ -11,7 +11,7 @@ tables = "tables.py:tables"
 [params]
 heads    = { type = "int", min = 1, max = 64 }
 kv_heads = { type = "int", min = 1, max = 64 }
-head_dim = { type = "int", choices = [48, 64, 72, 96, 128, 256], default = 64 }
+head_dim = { type = "int", choices = [16, 32, 48, 64, 72, 96, 128, 256], default = 64 }
 lq       = { type = "int", min = 1, max = 2048 }
 lk       = { type = "int", min = 1, max = 8192 }
 kv_tiles = { type = "int", min = 0, max = 64, default = 0 }   # V^T row tiles Ts (0: ceil(lk / 128)): a call over the first lk keys of a longer layout
@@ -81,7 +81,7 @@ generator = "gen.py:pv"
 [cases.head_dims]
 heads = 4
 kv_heads = 2
-head_dim = [48, 64, 72, 96, 128, 256]
+head_dim = [16, 32, 48, 64, 72, 96, 128, 256]
 lq = 3
 lk = 130
 generator = "gen.py:pv"
@@ -97,7 +97,7 @@ generator = "gen.py:pv"
 [cases.groups]
 heads = [3, 7]
 kv_heads = 1
-head_dim = [48, 96]
+head_dim = [32, 48, 96]
 lq = 2
 lk = 40
 generator = "gen.py:pv"
@@ -113,7 +113,7 @@ generator = "gen.py:pv"
 [cases.kv_tiles]                           # one query block: 2 of 4 V^T tiles, GQA, both halves of a 256 head
 heads = 4
 kv_heads = 2
-head_dim = [72, 256]
+head_dim = [32, 72, 256]
 lq = 3
 lk = 200
 kv_tiles = 4
