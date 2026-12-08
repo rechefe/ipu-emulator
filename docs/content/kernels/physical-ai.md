@@ -1195,6 +1195,7 @@ formula pinned in the kernel's test). Formulas are the `.asm` header's;
 | `softmax_groups_tm` any group 2..128 | a group that does not divide 128 packs `128 // G` whole groups a tile (`pack` / `unpack` in `reference.py`; the producer writes that layout); `G` >= 17 on the AGG path, smaller `G` on a segmented max and prefix sum; groups dividing 128 unchanged | `G` >= 17: `s_n + 9 B + floor(T / cap) + T (4 n + 2) + 1`; `G` <= 15: `s_L + (6 L + 7) B + floor(T / 64) + T (8 L + 4)` | RVT-2 convex upsample (`G` 9, 4096 px): 14,536 to 10,718 |
 | `gather_rows` | row gather `y[i] = table[idx_i]`, scatter, scatter-add, for indices the **host** knows (tokenizer ids, fixed tables): 15 indices a call in CRs, each 0..65535 | `3 + count (ct + 1)`; scatter-add `4 + count (2 ct + 1)` | 50-token embedding: SmolVLA 462 cycles, OpenVLA 1,662 (4 calls) |
 | `onehot_gather` | exact one-hot from indices **computed on chip** (float index row), `relu(1 - (v - idx)^2)`, for `gemm_tm` to select rows of a small table (V <= 2048) | `5 + cv (3 tokens + 2)`, `cv = ceil(V / 128)` | DreamerV3 32 x 32 classes: 103; RT-1 action bins 11 x 256: 75 |
+| `attn_scores_tm`, `attn_v_tm` `kv_tiles`; `attn_softmax_tm` `lk` <= 8192 | as the `_hd` pair: K^T / V^T / mask laid out for `Ts` tiles, a call computes its first `T`; `attn_scores_tm` CR14 is now `mk` / `mk_u` | words unchanged | DINO-WM predictor attention 58.99 M to 39.09 M a sample (-33.7%) |
 
 Converting costs about 1 cycle an element, so a model switches layout only at
 stage boundaries (see the RT-1 and NoMaD rows below).
@@ -1348,7 +1349,7 @@ none is implemented or scheduled.
 | cm path limits: a stem that writes cm directly (up to 0.97 M an RT-1 image **[E]**), no strided cm to cm (about 1 M an image **[E]**), a faster multi-pass transpose for `cm_tm_convert` (0.1 to 0.2 cycles an element, unbuilt) | RT-1, NoMaD | depthwise MULT at most about 88% on cm, `dwconv2d_tm` 10 to 45% |
 | Short-sequence attention key-lane fill (49 keys 33%, 17 keys 12%) | GR00T DiT, HPT (49 keys), CogACT | ISA-blocked: see proposals |
 | `gemm_tm` `in_features` > 16384 (CR11.L of `cm_out`); `layernorm_rows` features > 4096 | OpenVLA OFT head (28672), GR00T connector (4608); under 0.1% | |
-| `attn_*_tm`: `kv_tiles`, `lk` > 4096 (`attn_softmax_tm`), `lq` 2048 | PerAct (8000 keys; `_hd` takes up to 8192), Octo / DINO-WM block-causal skipping (DINO-WM about 9% of a plan) | `_hd` pair has `kv_tiles`; the host-side per-block split is not yet in a chain test |
+| `attn_*_tm` `lq` 2048; chained tests of the per-block `kv_tiles` split | PerAct, Octo, DINO-WM | `attn_scores_tm` / `attn_v_tm` now take `kv_tiles` (DINO-WM predictor attention -33.7% a sample) and `attn_softmax_tm` takes `lk` up to 8192 |
 | Small-act and norm arms: `groupnorm_mish_tm` groups > 64 (the stats row packs sums in lanes `g` and `64 + g`: needs a second stats row), clamp act (no settable clamp in `ACTIVATE.EXACT`, no free CR in `gemm_tm`) | NoMaD, action clamping | each at most 0.5% of its model |
 | Selective scan (`mamba`) | Mamba Policy, about 0.7% with the proposal in its notes | unbuilt |
 | K / V ring buffer readable by attention (or a vector-store append) | locomotion transformer: `cm_row` append is 2 cycles an output, 31% of the step | |
