@@ -1190,6 +1190,11 @@ formula pinned in the kernel's test). Formulas are the `.asm` header's;
 | `groupnorm_cm` | GroupNorm + `act` (0..4 as `groupnorm_mish_tm`) on cm planes; statistics over the real pixels only, pad ring stored zero; groups <= 64, a group may not straddle a 128-channel tile | `19 + act + 4 C nb + 3 C + 3 G + 16 ceil(C / 128)` (two passes, 2 MULT words a row each) | NoMaD stem to stage 2 GroupNorms 53.7k to 26.7k a frame |
 | `se_cm` | squeeze-excite on cm planes: `pool` writes the channel means in `gemm_tm`'s one-token layout; `fold` scales the next `pwconv2d_cm`'s weight columns by `sigmoid(z)` (exact: the SE output feeds only the project); the two FCs run on `gemm_tm`; channels <= 255 | pool `4 + C (nb + 1) + 2 T + [T > 1]`; fold `13 + 2 cout + 5 [C > 128]` | RT-1 stages 1 and 2 SE 112.5k to 36.8k an image |
 | `cm_tm_convert` | cm planes to token-major and back (direction in a CR), pad ring and pad lanes stored zero; cm to tm can decimate by 2; `MULT.RC.VE` picks an element, `AGG.SUM` places it: 1 word an element, the single-pass floor | about `C h_out w_out` (cm to tm), about `C (h w + 2 nb + 4 h)` (tm to cm); exact count in `walk.py` | RT-1 150x150, 40 channels: 902k / 966k; NoMaD 48x48, 32 channels: 74k / 85k |
+| `pwconv2d_cm`, `se_cm` `cin` up to 4096 | weights load in chunks of 255 channels (one `R0` / `R1` pair each); `cin` <= 255 cycles unchanged | `pwconv2d_cm`: `6 + mode + cout nb (cin + 1 + res + 2 CH - [nl = 1])`, `CH = ceil(cin / 255)`; `se_cm` fold `16 + ceil(C / 128) + CH (10 + 2 cout)` | RT-1 stage 3 stays cm: about -0.63 M an image **[E]**; stage 4 (19x19) is still cheaper on tm |
+| `gemm_tm` `act_out` ELU (6), tanh (7) | output activations; cost as the other `act_out` codes | formula unchanged | DreamerV3 and locomotion ELU MLPs |
+| `softmax_groups_tm` any group 2..128 | a group that does not divide 128 packs `128 // G` whole groups a tile (`pack` / `unpack` in `reference.py`; the producer writes that layout); `G` >= 17 on the AGG path, smaller `G` on a segmented max and prefix sum; groups dividing 128 unchanged | `G` >= 17: `s_n + 9 B + floor(T / cap) + T (4 n + 2) + 1`; `G` <= 15: `s_L + (6 L + 7) B + floor(T / 64) + T (8 L + 4)` | RVT-2 convex upsample (`G` 9, 4096 px): 14,536 to 10,718 |
+| `gather_rows` | row gather `y[i] = table[idx_i]`, scatter, scatter-add, for indices the **host** knows (tokenizer ids, fixed tables): 15 indices a call in CRs, each 0..65535 | `3 + count (ct + 1)`; scatter-add `4 + count (2 ct + 1)` | 50-token embedding: SmolVLA 462 cycles, OpenVLA 1,662 (4 calls) |
+| `onehot_gather` | exact one-hot from indices **computed on chip** (float index row), `relu(1 - (v - idx)^2)`, for `gemm_tm` to select rows of a small table (V <= 2048) | `5 + cv (3 tokens + 2)`, `cv = ceil(V / 128)` | DreamerV3 32 x 32 classes: 103; RT-1 action bins 11 x 256: 75 |
 
 Converting costs about 1 cycle an element, so a model switches layout only at
 stage boundaries (see the RT-1 and NoMaD rows below).
@@ -1340,11 +1345,11 @@ none is implemented or scheduled.
 | Gap | Models and share | Note |
 |---|---|---|
 | `conv2d_tm_c64` 64-channel 3x3 at 75% (two-pixel ceiling; studied best layout about 87% at 56x56, hard bound about 90%) | ACT layer1 19% of the model, MDT 10%, HPT 5.6% | not built; a 2x2-block layout needs a two-phase pass with scratch |
-| cm path limits: `pwconv2d_cm` / `se_cm` channels > 255 (slicing `cin` through the residual seed: RT-1 to about 23.2 M an image **[E]**), a stem that writes cm directly (up to 0.97 M an RT-1 image **[E]**), no strided cm to cm (about 1 M an image **[E]**), a faster multi-pass transpose for `cm_tm_convert` (0.1 to 0.2 cycles an element, unbuilt) | RT-1, NoMaD | depthwise MULT at most about 88% on cm, `dwconv2d_tm` 10 to 45% |
+| cm path limits: a stem that writes cm directly (up to 0.97 M an RT-1 image **[E]**), no strided cm to cm (about 1 M an image **[E]**), a faster multi-pass transpose for `cm_tm_convert` (0.1 to 0.2 cycles an element, unbuilt) | RT-1, NoMaD | depthwise MULT at most about 88% on cm, `dwconv2d_tm` 10 to 45% |
 | Short-sequence attention key-lane fill (49 keys 33%, 17 keys 12%) | GR00T DiT, HPT (49 keys), CogACT | ISA-blocked: see proposals |
 | `gemm_tm` `in_features` > 16384 (CR11.L of `cm_out`); `layernorm_rows` features > 4096 | OpenVLA OFT head (28672), GR00T connector (4608); under 0.1% | |
 | `attn_*_tm`: `kv_tiles`, `lk` > 4096 (`attn_softmax_tm`), `lq` 2048 | PerAct (8000 keys; `_hd` takes up to 8192), Octo / DINO-WM block-causal skipping (DINO-WM about 9% of a plan) | `_hd` pair has `kv_tiles`; the host-side per-block split is not yet in a chain test |
-| Small-act and norm arms: `softmax_groups_tm` group 9 and 48, `groupnorm_mish_tm` groups > 64, clamp act, `gemm_tm` ELU and tanh `act_out`, `attn_softmax_tm` | RVT-2 convex upsample (padded 9 to 16), Dreamer classes (about 3% of imagination), NoMaD, locomotion | each at most 0.5% of its model |
+| Small-act and norm arms: `groupnorm_mish_tm` groups > 64 (the stats row packs sums in lanes `g` and `64 + g`: needs a second stats row), clamp act (no settable clamp in `ACTIVATE.EXACT`, no free CR in `gemm_tm`) | NoMaD, action clamping | each at most 0.5% of its model |
 | Selective scan (`mamba`) | Mamba Policy, about 0.7% with the proposal in its notes | unbuilt |
 | K / V ring buffer readable by attention (or a vector-store append) | locomotion transformer: `cm_row` append is 2 cycles an output, 31% of the step | |
 | 2-D ConvTranspose; 3-D global max / argmax over 1M voxels (about 1M cycles each); 1-D UNet 64-channel blocks on half the lanes (pack 2 samples a row, about 7% of NoMaD) | DreamerV3 decoder (training only), PerAct, NoMaD | |
@@ -1354,12 +1359,13 @@ none is implemented or scheduled.
 | Class | Items | Model share |
 |---|---|---|
 | **Kernel-doable** | on-chip patchify beyond `patchify_tm` (pair-patch pack, ResNet stems; ACT ships 180 MB of im2col a step) | every ViT and ResNet policy |
+| | now built: embedding gather of host-known ids (`gather_rows`), one-hot of on-chip indices for small tables (`onehot_gather`) | every language-conditioned model, DreamerV3, RT-1 |
 | | diffusion scheduler updates (Octo, MDT, Mamba, HPT; Diffusion Policy is already on chip as `scale` + `gated_residual_rows`) | small |
 | | argmax as a one-hot (`AGG.MAX`, compare, dot with an iota) | OpenVLA, RT-1, Gato, PerAct 1M voxels |
 | | symlog / symexp, two-hot decode, tanh squash, unnormalise | needs the missing functions in (c) |
 | | nearest 2x upsample, P64 to token-major repack, ACT temporal ensembling | small |
 | | text encoders (T5, CLIP, USE), once per instruction | memory, not kernels |
-| **ISA-blocked** | embedding gather (only as a one-hot GEMM), voxelisation scatter, farthest-point sampling, top-k / sort (TD-MPC2, DINO-WM CEM), categorical sampling (DreamerV3: 15,360 round trips a batch), point-cloud rendering (RVT-2: scatter and z-buffer, twice an inference, 6 MB a stage), no RNG (noise comes from host tables) | no LR load from XMEM, no data-dependent address |
+| **ISA-blocked** | gather of indices computed on chip from a large table (the next token after argmax: a host round trip, or a one-hot GEMM costing the whole table), voxelisation scatter, farthest-point sampling, top-k / sort (TD-MPC2, DINO-WM CEM), categorical sampling (DreamerV3: 15,360 round trips a batch), point-cloud rendering (RVT-2: scatter and z-buffer, twice an inference, 6 MB a stage), no RNG (noise comes from host tables) | no LR load from XMEM, no data-dependent address |
 | **Not a gap** | constant tables (RoPE, sinusoid, masks), offline weight folds (BatchNorm, `1 + w`, LayerScale), resize and normalise (folded into the first layer), the 1 kHz PD loop and obs history ring | |
 
 ### ISA proposals (for the user's decision)
@@ -1375,5 +1381,5 @@ Not decided and not implemented. The share is of the listed models' cycles
 | `ACTIVATE` result into `R0` / `R1`, or a gated `act(a) * b` (relates to issue #129) | no store and reload when an activation feeds a multiply: `swiglu_gate` 3 cycles a row, the `gemm_tm` gated pass 3 words a row, `rnn_cell_tm` LSTM 10 loads, GroupNorm FiLM 4 words against 2 | every gated MLP (SmolVLA, pi0, OpenVLA, GR00T), the RNN cells (Dreamer, locomotion) |
 | `ACTIVATE` pre-scale CR or a softcap function | `cap * tanh(x / cap)` without the pre-pass and post-pass in `attn_scores_hd` | SpatialVLA, Gemma-2 |
 | Missing functions `leaky_relu`, `log` / `ln`, `abs` / `sign` (`sqrt` minor) | PerAct (relu is substituted today: wrong numerics), DreamerV3 symlog / symexp, TD-MPC2 symexp, log-probs (on the host today) | small |
-| LR load from XMEM (a data-dependent address) | embedding gather, voxelisation, top-k, categorical sampling | token embeddings of every language-conditioned model, DreamerV3, RVT-2 / PerAct input |
+| LR load from XMEM (a data-dependent address) | gather and scatter of indices computed on chip (host-known ids already run on `gather_rows`), voxelisation, top-k, categorical sampling | token embeddings of every language-conditioned model, DreamerV3, RVT-2 / PerAct input |
 | A random number generator | on-chip noise for diffusion, MPPI and sampling | Diffusion Policy, TD-MPC2 (1.3 MB of samples a step), Dreamer |
