@@ -1,6 +1,7 @@
 # softmax_groups_tm: softmax over contiguous groups of G lanes of token-major
 # rows (DreamerV3 categorical latents 32 x 32 with unimix, TD-MPC2 SimNorm
-# groups of 8), FP32, G in {8, 16, 32, 64, 128}. One binary for every shape,
+# groups of 8, RVT-2's 9-neighbour upsampling, DreamerV3's 48 classes), FP32,
+# any G in 2 .. 128 (n = 128 // G whole groups a tile). One binary for every shape,
 # G and unimix: the path is a run-time branch on CR13.H (softmax_groups_tm.asm).
 # y = softmax_G(c' x) / mix_keep + mix_floor, c' = exp2_scale / log2(e).
 [kernel]
@@ -11,25 +12,32 @@ tables = "tables.py:tables"
 [params]
 rows      = { type = "int", min = 1, max = 65536 }        # samples (tokens)
 features  = { type = "int", min = 1, max = 16384 }        # a multiple of group
-group     = { type = "int", choices = [8, 16, 32, 64, 128] }
+group     = { type = "int", min = 2, max = 128 }          # G 8 / 16 XOR, >= 17 AGG, the rest SEG
 exp2_scale = { type = "float", default = 1.4426950216293335 }   # fp32(log2(e)): a plain softmax
 mix_keep  = { type = "float", default = 1.0 }             # 1 / (1 - unimix)
 mix_floor = { type = "float", default = 0.0 }             # unimix / group
 spread    = { type = "float", default = 4.0 }             # generator only: x ~ N(0, spread)
 
 [derived]
-ct    = "ceil(features / 128)"
-tiles = "rows * ct"
-xor   = "max(0, 1 - group // 32)"         # G <= 16: the butterfly path
-cap   = "64 * xor + group * (1 - xor)"    # tiles a batch
-gsel  = "halves(group, 128 // group)"
+n      = "128 // group"                   # whole groups a tile
+ct     = "ceil(features / (n * group))"   # tiles a row (ceil(features / 128) when G divides 128)
+tiles  = "rows * ct"
+agg    = "min(1, group // 17)"            # G >= 17: the AGG path
+xor    = "(1 - agg) * (1 - min(1, 128 % group)) * min(1, group // 8)"   # G 8 / 16: the butterfly
+seg    = "1 - agg - xor"                  # the other G <= 15: the segmented scan
+lev    = "1 + min(1, group // 3) + min(1, group // 5) + min(1, group // 9)"   # SEG: ceil(log2 G)
+cap    = "64 * (1 - agg) + (128 // n) * agg"   # tiles a batch
+gsel   = "halves(group, (1 - seg) * n + seg * (16 + lev))"   # .H the path code
+packed = "1 - min(1, 128 % group)"
+width  = "packed * features + (1 - packed) * ct * 128"   # G not dividing 128: tile-packed rows
 dsg   = "halves(ds(group), ds(128, 1, 1, 2))"   # .L AGG over G lanes, .H pad -inf (max)
 
 [inputs.x]
-shape = ["rows", "features"]              # row r * ct + t, zero past features
+shape = ["rows", "width"]                 # row r * ct + t, zero past features; G not dividing 128:
+                                          # tile t lanes 0 .. n G - 1 = groups n t .. n t + n - 1
 
 [outputs.y]
-shape = ["rows", "features"]              # also e between the exp and the norm pass
+shape = ["rows", "width"]                 # also e between the exp and the norm pass
 
 [scratch.lv]
 shape = [128, 128]                        # XOR levels: A rows 0 .. 63, B rows 64 .. 127
@@ -102,6 +110,26 @@ rows = 2
 features = 256
 group = [8, 64]
 exp2_scale = 2.885390043258667
+generator = "gen.py:logits"
+
+[cases.odd_groups]                        # G not dividing 128: SEG (3, 9, 5, 2), AGG n = 2 / 3 / 5 / 7 (48, 40, 24, 18)
+rows = 3
+features = 720                            # a multiple of every G here
+group = [2, 3, 5, 9, 18, 24, 40, 48]
+generator = "gen.py:logits"
+
+[cases.rvt2_upsample]                     # RVT-2 convex upsampling: softmax over 9 neighbours, 64 pixels
+rows = 4
+features = 576
+group = 9
+generator = "gen.py:logits"
+
+[cases.dreamer48]                         # DreamerV3 32 x 48 categoricals, unimix 0.01, 2 envs
+rows = 2
+features = 1536
+group = 48
+mix_keep = 1.0101009607315063
+mix_floor = 0.00020833333837799728       # fp32(0.01 / 48)
 generator = "gen.py:logits"
 
 [cases.mppi]                              # TD-MPC2 MPPI batch: 563 x 512 SimNorm

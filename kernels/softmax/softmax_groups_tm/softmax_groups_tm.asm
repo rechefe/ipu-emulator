@@ -3,7 +3,7 @@
 
     DreamerV3's categorical latents (32 groups x 32 classes, unimix u =
     0.01), TD-MPC2's SimNorm (softmax over groups of 8 of the 512-d latent),
-    any grouped / segmented softmax with G in {8, 16, 32, 64, 128}. Rows
+    any grouped / segmented softmax (any G, see ANY G below). Rows
     are token-major (samples in rows, features in the lanes, gemm_tm's y
     layout): x ["rows", "features"], row r * ct + t holds features 128 t
     .. (ct = ceil(features / 128)), features a multiple of G. A group never
@@ -51,9 +51,21 @@
     exact group max, so e <= 1, the group's largest e = 1: no overflow, SUM
     >= 1, for any spread (large_logits: N(0, 200)).
 
+    ANY G (2 .. 128). G not dividing 128: rows are tile-packed, tile t
+      lanes 0 .. n G - 1 = groups n t .. (n = 128 // G, ct = ceil(features
+      / (n G))), the lanes past n G pinned by the reference. G >= 17 runs
+      the AGG path (n <= 7 mask slots; rc set per group, batches of 128 // n
+      tiles). Other G <= 15 run SEG (L = ceil(log2 G)): masks "i +- s in
+      i's group" (masks.py) make the XOR level a bidirectional group max
+      (3 L words, window 2^L - 1 >= G - 1); the sum is a prefix scan (L
+      levels of 2 words: v + v[i - s]) then a group max of the prefixes
+      (e > 0: the last prefix is the sum), the reciprocal stored by its
+      last level: 8 L + 4 words a tile, batches of 64.
     CYCLES (test_softmax_groups_tm pins them), T = tiles:
-      AGG  3 + log2 n + 9 B + floor(T / G) + T (4 n + 2) + 1,  B = ceil(T / G)
+      AGG  s_n + 9 B + floor(T / cap) + T (4 n + 2) + 1,  cap = 128 // n,
+           B = ceil(T / cap), s_n = 3 + log2 n (n 1 2 4), 9 10 11 12 (n 3 5 6 7)
       XOR  8 + (4 L + 7) B + floor(T / 64) + T (6 L + 4),      B = ceil(T / 64)
+      SEG  s_L + (6 L + 7) B + floor(T / 64) + T (8 L + 4),    s_L = 11 12 13 14 (L 4 1 2 3)
     (setup + dispatch; per batch its header (+1 for a full batch), the
     passes' prime words and the footer; the HALT). Measured: DreamerV3 z
     (16 envs, 32 x 32) 2350; TD-MPC2 SimNorm (563 x 512, G 8) 50271.
@@ -61,7 +73,7 @@
     ABI: CR2 x, CR3 y (also e), CR4 lv (XOR levels: rows 0 .. 63 and 64 ..
     127), CR5 stat (row 0 c max, row 1 reciprocal sums), CR6 masks, CR7
     ones, CR8 exp2_scale, CR9 mix_keep, CR10 mix_floor (MULT constants),
-    CR11 tiles, CR12 cap (batch tiles), CR13 (.L G | .H n), CR14 (.L
+    CR11 tiles, CR12 cap (batch tiles), CR13 (.L G | .H path: n, SEG 16 + L), CR14 (.L
     ds(G) | .H ds(128) with pad -inf), CR15.L ds(128); QF CR0.L.
 ========================================================================== -#}
 {%- set DS = "CR15.L" %}
@@ -98,13 +110,14 @@
 {{ p }}:
 {%- for g in range(n) %}
 {%- set lr = [] %}
-{%- if n > 1 %}{%- set _ = lr.append("INC.MODP2 " ~ rc ~ " " ~ GH ~ " 7") %}{%- endif %}
+{%- if n > 1 and g == 1 %}{%- set _ = lr.append("ADD " ~ rc ~ " " ~ ZERO ~ " " ~ GH) %}{%- endif %}
+{%- if g > 1 %}{%- set _ = lr.append("ADD " ~ rc ~ " " ~ rc ~ " " ~ GH) %}{%- endif %}
 {%- set _ = lr.append("INC " ~ f ~ " 1") %}
 {%- if g == 0 %}{%- set _ = lr.append("INC " ~ ptr ~ " 1") %}{%- endif %}
 {%- if g == n - 1 and n > 1 %}{%- set _ = lr.append("INC " ~ k ~ " 1") %}{%- endif %}
 {%- if n == 1 %}{%- set _ = lr.append("INC " ~ k ~ " 1") %}{%- endif %}
     {{ lr | join(" ; ") }} ;
-    MULT.RC.VE {{ rc if n > 1 else ZERO }} {{ kconst }} 7 {{ ZERO }} {{ M }} ; {{ agg }} {{ f }} {{ DSG }}
+    MULT.RC.VE {{ rc if g > 0 else ZERO }} {{ kconst }} 7 {{ ZERO }} {{ M }} ; {{ agg }} {{ f }} {{ DSG }}
 {%- if g == n - 1 %} ;
     LD.MULT.CYCLIC {{ ptr }} {{ tab }} {{ ZERO }} ; ACTIVATE.EXACT {{ store }} {{ DS }} {{ STAT }} {{ srow }} ;
     BLT.S {{ k }} {{ bt }} {{ p }}
@@ -149,7 +162,7 @@
     set at the first level of a reduction, doubled after) and, when the level
     changes the mask row (8 is on row 1), LD.MASK. Mask slots: row 0 s = 1,
     2, 4 at 0 / 1, 2 / 3, 4 / 5; row 1 s = 8 at 0 / 1; slot 6 all lanes. -#}
-{%- macro level(p, tab, in0, otab, out0, s, kconst, acc, dsx, store, mrow) %}
+{%- macro level(p, tab, in0, otab, out0, s, kconst, acc, dsx, store, mrow, scan=false) %}
     SET {{ ip }} {{ in0 }} ; SUB {{ op }} {{ out0 }} CR1 ; SET {{ k }} CR0 ; LD.MULT.CYCLIC {{ ip }} {{ tab }} {{ ZERO }} ;;
 {%- if s == 1 %}
     SET {{ sp }} CR1 ; SUB {{ sm }} {{ ZERO }} CR1
@@ -159,7 +172,9 @@
 {%- if mrow %} ; LD.MASK {{ mrow }} {{ cr.masks }}{% endif %} ;;
 {{ p }}:
     MULT.RC.VE {{ ZERO }} {{ kconst }} 6 {{ ZERO }} {{ dsx }} {{ QF }} ; {{ acc }}.FIRST ; INC {{ ip }} 1 ; INC {{ k }} 1 ;;
+{%- if not scan %}
     MULT.RC.VE {{ sp }} {{ kconst }} {{ {1: 0, 2: 2, 4: 4, 8: 0}[s] }} {{ ZERO }} {{ dsx }} {{ QF }} ; {{ acc }} ;;
+{%- endif %}
     INC {{ op }} 1 ; LD.MULT.CYCLIC {{ ip }} {{ tab }} {{ ZERO }} ;
     MULT.RC.VE {{ sm }} {{ kconst }} {{ {1: 1, 2: 3, 4: 5, 8: 1}[s] }} {{ ZERO }} {{ dsx }} {{ QF }} ; {{ acc }} ;
     ACTIVATE.EXACT {{ store }} {{ DS }} {{ otab }} {{ op }} ; BLT.S {{ k }} {{ bt }} {{ p }} ;;
@@ -177,10 +192,26 @@
 {%- endfor %}
 {%- endmacro %}
 
-{%- macro xor_path(nl) %}
-{%- set p = "x" ~ nl ~ "_" %}
+{#- The SEG sum: prefix sums over the group (L scan levels, v + v[i - s]
+    within the group), then a group max of them (L levels): the group's last
+    prefix is its sum (e > 0), the reciprocal lands in A. -#}
+{%- macro seg_sum(p, nl) %}
+{%- for li in range(2 * nl) %}
+{%- set s = 2 ** (li % nl) %}
+{%- set src = (Y, b0) if li == 0 else (LV, (ZERO if (2 * nl - li) % 2 == 0 else capl)) %}
+{%- set dst = ZERO if (2 * nl - 1 - li) % 2 == 0 else capl %}
+{%- set mrow = (ZERO if s == 1 else (one if s == 8 else "")) %}
+{%- set scan = li < nl %}
+{{- level(p ~ ("p" if scan else "m") ~ s, src[0], src[1], LV, dst, s, KEEP if li == 0 else "CR1",
+          "ACC.ADD" if scan else "ACC.MAX", DS if scan else DSN,
+          "reciprocal" if li == 2 * nl - 1 else "identity", mrow, scan) }}
+{%- endfor %}
+{%- endmacro %}
+
+{%- macro xor_path(nl, seg=false) %}
+{%- set p = ("s" if seg else "x") ~ nl ~ "_" %}
 {{ p }}go:
-    SET {{ capl }} {{ CAP }} ;;
+    SET {{ capl }} {{ CAP }}{% if p == "x3_" %} ; BNE {{ NH }} LR8 more{% endif %} ;;
 {%- call header(p) %}{% endcall %}
 {{- reduction(p ~ "max", nl, X, C, "ACC.MAX", DSN, "identity") }}
     SET {{ ip }} {{ b0 }} ; SUB {{ op }} {{ b0 }} CR1 ; SET {{ k }} CR0 ; LD.MULT.CYCLIC {{ ip }} {{ X }} {{ ZERO }} ;;
@@ -191,7 +222,11 @@
     INC {{ op }} 1 ; LD.MULT.CYCLIC {{ ip }} {{ X }} {{ ZERO }} ;
     MULT.VE {{ ZERO }} CR1 6 {{ ZERO }} {{ M }} ; ACC.SUB ; ACTIVATE.EXACT exp2 {{ DS }} {{ Y }} {{ op }} ;
     BLT.S {{ k }} {{ bt }} {{ p }}exp ;;
+{%- if seg %}
+{{- seg_sum(p ~ "sum", nl) }}
+{%- else %}
 {{- reduction(p ~ "sum", nl, Y, KEEP, "ACC.ADD", DS, "reciprocal") }}
+{%- endif %}
     SET {{ ip }} {{ b0 }} ; SUB {{ op }} {{ b0 }} CR1 ; SET {{ k }} CR0 ; LD.MULT.CYCLIC {{ ip }} {{ Y }} {{ ZERO }} ;;
     SUB {{ mp }} {{ ZERO }} CR1 ;;
 {{ p }}norm:
@@ -208,9 +243,27 @@
     ADD LR5 {{ one }} {{ one }} ; LD.MULT R1 {{ ZERO }} {{ cr.ones }} ; BEQ {{ NH }} CR1 m1_batch ;;
     ADD LR6 LR5 LR5 ; BEQ {{ NH }} LR5 m2_batch ;;
     ADD LR7 LR6 LR6 ; BEQ {{ NH }} LR6 m4_batch ;;
-    BEQ {{ NH }} LR7 x4_go ;;
+    ADD LR8 LR7 LR7 ; BEQ {{ NH }} LR7 x4_go ;;
 {{ xor_path(3) }}
+{#- the codes past 1 2 4 8 16 (x3_go branches here): AGG n 3 5 6 7, SEG 16 + L #}
+more:
+    ADD LR9 LR6 CR1 ; SUB LR10 LR6 CR1 ; ADD LR11 LR8 LR6 ; BLT.S LR8 {{ NH }} sd ;;
+    ADD LR10 LR9 CR1 ; BEQ {{ NH }} LR10 m3_batch ;;
+    BEQ {{ NH }} LR9 m5_batch ;;
+    BEQ {{ NH }} LR10 m6_batch ;;
+    B m7_batch ;;
+sd:
+    ADD LR9 LR8 CR1 ; BEQ {{ NH }} LR11 s4_go ;;
+    ADD LR10 LR9 CR1 ; BEQ {{ NH }} LR9 s1_go ;;
+    ADD LR9 LR10 CR1 ; BEQ {{ NH }} LR10 s2_go ;;
+    B s3_go ;;
 {{ xor_path(4) }}
 {{ agg_path(1) }}
 {{ agg_path(2) }}
 {{ agg_path(4) }}
+{%- for n in (3, 5, 6, 7) %}
+{{ agg_path(n) }}
+{%- endfor %}
+{%- for nl in (1, 2, 3, 4) %}
+{{ xor_path(nl, true) }}
+{%- endfor %}
