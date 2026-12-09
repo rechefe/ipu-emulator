@@ -1309,6 +1309,11 @@ the session notes (`sol/*_detail.md`), not in the repo.
 | RDT-1B (3 cameras x 2 frames, SigLIP so400m, 28-layer DiT, 5 steps) | 15,590 M (SigLIP 51%, adaptors + cross K/V over 4,374 image tokens 28%, DiT 21%) | 98.1 | 0.064 inf/s, 4.1 actions/s against about 6 Hz | no: 6.1 GiB of weights (stream a 160 MiB layer at a time), cross K/V cache 0.93 GiB |
 | Depth Anything V2-S (518 px; 266 px) | 482.0 M; 99.8 M | 93.2; 92.5 | 2.1 / 10.0 fps (perception, 10 to 30 Hz) | yes, about 95 MiB weights + up to 300 MiB activations |
 | 3D Diffuser Actor (4 cameras, 100 DDPM steps; config **[M]**) | 111.2 M (was 115.7 M before `conv1x1_tm_c64`; ResNet-50 trunk 81%) | 89.7 | 9.0 Hz (keyframe) | yes, 18 MiB |
+| V-JEPA 2-AC (one planned action: CEM 800 samples x 10 iterations; config **[M]**) | 5.35 T | 96.9 | 5,347 s an action (the GPU reference is about 16 s **[M]**) | no: 3.8 GiB encoder + 1.1 GiB predictor (a 96 MiB ViT-g layer fits; streaming not modelled) |
+| SAM 2 Hiera-T video tracking (1024^2, 7 memory frames; **[M]**) | 3,740 M (memory attention 65%) | 95.2 | 0.27 fps against 10 to 30 | yes, 149 MiB weights, peak about 437 MiB untiled |
+| YOLOv8n (640^2; **[M]**) | 54.1 M | 62.2 | 18.5 fps against 30 | yes, 12 MiB |
+| RT-DETR-R18 (640^2; **[M]**) | 377.3 M | 90.7 | 2.7 fps against 30 | yes, about 76 MiB |
+| BAKU (2 cameras 128^2; **[M]**) | 9.92 M (ResNet-18 encoders 88%) | 92.3 | 101 Hz against 20 Hz | yes, about 115 MiB |
 
 What the new kernels changed in these rows:
 
