@@ -1,0 +1,113 @@
+# selective_scan_tm: the Mamba (S6) selective scan, token-major, FP32, with
+# softplus(dt) folded in and the state carried in / out (prefill T > 1 and
+# decode T = 1 on one binary). Inputs are the rows the surrounding gemm_tm
+# calls write: x (after the causal conv + SiLU), dt (dt_proj with its bias,
+# gemm_tm has_bias), bc (the x_proj output row, B and C at lane bc_lane).
+[kernel]
+op = "selective_scan"
+formats = ["fp32"]                        # ACTIVATE.EXACT softplus (exp2 is ACTIVATE.QUANTIZE)
+tables = "tables.py:tables"               # the walks depend on carry_in / carry_out and the token count
+
+[params]
+tokens    = { type = "int", min = 1, max = 4096 }      # T
+channels  = { type = "int", min = 1, max = 16384 }     # d_inner (expand * d_model)
+d_state   = { type = "int", min = 2, max = 63, default = 16 }   # N
+bc_lane   = { type = "int", min = 0, max = 124, default = 0 }   # x_proj lane of B_0 (= dt_rank); C_0 at bc_lane + N
+carry_in  = { type = "bool", default = false }   # read the state h; else h = 0 (a fresh sequence)
+carry_out = { type = "bool", default = false }   # write the final state h_out
+
+[derived]
+ct    = "ceil(channels / 128)"
+rows  = "tokens * ct"
+dims  = "halves(ct, d_state - 1)"
+lanes = "halves(127 + bc_lane, ds(d_state))"    # the R1 element of B_0 minus 1; the DS of the C B sum
+dsr   = "halves(ds(128), rows)"
+
+[inputs.x]
+shape = ["tokens", "channels"]            # row t ct + j: channels 128 j .. of token t
+[inputs.dt]
+shape = ["tokens", "channels"]            # dt_proj(x_proj) + dt_bias, before softplus
+[inputs.bc]
+shape = ["tokens", "bc_lane + 2 * d_state"]   # x_proj's [dt_low | B | C] row of token t
+[inputs.a2]
+shape = ["d_state", "channels"]           # A^T log2(e) (A = -exp(A_log)): row n ct + j, every lane < 0
+range = [-23.0, -0.7]
+[inputs.d]
+shape = ["channels"]                      # the skip D
+[inputs.h]
+shape = ["d_state", "channels"]           # h[n, channel]: row n ct + j
+when = "carry_in"
+
+[outputs.y]
+shape = ["tokens", "channels"]
+[outputs.h_out]
+shape = ["d_state", "channels"]
+when = "carry_out"
+
+[scratch.no_h]                            # placeholders: the one binary names CR7 / CR8 in every case
+shape = [1, 128]
+when = "not carry_in"
+[scratch.hs]
+shape = ["d_state * ct", 128]
+when = "not carry_out"
+[scratch.work]                            # row 0 dA, row 1 [B | C | sum C B], rows 2 + 2r softplus(dt), 3 + 2r dt x, 2 rows of prefetch
+shape = ["2 * rows + 4", 128]
+
+[abi]
+x      = "CR2"
+dt     = "CR3"
+bc     = "CR4"
+a2     = "CR5"
+d      = "CR6"
+h      = { register = "CR7", when = "carry_in" }
+no_h   = { register = "CR7", when = "not carry_in" }
+h_out  = { register = "CR8", when = "carry_out" }
+hs     = { register = "CR8", when = "not carry_out" }
+y      = "CR9"
+work   = "CR10"
+dims      = "CR11"
+lanes     = "CR12"
+carry_in  = "CR13"
+carry_out = "CR14"
+dsr       = "CR15"
+
+[golden]
+reference = "reference.py:reference"
+tolerance = { fp32 = "TRANSCENDENT" }     # softplus, exp2, a 16-term state sum
+
+[cases.default]                           # Mamba Policy d0: d_model 128, T 4 (horizon), fresh state
+tokens = 4
+channels = 256
+bc_lane = 8
+
+[cases.decode]                            # one token, the state carried in and out
+tokens = 1
+channels = [256, 200]
+bc_lane = 16
+carry_in = true
+carry_out = true
+
+[cases.prefill]                           # T > 1 from a carried state, straddled channels
+tokens = [2, 5]
+channels = [129, 384]
+d_state = [16, 4]
+bc_lane = 3
+carry_in = true
+carry_out = true
+
+[cases.fresh]                             # h = 0: the cheap first token
+tokens = [1, 3]
+channels = [128, 1024]
+bc_lane = 32
+carry_out = [false, true]
+
+[benchmark]
+per = "tokens"
+points = [
+    { tokens = 4, channels = 256, bc_lane = 8 },     # Mamba Policy d0a / d0b
+    { tokens = 2, channels = 512, bc_lane = 16 },    # d1a / d1b
+    { tokens = 1, channels = 1024, bc_lane = 32 },   # d2a d2b m0 m1
+    { tokens = 1, channels = 512, bc_lane = 16 },    # u0a / u0b
+    { tokens = 2, channels = 256, bc_lane = 8 },     # u1a / u1b
+    { tokens = 1, channels = 1024, bc_lane = 32, carry_in = true, carry_out = true },   # streaming decode
+]
