@@ -39,12 +39,13 @@ def registry():
     return loaded
 
 
-def test_every_kernel_is_one_op_of_one_chain(registry):
-    family = [m for m in registry.kernels() if m.directory.parent.name == "attention"]
-    assert len(family) == len(OPS) * len(LAYERS)
-    assert all(m.op in OPS for m in family), {m.name: m.op for m in family}
+def test_every_chain_kernel_is_one_op_of_one_chain(registry):
+    """The chains' ops have exactly one kernel per layer, all in this family.
+    The family's other kernels (any-shape attention) take other ops."""
+    family = {m.name for m in registry.kernels() if m.directory.parent.name == "attention"}
     names = [m.name for op in OPS for m in registry.kernels(op)]
-    assert sorted(names) == sorted(m.name for m in family)
+    assert sorted(names) == sorted(kernel_name(op, la) for op in OPS for la in LAYERS)
+    assert set(names) <= family
 
 
 @pytest.mark.parametrize("op", OPS)
