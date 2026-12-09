@@ -43,6 +43,7 @@ KERNELS = {
         "cm_phase_split",
         "cm_tm_convert",
         "cm_tm_convert_bf",
+        "conv2d_cm_s1",
         "conv2d_cm_s2",
         "conv2d_cm_smallcout",
         "conv2d_tm",
