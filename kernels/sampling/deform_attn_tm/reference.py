@@ -3,7 +3,7 @@ import math
 import torch
 import torch.nn.functional as F
 
-POINTS, LEVELS, D = 4, 3, 32
+D = 32
 
 
 def reference(
@@ -15,21 +15,28 @@ def reference(
     heads: int,
     **p: int,
 ) -> dict[str, torch.Tensor]:
-    """Deformable DETR's ms_deform_attn_core_pytorch with RT-DETR's 4-d
-    reference boxes: loc = ref[:2] + off / points * ref[2:] * 0.5, then
-    grid_sample (bilinear, zeros, align_corners=False) per level, weighted
-    by attn and summed over levels and points. ``v`` is value^T, level l's
-    keys (y w + x) from tile tb_l."""
+    """Deformable DETR's ms_deform_attn_core_pytorch. Boxes (ref_groups 0,
+    RT-DETR): loc = ref[:2] + off / points * ref[2:] * 0.5. Points (ref_groups
+    g, Deformable DETR / BEVFormer): loc = ref[l g + p % g] + off / (W_l,
+    H_l). Then grid_sample (bilinear, zeros, align_corners=False) per level,
+    weighted by attn and summed over levels and points. ``v`` is value^T,
+    level l's keys (y w + x) from tile tb_l."""
+    levels, points, ref_groups = p.get("levels", 3), p.get("points", 4), p.get("ref_groups", 0)
     q = off.shape[0]
-    loc = (
-        ref[:, None, None, None, :2]
-        + off.view(q, heads, LEVELS, POINTS, 2) / POINTS * ref[:, None, None, None, 2:] * 0.5
-    )
+    shapes = [(p["h0"], p["w0"]), (p["h1"], p["w1"]), (p["h2"], p["w2"])][:levels]
+    off = off.view(q, heads, levels, points, 2)
+    if ref_groups == 0:
+        loc = ref[:, None, None, None, :2] + off / points * ref[:, None, None, None, 2:] * 0.5
+    else:
+        norm = torch.tensor([[w, h] for h, w in shapes], dtype=off.dtype)
+        r = ref.view(q, levels, ref_groups, 2)
+        idx = torch.arange(points) % ref_groups
+        loc = r[:, None, :, idx, :] + off / norm[None, None, :, None, :]
     grids = 2 * loc - 1
-    w = attn.view(q, heads, LEVELS, POINTS)
+    w = attn.view(q, heads, levels, points)
     out = torch.zeros(q, heads, D, dtype=v.dtype)
     tb = 0
-    for lvl, (h, wd) in enumerate(((p["h0"], p["w0"]), (p["h1"], p["w1"]), (p["h2"], p["w2"]))):
+    for lvl, (h, wd) in enumerate(shapes):
         val = v[:, tb * 128 : tb * 128 + h * wd].reshape(heads, D, h, wd)
         g = grids[:, :, lvl].permute(1, 0, 2, 3)
         s = F.grid_sample(val, g, mode="bilinear", padding_mode="zeros", align_corners=False)

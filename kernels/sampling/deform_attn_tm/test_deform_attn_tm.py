@@ -39,10 +39,15 @@ def test_cycles_follow_the_count(kernel, cases, run_case):
 
 
 def test_every_case_renders_one_program(kernel, cases):
+    # One program a (levels, points, ref_groups); the level shapes and the
+    # query count are CRs.
     cache = AssemblyCache()
+    forms = set()
     for case in cases:
-        assemble(plan_case(kernel, case.values, FP32, case=case.decl), cache)
-    assert cache.assembled == 1, f"{cache.assembled} distinct programs over {len(cases)} cases"
+        plan = plan_case(kernel, case.values, FP32, case=case.decl)
+        forms.add(tuple(plan.params[k] for k in ("levels", "points", "ref_groups")))
+        assemble(plan, cache)
+    assert cache.assembled == len(forms), f"{cache.assembled} programs, {len(forms)} forms"
 
 
 def test_output_is_a_real_sample(cases, run_case):
@@ -53,3 +58,29 @@ def test_output_is_a_real_sample(cases, run_case):
     assert np.all(np.isfinite(out))
     assert np.abs(out).max() > 0.05
     assert len(np.unique(np.round(out, 6))) > out.size // 2
+
+
+BEV = {"heads": 8, "h1": 1, "w1": 16, "h2": 1, "w2": 16}
+
+
+def test_bevformer_tiny_layers():
+    # Before: 3 levels x 4 points only, a 1-level layer padded with 2 dummy
+    # (1 x 16) levels, SCA's 8 points as 2 passes of 4 (queries x 2).
+    tsa_old = TABLES.cycles({**BEV, "queries": 2500, "h0": 50, "w0": 50, "h1": 50, "w1": 50})
+    sca_old = TABLES.cycles({**BEV, "queries": 1600, "h0": 15, "w0": 25})
+    dec_old = TABLES.cycles({**BEV, "queries": 900, "h0": 50, "w0": 50})
+    assert (tsa_old, sca_old, dec_old) == (42_507_505, 6_212_805, 8_923_505)
+    # After: TSA 2 frames x 4 points (a ref a frame), SCA 1 level x 8 points
+    # (4 z-anchor refs) in one pass, the decoder 1 level x 4 points.
+    pts = {"ref_groups": 1, "points": 4}
+    tsa = TABLES.cycles(
+        {**BEV, **pts, "levels": 2, "queries": 2500, "h0": 50, "w0": 50, "h1": 50, "w1": 50}
+    )
+    sca = TABLES.cycles(
+        {**BEV, "levels": 1, "points": 8, "ref_groups": 4, "queries": 800, "h0": 15, "w0": 25}
+    )
+    dec = TABLES.cycles({**BEV, **pts, "levels": 1, "queries": 900, "h0": 50, "w0": 50})
+    assert (tsa, sca, dec) == (40_187_509, 2_552_809, 7_258_509)
+    # The model: 3 encoder layers (TSA + 6 cameras' SCA), 6 decoder layers.
+    saved = 3 * (tsa_old - tsa) + 18 * (sca_old - sca) + 6 * (dec_old - dec)
+    assert saved == 82_829_892
