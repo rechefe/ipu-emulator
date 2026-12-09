@@ -1,0 +1,169 @@
+# conv2d_tm_agg: pixel-major (token-major) Conv2d for few output channels,
+# FP32, in the dot orientation: per (tap in range, input tile, output o) one
+# MULT.RC.VV of the x tile by the weight row and AGG.SUM into lane o, so the
+# input channels fill the lanes instead of the cout outputs. A tap costs
+# ct (cout + 1) words against conv2d_tm's cin + ct: wins when ct cout < cin
+# (DreamerV3's 16-channel tail tile, Depth Anything's 3x3 -> 64 RefineNet
+# convs). conv2d_tm's x in and edge clipping (one pixel at a time: no padded
+# MAC); y one pixel a row (conv2d_tm's) or, p64, P64 (conv2d_tm_c64's). One
+# binary for every shape, activation, residual and output layout.
+[kernel]
+op = "conv2d"
+formats = ["fp32"]
+tables = "tables.py:tables"              # the clipped windows decide the walks
+cost = "1 - 2 * max(refused, win)"       # -1 where conv2d_tm refuses or this kernel's formula is below its (test_conv2d_tm_agg)
+
+[params]
+cin      = { type = "int", min = 1, max = 4096 }   # any (a part-filled last tile is fine)
+cout     = { type = "int", min = 1, max = 128 }    # one accumulator row; p64: <= 64 (p64_ok)
+h_in     = { type = "int", min = 1, max = 1024 }
+w_in     = { type = "int", min = 1, max = 1024 }
+kh       = { type = "int", min = 1, max = 7 }
+kw       = { type = "int", min = 2, max = 7 }      # kw = 1: conv1x1_tm_c64 / gemm_tm / conv2d_tm's tail bodies
+sh       = { type = "int", min = 1, max = 4, default = 1 }
+sw       = { type = "int", min = 1, max = 4, default = 1 }
+ph       = { type = "int", min = 0, max = 6, default = 0 }      # ph < kh (pad_ok)
+pw       = { type = "int", min = 0, max = 6, default = 0 }      # pw < kw
+act      = { type = "int", choices = [0, 1, 2], default = 0 }  # 0 none, 1 relu, 2 silu
+residual = { type = "bool", default = false }                  # y = act(conv + b + r)
+p64      = { type = "int", choices = [0, 1], default = 0 }     # y (and r) P64: two pixels a row
+
+[derived]
+ct      = "ceil(cin / 128)"                                  # x rows a pixel
+h_out   = "(h_in + 2 * ph - kh) // sh + 1"
+w_out   = "(w_in + 2 * pw - kw) // sw + 1"
+pitch   = "w_in * ct"                                        # x rows a pixel row
+pad_ok  = "1 / (1 + max(0, ph - kh + 1) + max(0, pw - kw + 1))"   # refused (not whole) unless pad < k
+p64_ok  = "1 / (1 + p64 * max(0, cout - 64))"                # refused unless cout <= 64 with p64
+fits    = "1 / (1 + max(0, (kh + sh) * pitch - 32767) + max(0, kh * kw * ct * cout + 1 - 32767))"   # 16-bit halves
+refused = "min(1, max(0, cin - 128)) * min(1, cin % 128)"   # conv2d_tm refuses (cin_ok, kw > 1)
+win     = "min(1, max(0, cin - ct * cout)) * min(1, max(0, (cin - ct * cout) * h_out * w_out + 2 - 6 * p64))"   # below conv2d_tm's count (>= one tap a pixel)
+bs0     = "(h_in + ph - kh) * pitch"                         # row 0's bottom slack (may be < 0)
+lbl_p   = "halves((cout + 65534) % 65536, pitch)"            # LOW: r - 2 (inner bound); HIGH: pitch
+steps   = "halves(sw * ct, (kw * ct - pitch + 65536) % 65536)"   # LOW: xb step; HIGH: window end - pitch
+vert    = "halves(kh * pitch - 1, sh * pitch)"               # LOW: vlr from vrow; HIGH: vrow step
+start   = "halves((65536 - ph * pitch) % 65536, (65536 - pw * ct) % 65536)"   # LOW: vrow0; HIGH: xb0
+xbl     = "halves((((w_out - 1) * sw - pw) * ct + 65536) % 65536, cout + 62)"   # LOW: last xb; HIGH: part B's inner bound
+wkr     = "halves(63, kw * ct * cout)"                       # LOW: part B's lane reset; HIGH: weight rows a kernel row
+tap     = "halves(ct * cout, ct)"                            # LOW: weight rows a tap; HIGH: x rows a tap
+pm1     = "halves(pitch - 1, 0)"                             # LOW: pitch - 1
+mode_nr = "halves(ds(128), act + 6 * p64)"                   # LOW: every lane; HIGH: the body
+mode_r  = "halves(ds(128), act + 3 + 6 * p64)"
+
+[inputs.x]
+shape = ["h_in", "w_in", "cin"]          # row (h * w_in + w) * ct + t, zero past cin (conv2d_tm's)
+
+[inputs.wb]
+shape = ["cout", "cin * kh * kw + 1"]    # torch's weight flattened, then the bias (conv2d_tm's)
+pack = "conv2d_tm_agg_weights"           # pack.py: the bias row, then (dh, dw, t, o)
+
+[inputs.r]
+shape = ["h_out", "w_out", "cout"]       # the residual (shortcut), y's layout
+pack = "pixels"
+when = "residual"
+
+[outputs.y]
+shape = ["h_out", "w_out", "cout"]       # one pixel a row, or P64 (p64)
+pack = "pixels"
+
+# Placeholder: the one binary names CR4 in every case; without a residual a
+# 1-row region no executed word reads.
+[scratch.no_r]
+shape = [1, 128]
+when = "not residual"
+
+[abi]
+x       = "CR2"
+wb      = "CR3"
+r       = { register = "CR4", when = "residual" }
+no_r    = { register = "CR4", when = "not residual" }
+y       = "CR5"
+bs0     = "CR6"
+lbl_p   = "CR7"
+steps   = "CR8"
+vert    = "CR9"
+start   = "CR10"
+xbl     = "CR11"
+wkr     = "CR12"
+tap     = "CR13"
+pm1     = "CR14"
+mode_nr = { register = "CR15", when = "not residual" }
+mode_r  = { register = "CR15", when = "residual" }
+
+[golden]
+reference = "reference.py:reference"
+tolerance = { fp32 = "FP32_LONG" }
+
+[cases.default]                          # DreamerV3's 96 -> 144 tail: 96 -> 16 3x3 p1, SiLU
+cin = 96
+cout = 16
+h_in = 6
+w_in = 7
+kh = 3
+kw = 3
+ph = 1
+pw = 1
+act = 2
+generator = "gen.py:fan_in"
+
+[cases.refinenet]                        # Depth Anything layer3_rn class: 192 -> 64 (a part-filled tile), P64 and plain
+cin = 192
+cout = 64
+h_in = 5
+w_in = [4, 5]
+kh = 3
+kw = 3
+ph = 1
+pw = 1
+p64 = [0, 1]
+generator = "gen.py:fan_in"
+
+[cases.residual]                         # + r, every act, both layouts, odd width
+cin = 130
+cout = [5, 37]
+h_in = 4
+w_in = 3
+kh = 3
+kw = 3
+ph = 1
+pw = 1
+act = [0, 1, 2]
+residual = true
+p64 = [0, 1]
+generator = "gen.py:fan_in"
+
+[cases.strided]                          # 3x3 s2 p1 and 4x4 s2 p1 (DreamerV3's k4), 3 tiles
+cin = 300
+cout = 24
+h_in = 7
+w_in = [6, 7]
+kh = [3, 4]
+kw = [3, 4]
+sh = 2
+sw = 2
+ph = 1
+pw = 1
+act = 1
+p64 = [0, 1]
+generator = "gen.py:fan_in"
+
+[cases.corners]                          # k 5 on a 2x3 image, full pad: every pixel clipped on all sides
+cin = 40
+cout = [1, 2]
+h_in = 2
+w_in = 3
+kh = 5
+kw = 5
+ph = [2, 4]
+pw = 2
+p64 = [0, 1]
+generator = "gen.py:fan_in"
+
+[cases.wide]                             # cout 128: the whole accumulator row, no pad
+cin = 256
+cout = 128
+h_in = 3
+w_in = 4
+kh = 2
+kw = 3
+generator = "gen.py:fan_in"

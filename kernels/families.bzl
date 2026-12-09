@@ -43,6 +43,7 @@ KERNELS = {
         "cm_tm_convert_bf",
         "conv2d_cm_smallcout",
         "conv2d_tm",
+        "conv2d_tm_agg",
         "conv2d_tm_c3",
         "conv2d_tm_c64",
         "conv2d_tm_c64b",
