@@ -2,8 +2,9 @@
 (attn_scores_win, attn_v_win; attn_v_win loads this module by path).
 
 Layouts (rows of 128 lanes, D = head_dim, ct = ceil(heads D / 128)):
-q / k / v ``[lq, 128 ct]`` token-major, window-major (token q = w n + i),
-heads at stride D, zero past heads D.
+q ``[lq, 128 ct]`` (lq = windows nq queries), k / v ``[lk, 128 ct]`` (lk =
+windows n keys) token-major, window-major (query w nq + i, key w n + j),
+heads at stride D, zero past heads D. nq = n, or n / 4 (q_stride 2).
 """
 
 from __future__ import annotations
@@ -64,9 +65,9 @@ def tile_masks(plan) -> bytes:
 def qk(plan, rng):
     """attn_scores_win's inputs: q, k token-major in window order."""
     p, d = plan.params, plan.derived
-    lq, hd = d["lq"], p["heads"] * p["head_dim"]
-    q = rng.uniform(-1.0, 1.0, size=(lq, hd))
-    k = rng.uniform(-1.0, 1.0, size=(lq, hd))
+    hd = p["heads"] * p["head_dim"]
+    q = rng.uniform(-1.0, 1.0, size=(d["lq"], hd))
+    k = rng.uniform(-1.0, 1.0, size=(d["lk"], hd))
     return {"q": _f32(tm_rows(q, d["ct"])), "k": _f32(tm_rows(k, d["ct"]))}
 
 
@@ -79,5 +80,5 @@ def pv(plan, rng):
     e[:, :lq, :n] = _f32(rng.uniform(0.01, 1.0, size=(heads, lq, n)))
     rv = np.zeros((heads, d["nbh"] * LANES))
     rv[:, :lq] = _f32(1.0 / e[:, :lq].sum(axis=-1))
-    v = rng.uniform(-1.0, 1.0, size=(lq, heads * p["head_dim"]))
+    v = rng.uniform(-1.0, 1.0, size=(d["lk"], heads * p["head_dim"]))
     return {"e": e.reshape(-1, LANES), "rv": rv.reshape(-1, LANES), "v": _f32(tm_rows(v, d["ct"]))}

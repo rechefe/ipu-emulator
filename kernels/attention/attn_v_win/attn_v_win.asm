@@ -1,5 +1,5 @@
 {#- ==========================================================================
-    attn_v_win.asm -- windowed self-attention output, token-major, FP32: O[w n + i, D h + c] = rv[h, q] SUM_j e[h, q, j] V[w n + j, D h + c].
+    attn_v_win.asm -- windowed self-attention output, token-major, FP32: O[w nq + i, D h + c] = rv[h, q] SUM_j e[h, q, j] V[w n + j, D h + c].
 
     attn_v_hd reads V^T (a cm_out gemm a window) and spends head_dim words a
     query on 128-lane e rows that hold n keys. Here V stays token-major (the
@@ -16,12 +16,14 @@
     q]) with an accumulator clear (mask slot 7 is 0), then n words (one
     head: MAC + the next key's V row) or 2 n (two heads: MAC ha, MAC hb +
     the next V row), the last storing O row q ct + t and loading the next
-    query's first V row (the next window's after the window's last query:
-    one more word a window).
+    query's first V row (the next window's after the window's last query,
+    found by the O row qp = kl: one more word a window; kl steps nq ct, kn
+    n ct). nq = n, or n / 4 with q_stride 2 (Hiera's pooled-query blocks:
+    e / p / O have nq rows a window, V n).
 
     Layout (rows of 128 lanes, ct = ceil(heads D / 128)): e / p ["heads 2
-    np", 128] row h 2 np + q, lane j; rv ["heads nbh", 128]; v, o ["lq",
-    "128 ct"] row q ct + t, heads at stride D (o lanes past heads D: 0). hm
+    np", 128] row h 2 np + q, lane j; rv ["heads nbh", 128]; v ["lk", "128
+    ct"], o ["lq", "128 ct"] (lk = windows n, lq = windows nq) row q ct + t, heads at stride D (o lanes past heads D: 0). hm
     (scratch, gen.py:tile_masks) row t: tile t's R_MASK image.
 
     Cycles (pinned by test_attn_v_win.py) = 6 + heads (2 + lq + 5 nbq) +
@@ -31,7 +33,7 @@
     D / 128.
 
     ABI: e CR2, rv CR3, v CR4, o CR5, p CR6, hm CR7, CR8 = (ct | n ct), CR9 =
-    (n - 2 | n - 3), kl0 = (n - 1) ct CR10, qlast = (lq - 1) ct CR11, CR12 =
+    (n - 2 | n - 3), CR10 = ((nq - 1) ct | nq ct), qlast = (lq - 1) ct CR11, CR12 =
     (2 np | heads), CR13 = (D | heads - 1), CR14 = (nbq - 1 | last batch rows
     - 2), CR15 = (ds(128) | qf).
 ========================================================================== -#}
@@ -39,6 +41,8 @@
 {%- set QF = "CR15.H" %}
 {%- set CT = "CR8.L" %}
 {%- set NCT = "CR8.H" %}
+{%- set QW1 = "CR10.L" %}
+{%- set QNCT = "CR10.H" %}
 {%- set NM2 = "CR9.L" %}
 {%- set NM3 = "CR9.H" %}
 {%- set LQ2 = "CR12.L" %}
@@ -91,7 +95,7 @@ p1_row:
     SET {{ tt }} CR0 ; SET {{ ha }} CR0 ; SET {{ pa0 }} CR0 ;;
     ADD {{ nxt }} {{ ZERO }} {{ D }} ;;
 p2_tile:
-    SET {{ qp }} {{ tt }} ; SET {{ kn }} {{ tt }} ; ADD {{ kl }} {{ tt }} {{ cr.kl0 }} ;
+    SET {{ qp }} {{ tt }} ; SET {{ kn }} {{ tt }} ; ADD {{ kl }} {{ tt }} {{ QW1 }} ;
     LD.MASK {{ tt }} {{ cr.hm }} ;;
     ADD {{ ql }} {{ tt }} {{ cr.qlast }} ; SET {{ pa }} {{ pa0 }} ;
     LD.MULT.CYCLIC {{ kn }} {{ cr.v }} {{ ZERO }} ;
@@ -104,7 +108,7 @@ two:
     MULT.RC.VE {{ ZERO }} CR0 7 {{ ZERO }} {{ DS }} {{ QF }} ; ACC.ADD.FIRST ;;
     LD.MULT R1 {{ pb }} {{ cr.p }} ;
     BNE {{ qp }} {{ kl }} t_in ;;
-    ADD {{ kn }} {{ kn }} {{ NCT }} ; ADD {{ kl }} {{ kl }} {{ NCT }} ;;
+    ADD {{ kn }} {{ kn }} {{ NCT }} ; ADD {{ kl }} {{ kl }} {{ QNCT }} ;;
 t_in:
     INC {{ jA }} 1 ; ADD {{ vp }} {{ vp }} {{ CT }} ; SET {{ op }} {{ qp }} ;
     MULT.RC.VE {{ ZERO }} {{ jA }} 0 {{ ZERO }} {{ DS }} {{ QF }} ; ACC.ADD ;;
@@ -135,7 +139,7 @@ one:
     LD.MULT R0 {{ pa }} {{ cr.p }} ;
     MULT.RC.VE {{ ZERO }} CR0 7 {{ ZERO }} {{ DS }} {{ QF }} ; ACC.ADD.FIRST ;
     BNE {{ qp }} {{ kl }} o_in ;;
-    ADD {{ kn }} {{ kn }} {{ NCT }} ; ADD {{ kl }} {{ kl }} {{ NCT }} ;;
+    ADD {{ kn }} {{ kn }} {{ NCT }} ; ADD {{ kl }} {{ kl }} {{ QNCT }} ;;
 o_in:
     INC {{ jA }} 1 ; ADD {{ vp }} {{ vp }} {{ CT }} ; SET {{ op }} {{ qp }} ;
     LD.MULT.CYCLIC {{ vp }} {{ cr.v }} {{ ZERO }} ;

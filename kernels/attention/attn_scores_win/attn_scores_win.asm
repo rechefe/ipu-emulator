@@ -1,5 +1,5 @@
 {#- ==========================================================================
-    attn_scores_win.asm -- windowed self-attention scores, token-major, FP32: S[h, w n + i, j] = SUM_c Q[w n + i, D h + c] K[w n + j, D h + c].
+    attn_scores_win.asm -- windowed self-attention scores, token-major, FP32: S[h, w nq + i, j] = SUM_c Q[w nq + i, D h + c] K[w n + j, D h + c].
 
     Hiera / Swin attend inside windows of n = 16 .. 128 tokens. Keys in the
     lanes (attn_scores_hd) spend head_dim MACs a query on a 128-lane K^T row
@@ -10,11 +10,13 @@
     0), AGG.SUM into lane j of R_ACC. A head straddling two row tiles adds
     the second tile (R1, slot 1 at element 128, mask slot 1) as a second
     word: AGG.SUM into the same lane. The windows walk in one call: Q and K
-    are the same token-major rows (window-major order, gather_rows), key j
-    of query w n + i is token w n + j.
+    are token-major rows (window-major order, gather_rows), key j of query
+    w nq + i is K row w n + j. nq = n, or n / 4 with q_stride 2 (Hiera's
+    pooled-query blocks: Q max-pooled 2x2 inside each window, K / V not).
 
     Layout (rows of 128 lanes, ct = ceil(heads D / 128) tiles a token):
-    - q, k ["lq", "128 ct"]: row q ct + t, heads at stride D.
+    - q ["lq", "128 ct"] (lq = windows nq), k ["lk", "128 ct"] (lk =
+      windows n): row q ct + t, heads at stride D.
     - s ["heads 2 np", 128]: row h 2 np + q, lane j < n (lanes past n stay 0:
       AGG writes lanes < n only, R_ACC starts 0); the phantom query of an odd
       lq is a zero row. That is attn_softmax_tm's s at (heads, lq, lk = n).
@@ -25,8 +27,8 @@
     straddling form a second, R1) then n MAC words (2 n straddling), each
     loading the next key's K row(s) into the slot(s) it has just read; the
     last stores the row and loads the next query's first K row(s) (the same
-    window's, or the next window's after the window's last query: one more
-    word a window).
+    window's, or the next window's after the window's last query, found by
+    the Q row qp = kl: one more word a window; kl steps nq ct, kn n ct).
 
     Cycles (pinned by test_attn_scores_win.py) = 4 + SUM over heads of
     (5 + lq (n + 1) + windows + [lq odd] + [off + D >= 128]) for a head inside
@@ -34,13 +36,15 @@
     straddling one. Floor: n MAC words a (head, query); lane use D / 128.
 
     ABI: q CR2, k CR3, s CR4, hm CR5, CR6 = (ct | n ct), CR7 = (n - 2 | n -
-    3), kl0 = (n - 1) ct CR12, CR8 = (128 - D | heads), CR9 = (D | lq % 2), qlast = (lq - 1) ct
+    3), CR12 = ((nq - 1) ct | nq ct), CR8 = (128 - D | heads), CR9 = (D | lq % 2), qlast = (lq - 1) ct
     CR10, lq2 = 2 np CR11, CR15 = (ds(128) | qf).
 ========================================================================== -#}
 {%- set DS = "CR15.L" %}
 {%- set QF = "CR15.H" %}
 {%- set CT = "CR6.L" %}
 {%- set NCT = "CR6.H" %}
+{%- set QW1 = "CR12.L" %}
+{%- set QNCT = "CR12.H" %}
 {%- set NM2 = "CR7.L" %}
 {%- set NM3 = "CR7.H" %}
 {%- set THR = "CR8.L" %}
@@ -69,7 +73,7 @@
     SUB {{ sb }} {{ ZERO }} CR1 ;;
 # -- per head: the mask image, the first K row(s), the window and head bounds.
 head_start:
-    SET {{ qp }} {{ t0 }} ; SET {{ kn }} {{ t0 }} ; ADD {{ kl }} {{ t0 }} {{ cr.kl0 }} ;
+    SET {{ qp }} {{ t0 }} ; SET {{ kn }} {{ t0 }} ; ADD {{ kl }} {{ t0 }} {{ QW1 }} ;
     LD.MASK {{ hh }} {{ cr.hm }} ;;
     ADD {{ ql }} {{ t0 }} {{ cr.qlast }} ; SET {{ sp }} {{ sb }} ;
     LD.MULT.CYCLIC {{ kn }} {{ cr.k }} {{ ZERO }} ;
@@ -79,7 +83,7 @@ n_blk:
     SET {{ kp }} {{ kn }} ; SUB {{ j }} {{ ZERO }} CR1 ;
     LD.MULT R0 {{ qp }} {{ cr.q }} ;
     BNE {{ qp }} {{ kl }} n_in ;;
-    ADD {{ kn }} {{ kn }} {{ NCT }} ; ADD {{ kl }} {{ kl }} {{ NCT }} ;;
+    ADD {{ kn }} {{ kn }} {{ NCT }} ; ADD {{ kl }} {{ kl }} {{ QNCT }} ;;
 n_in:
     INC {{ j }} 1 ; ADD {{ kp }} {{ kp }} {{ CT }} ;
     LD.MULT.CYCLIC {{ kp }} {{ cr.k }} {{ ZERO }} ;
@@ -112,7 +116,7 @@ s_blk:
     LD.MULT R0 {{ qp }} {{ cr.q }} ;;
     LD.MULT R1 {{ q1 }} {{ cr.q }} ;
     BNE {{ qp }} {{ kl }} s_in ;;
-    ADD {{ kn }} {{ kn }} {{ NCT }} ; ADD {{ kl }} {{ kl }} {{ NCT }} ;;
+    ADD {{ kn }} {{ kn }} {{ NCT }} ; ADD {{ kl }} {{ kl }} {{ QNCT }} ;;
 s_in:
     INC {{ j }} 1 ; ADD {{ kp }} {{ kp }} {{ CT }} ;
     LD.MULT.CYCLIC {{ kp }} {{ cr.k }} {{ ZERO }} ;

@@ -1,6 +1,6 @@
 # attn_scores_win: windowed self-attention scores (Hiera / Swin), token-major,
 # FP32, in the dot orientation: s[h, q, j] = q_h[q] . k_h[w n + j] for the n
-# keys of query q's window w (q = w n + i), one MULT.RC.VV of the Q tile by
+# keys of query q's window w (q = w nq + i; nq = n, or n / 4 pooled), one MULT.RC.VV of the Q tile by
 # the K tile and AGG.SUM into lane j. Many windows a call, no K^T: the keys
 # of a short window (n <= 128) cost n words a query, not head_dim. Output
 # in attn_softmax_tm's rows (heads, lq = windows n, lk = n). One binary for
@@ -14,15 +14,18 @@ tables = "tables.py:tables"
 heads    = { type = "int", min = 1, max = 32 }
 head_dim = { type = "int", choices = [64, 96, 128], default = 96 }
 win      = { type = "int", min = 2, max = 128 }          # tokens (queries = keys) a window
-windows  = { type = "int", min = 1, max = 2048 }         # windows a call (lq = windows win <= 4096)
+windows  = { type = "int", min = 1, max = 2048 }         # windows a call (lk = windows win <= 4096)
+q_stride = { type = "int", choices = [1, 2], default = 1 }  # 2: queries max-pooled 2x2 (Hiera q_pool), nq = win / 4
 
 [derived]
-lq     = "windows * win"
+nq     = "win // (q_stride * q_stride)"   # queries a window
+lq     = "windows * nq"
+lk     = "windows * win"
 np     = "ceil(lq / 2)"
 ct     = "ceil(heads * head_dim / 128)"   # row tiles a token (heads at stride head_dim)
 cn     = "halves(ct, win * ct)"
 nk     = "halves(win - 2, (win + 65533) % 65536)"   # a half reads sign-extended: -1 = 65535
-kl0    = "(win - 1) * ct"
+qwl    = "halves((nq - 1) * ct, nq * ct)"   # a window's last Q row, the Q step a window
 th     = "halves(128 - head_dim, heads)"
 dodd   = "halves(head_dim, lq % 2)"
 qlast  = "(lq - 1) * ct"
@@ -30,10 +33,10 @@ lq2    = "2 * np"
 ds_qf  = "halves(ds(128), case_qf)"
 
 [inputs.q]
-shape = ["lq", "128 * ct"]               # row q ct + t, window-major tokens (q = w win + i)
+shape = ["lq", "128 * ct"]               # row q ct + t, window-major queries (q = w nq + i)
 
 [inputs.k]
-shape = ["lq", "128 * ct"]               # q's layout
+shape = ["lk", "128 * ct"]               # row (w win + j) ct + t, window-major keys
 
 [outputs.s]
 shape = ["heads * np * 2", 128]          # row h 2 np + q, lane j (attn_softmax_tm's rows at lk = win)
@@ -53,7 +56,7 @@ th     = "CR8"
 dodd   = "CR9"
 qlast  = "CR10"
 lq2    = "CR11"
-kl0    = "CR12"
+qwl    = "CR12"
 ds_qf  = "CR15"
 
 [golden]
@@ -93,4 +96,20 @@ heads = 1
 head_dim = 64
 win = 128
 windows = 2
+generator = "gen.py:qk"
+
+[cases.q_pool]                           # Hiera-T stage 2 / 3 entry blocks: queries max-pooled 2x2 (n / 4 a window)
+heads = [2, 4]
+head_dim = 96
+win = [64, 16]
+windows = 3
+q_stride = 2
+generator = "gen.py:qk"
+
+[cases.q_pool_odd]                       # one query a window (odd lq: phantom row), a 64 / 128 head
+heads = 3
+head_dim = [64, 128]
+win = 4
+windows = 5
+q_stride = 2
 generator = "gen.py:qk"

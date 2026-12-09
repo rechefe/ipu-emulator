@@ -3,7 +3,7 @@ program touches in its order (attn_scores_win.asm), split as
 ``ipu_harness.tables`` does (attn_softmax_tm/tables.py's ``declare``).
 
 Per head h (tile t0, straddling or not): the mask row h; K row t0 (and t0 +
-1); per query q of window w the Q row(s) q ct + t0 (+ 1), the K rows (w n +
+1); per query q = w nq + i the Q row(s) q ct + t0 (+ 1), the K rows (w n +
 j) ct + t0 (+ 1) for j = 1 .. n - 1, then the next query's first K row(s)
 (past k after the last window); the score row h 2 np + q, the phantom row.
 """
@@ -22,7 +22,8 @@ declare = _split.declare
 
 def walk(p):
     heads, d, n, nw = p["heads"], p["head_dim"], p["win"], p["windows"]
-    lq = n * nw
+    nq = n // p.get("q_stride", 1) ** 2
+    lq = nq * nw
     npq, ct = -(-lq // 2), -(-heads * d // 128)
     q_rows, k_rows, s_rows, hm_rows = [], [], [], []
     for h in range(heads):
@@ -32,11 +33,11 @@ def walk(p):
         hm_rows.append(h)
         k_rows += [t0 + x for x in parts]
         for q in range(lq):
-            w, i = divmod(q, n)
+            w, i = divmod(q, nq)
             q_rows += [q * ct + t0 + x for x in parts]
             for j in range(1, n):
                 k_rows += [(w * n + j) * ct + t0 + x for x in parts]
-            nxt = (w + 1) * n if i == n - 1 else w * n
+            nxt = (w + 1) * n if i == nq - 1 else w * n
             k_rows += [nxt * ct + t0 + x for x in parts]
             s_rows.append(h * 2 * npq + q)
         if lq % 2:
