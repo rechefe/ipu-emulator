@@ -1,0 +1,68 @@
+# attn_v_frames: per-pixel temporal attention output over a few frames
+# (Cosmos tokenizer's CausalTemporalAttnBlock, one head of 512), FP32:
+# o[t P + p] = SUM_s y[t, p, s] v[s P + p] over the keys s the query sees,
+# y = softmax_groups_tm's group-4 probabilities of attn_scores_frames' rows,
+# V and O token-major frame-major (gemm_tm). Per (query, O tile, seen key)
+# one MULT.RC.VE of the key's V tile by y. One binary for every shape.
+[kernel]
+op = "attn_v_frames"
+formats = ["fp32"]                       # ACTIVATE.EXACT identity stores
+tables = "tables.py:tables"
+
+[params]
+head_dim = { type = "int", choices = [512], default = 512 }
+frames   = { type = "int", min = 2, max = 4 }
+pixels   = { type = "int", min = 32, max = 8191 }         # a multiple of 32
+causal   = { type = "int", choices = [0, 1], default = 1 }
+
+[derived]
+rows   = "frames * pixels / 32"
+p4     = "4 * pixels"
+rr     = "pixels / 32"
+cn     = "halves(124, frames)"
+fc     = "halves(frames - 1, causal)"
+c23    = "halves(2, 3)"
+bkn    = "(frames - 1) * 4 * pixels - 1"   # 1 - this: the V step back at a tile's last key (all frames)
+ds_qf  = "halves(ds(128), case_qf)"
+
+[inputs.y]
+shape = ["rows", 128]                    # row t P / 32 + p // 32, lane 4 (p % 32) + s (0 at unseen keys)
+
+[inputs.v]
+shape = ["frames * pixels", 512]         # row (s P + p) 4 + j
+
+[outputs.o]
+shape = ["frames * pixels", 512]         # row (t P + p) 4 + j
+
+[abi]
+y      = "CR2"
+v      = "CR3"
+o      = "CR4"
+p4     = "CR5"
+rr     = "CR6"
+cn     = "CR7"
+fc     = "CR8"
+c23    = "CR9"
+bkn    = "CR10"
+ds_qf  = "CR15"
+
+[golden]
+reference = "reference.py:reference"
+tolerance = { fp32 = "FP32_LONG" }
+
+[cases.default]                          # Cosmos: 3 causal frames
+frames = 3
+pixels = 64
+generator = "gen.py:yv"
+
+[cases.shapes]
+frames = [2, 4]
+pixels = 32
+causal = [1, 0]
+generator = "gen.py:yv"
+
+[benchmark]
+per = "pixels"
+points = [
+    { frames = 3, pixels = 1024 },       # Cosmos CV8x8x8 mid-block temporal attention
+]

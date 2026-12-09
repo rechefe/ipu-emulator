@@ -1,0 +1,71 @@
+# attn_scores_frames: per-pixel temporal attention scores over a few frames
+# (Cosmos tokenizer's CausalTemporalAttnBlock: T = 3 latent frames, one head
+# of 512), token-major frame-major Q / K, FP32: s[t, p, s] = q[t P + p] .
+# k[s P + p] for the keys s <= t (causal) or s < frames, in
+# softmax_groups_tm's rows (group 4: 32 queries a row, lanes 4 (p % 32) + s);
+# NEG = -1e30 at a key the query may not see (softmax gives it 0).
+# Dot orientation (attn_scores_dot): the query's 4 tiles in R_CYCLIC, per key
+# 4 MULT.RC.VV AGG.SUM'd into its lane. One binary for every shape.
+[kernel]
+op = "attn_scores_frames"
+formats = ["fp32"]                       # ACTIVATE.EXACT identity stores
+tables = "tables.py:tables"
+
+[params]
+head_dim = { type = "int", choices = [512], default = 512 }
+frames   = { type = "int", min = 2, max = 4 }             # T: keys a pixel (group 4 lanes)
+pixels   = { type = "int", min = 32, max = 8191 }         # P a frame, a multiple of 32 (pad the token rows)
+causal   = { type = "int", choices = [0, 1], default = 1 }     # 1: frame t sees frames <= t
+
+[derived]
+rows   = "frames * pixels / 32"          # score rows (softmax_groups_tm rows at features 128)
+kstep  = "4 * pixels - 3"
+p4     = "4 * pixels"
+fc     = "halves(frames - 1, causal)"
+cn     = "halves(123, frames)"
+ds_qf  = "halves(ds(128), case_qf)"
+
+[inputs.q]
+shape = ["frames * pixels", 512]         # row (t P + p) 4 + j
+
+[inputs.k]
+shape = ["frames * pixels", 512]
+
+[outputs.s]
+shape = ["rows", 128]                    # row t P / 32 + p // 32, lane 4 (p % 32) + s; NEG at unseen keys
+
+[scratch.ng]                             # row t: lane 4 i + s 0 when query frame t sees key frame s, else NEG
+shape = ["frames", 128]
+bytes = "gen.py:frame_seeds"
+
+[abi]
+q      = "CR2"
+k      = "CR3"
+s      = "CR4"
+ng     = "CR5"
+kstep  = "CR6"
+p4     = "CR7"
+fc     = "CR8"
+cn     = "CR9"
+ds_qf  = "CR15"
+
+[golden]
+reference = "reference.py:reference"
+tolerance = { fp32 = "FP32_LONG" }       # a 512-term fp32 dot product (AGG lane order)
+
+[cases.default]                          # Cosmos: 3 causal frames
+frames = 3
+pixels = 64
+generator = "gen.py:qk"
+
+[cases.shapes]
+frames = [2, 4]
+pixels = 32
+causal = [1, 0]
+generator = "gen.py:qk"
+
+[benchmark]
+per = "pixels"
+points = [
+    { frames = 3, pixels = 1024 },       # Cosmos CV8x8x8 mid-block temporal attention
+]
