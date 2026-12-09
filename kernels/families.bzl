@@ -120,7 +120,7 @@ KERNELS = {
         "unfold_32x32x144",
         "unfold_8x8x240",
     ],
-    "sampling": ["resize_bilinear_tm", "sample_descriptors", "sample_descriptors_separable"],
+    "sampling": ["deform_attn_tm", "resize_bilinear_tm", "sample_descriptors", "sample_descriptors_separable"],
     "softmax": [
         "softmax_columns",
         "softmax_columns_packed",

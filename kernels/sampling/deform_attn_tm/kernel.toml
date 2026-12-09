@@ -1,0 +1,113 @@
+# deform_attn_tm: multi-scale deformable attention (Deformable DETR's
+# ms_deform_attn_core, RT-DETR's decoder cross-attention) for 8 heads x 32
+# channels, 3 levels, 4 points, exact bilinear sampling (grid_sample,
+# align_corners=False, zero padding) as DENSE separable tents: per (query,
+# head, level) the 4 points' x / y tents, the rank-4 sampling map S = sum_p
+# w_p ty_p (x) tx_p row by row, packed into 128-key tiles by shifted reads,
+# then S . V^T lane dot products (attn_v_hd's P.V). FP32 (ACTIVATE.EXACT).
+[kernel]
+op = "deform_attn"
+formats = ["fp32"]
+
+[params]
+queries = { type = "int", min = 1, max = 32767 }
+heads   = { type = "int", choices = [8] }                 # 8 x 32 channels, 4 points (RT-DETR, Deformable DETR)
+h0      = { type = "int", min = 1, max = 128 }             # level shapes (rows, columns)
+w0      = { type = "int", min = 16, max = 128 }
+h1      = { type = "int", min = 1, max = 128 }
+w1      = { type = "int", min = 16, max = 128 }
+h2      = { type = "int", min = 1, max = 128 }
+w2      = { type = "int", min = 16, max = 128 }
+
+[derived]
+t0    = "ceil(h0 * w0 / 128)"                              # key tiles a level
+t1    = "ceil(h1 * w1 / 128)"
+t2    = "ceil(h2 * w2 / 128)"
+tt    = "ceil(h0 * w0 / 128) + ceil(h1 * w1 / 128) + ceil(h2 * w2 / 128)"
+lv0   = "halves(w0, h0)"
+lv1   = "halves(w1, h1)"
+lv2   = "halves(w2, h2)"
+te    = "halves(ceil(h0 * w0 / 128), ceil(h0 * w0 / 128) + ceil(h1 * w1 / 128))"   # level tile ends
+tq    = "halves(tt, queries)"
+qs    = "halves(2, 443 + 4 * tt)"                          # quads; the S region's end row in work
+wrows = "444 + 4 * tt"
+
+[inputs.off]                                               # sampling_offsets gemm_tm output, (h, l, p, xy)
+shape = ["queries", 192]
+[inputs.ref]                                               # reference boxes (cx, cy, w, h) in [0, 1]
+shape = ["queries", 4]
+[inputs.attn]                                              # softmax'd weights (h, l, p): softmax_groups_tm, groups of 12
+shape = ["queries", 96]
+[inputs.v]                                                 # value^T channel-major: row c tt + tile, level l from tile tb_l
+shape = [256, "tt * 128"]
+
+[outputs.out]                                              # token-major, heads contiguous at stride 32
+shape = ["queries", 256]
+
+[scratch.cst]                                              # tables.py: ones, tent coordinates, coordinate scales
+shape = [16, 128]
+bytes = "tables.py:constants"
+
+[scratch.work]                                             # P, G, D, M, tents, zero row, C regions, S tiles
+shape = ["wrows", 128]
+
+[abi]
+off  = "CR2"
+ref  = "CR3"
+attn = "CR4"
+v    = "CR5"
+out  = "CR6"
+cst  = "CR7"
+work = "CR8"
+lv0  = "CR9"
+lv1  = "CR10"
+lv2  = "CR11"
+te   = "CR12"
+tq   = "CR13"
+qs   = "CR14"
+
+[tables]
+off  = {}
+ref  = {}
+attn = {}
+out  = {}
+v    = { whole_run = true }
+cst  = { whole_run = true }
+work = { whole_run = true }
+
+[golden]
+reference = "reference.py:reference"
+tolerance = { fp32 = "FP32_LONG" }
+
+[cases.default]                                            # small levels, a partial last tile each
+queries = 2
+heads = 8
+h0 = 6
+w0 = 20
+h1 = 3
+w1 = 16
+h2 = 2
+w2 = 17
+generator = "gen.py:inputs"
+
+[cases.wide]                                               # W = 128 (every row a tile), tall level
+queries = 1
+heads = 8
+h0 = 3
+w0 = 128
+h1 = 9
+w1 = 40
+h2 = 1
+w2 = 16
+generator = "gen.py:inputs"
+
+[cases.rtdetr]                                             # RT-DETR-R18 at 640: 80 / 40 / 20
+queries = 1
+heads = 8
+h0 = 80
+w0 = 80
+h1 = 40
+w1 = 40
+h2 = 20
+w2 = 20
+generator = "gen.py:inputs"
