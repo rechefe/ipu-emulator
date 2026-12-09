@@ -57,6 +57,7 @@ KERNELS = {
         "conv3x3_relu_cin1",
         "conv_first_layer",
         "conv_transpose1d_tm",
+        "conv_transpose2d_tm",
         "conv_universal_tpl",
         "conv_universal_wide384",
         "depthwise_conv_stride2_128",
