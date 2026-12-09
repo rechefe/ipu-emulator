@@ -14,6 +14,7 @@ KERNELS = {
         "attn_scores_km_16x60",
         "attn_scores_km_256x36",
         "attn_decode_hd",
+        "attn_merge_tm",
         "attn_scores_hd",
         "attn_scores_km_64x48",
         "attn_scores_tm",

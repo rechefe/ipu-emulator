@@ -13,8 +13,10 @@
     per row), three passes, each walking the batch's rows in XMEM order (one
     load a word, one word ahead, R_CYCLIC slots 0 / 128 for the m = 0 / 1
     rows):
-      max   MULT s * 1.0, AGG.MAX(.FIRST on chunk 0) into lane u; the last
-            chunk with DS(tail) (lanes past lk ignored)        -> maxv row
+      max   R_ACC = R0[0] * 0 (in the priming word: s lanes past lk may
+            hold junk), MULT s * 1.0, AGG.MAX(.FIRST
+            on chunk 0) into lane u; the last chunk with DS(tail) (lanes
+            past lk ignored)               -> maxv row h * nbh + q // 64
       exp   MULT s * c, ACC.ADD.FIRST; MULT.EE max[u] * c, ACC.SUB;
             ACTIVATE exp2, the last chunk with DS(tail): its lanes past lk
             are stored 0                                       -> e rows
@@ -25,7 +27,8 @@
     (nbh = ceil(np / 64)), lane 2 (q % 64) + m holds 1 / sum of row (h, 2 q
     + m); the lanes past a head's last batch are 0. Batches never straddle
     two heads, so the re-pack's two heads (2 j, 2 j + 1) cross an rv row at
-    the same query.
+    the same query. maxv has rv's layout (0 past a head's last batch): the
+    raw row max, so key chunks of one row merge exactly (attn_merge_tm).
     4 MULT words a chunk (the exp needs two: there is no vector-scalar add),
     at the MULT floor in every pass. The max is the true row max over the lk
     keys: every e <= 1, the row's largest e = 1, so exp2 never overflows and
@@ -104,13 +107,14 @@
 {%- macro prime(tab, cond="", zero=false) %}
     ADD {{ rp }} {{ b0 }} CR0 ; SET {{ s0 }} CR0 ; SET {{ kt }} CR0 ;
     LD.MULT.CYCLIC {{ rp }} {{ tab }} {{ ZERO }}
-{%- if zero %} ; MULT.RC.VE {{ ZERO }} CR0 0 {{ ZERO }} {{ DS }} {{ QF }} ; ACC.ADD.FIRST{% endif %}
+{%- if zero == "ee" %} ; MULT.EE {{ ZERO }} CR0 0 {{ ZERO }} {{ DS }} {{ QF }} ; ACC.ADD.FIRST
+{%- elif zero %} ; MULT.RC.VE {{ ZERO }} CR0 0 {{ ZERO }} {{ DS }} {{ QF }} ; ACC.ADD.FIRST{% endif %}
 {%- if cond %} ; {{ cond }}{% endif %} ;;
 {%- endmacro %}
 
     SET {{ ZERO }} CR0 ; SET {{ S128 }} CR0 ; SET {{ b0 }} CR0 ;;
     INC {{ S128 }} 128 ; SET {{ rem }} {{ cr.np }} ; SET {{ rvp }} CR0 ;;
-    SET {{ hc }} CR0 ; DEC {{ rvp }} 1 ;;
+    SET {{ hc }} CR0 ;;
 
 batch:
     SET {{ nbp }} {{ rem }} ;
@@ -119,10 +123,10 @@ batch:
 batch_size:
     ADD {{ lims }} {{ nbp }} {{ nbp }} ;;
     DEC {{ lims }} 1 ;;
-{{ reduce("mx", cr.s, "AGG.MAX", DST, false) }}
-    ACTIVATE.EXACT identity {{ DS }} {{ cr.maxv }} {{ ZERO }} ;
+{{ reduce("mx", cr.s, "AGG.MAX", DST, "ee") }}
+    ACTIVATE.EXACT identity {{ DS }} {{ cr.maxv }} {{ rvp }} ;
 {{- prime(cr.s) }}
-    LD.MULT R0 {{ ZERO }} {{ cr.maxv }} ; SUB {{ wp }} {{ b0 }} CR1 ;
+    LD.MULT R0 {{ rvp }} {{ cr.maxv }} ; SUB {{ wp }} {{ b0 }} CR1 ;
     BZ {{ TM1 }} ex_l ;;
 ex_m:
 {{ ex(0, DS, "ADD " ~ s1 ~ " " ~ s0 ~ " CR1 ; INC " ~ kt ~ " 1 ;", "", "") }}
@@ -136,8 +140,8 @@ ex_l:
 ex_done:
 {{ reduce("sm", cr.e, "AGG.SUM", DS, true) }}
     ACTIVATE.EXACT reciprocal {{ DS }} {{ cr.rv }} {{ rvp }} ;
-    ADD {{ b0 }} {{ rp }} CR0 ; SUB {{ rem }} {{ rem }} {{ nbp }} ; INC {{ rvp }} 1 ;;
-    BLT.S {{ ZERO }} {{ rem }} batch ;;
+    ADD {{ b0 }} {{ rp }} CR0 ; SUB {{ rem }} {{ rem }} {{ nbp }} ;;
+    INC {{ rvp }} 1 ; BLT.S {{ ZERO }} {{ rem }} batch ;;
     INC {{ hc }} 1 ; SET {{ rem }} {{ cr.np }} ;;
     BLT.S {{ hc }} {{ cr.heads }} batch ;;
     HALT ;;

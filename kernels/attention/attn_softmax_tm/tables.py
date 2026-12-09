@@ -2,7 +2,7 @@
 program touches in its order (attn_softmax_tm.asm), split as
 ``ipu_harness.tables`` does. Per batch of up to 64 query pairs of one head
 (R = 2 pairs T rows from b0): max reads s b0 .. b0 + R (the last prefetch one
-row past the batch), writes maxv; exp reads maxv and s b0 .. b0 + R, writes e
+row past the batch), writes the batch's maxv row; exp reads maxv and s b0 .. b0 + R, writes e
 b0 .. b0 + R - 1; sum reads e b0 .. b0 + R, writes the batch's rv row.
 """
 
@@ -40,7 +40,7 @@ def tables(plan):
             r = 2 * nbp * t
             walk = list(range(b0, b0 + r + 1))
             s_rows += walk
-            mv += [0, 0]
+            mv += [len(rv), len(rv)]
             s_rows += walk
             e_rows += list(range(b0, b0 + r))
             e_rows += walk

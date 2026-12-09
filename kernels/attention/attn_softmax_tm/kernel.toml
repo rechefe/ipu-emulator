@@ -1,8 +1,9 @@
 # attn_softmax_tm: the softmax over the keys of attn_scores_tm's
 # pair-interleaved score rows, scale folded into the exp, the normalisation
 # left to attn_v_tm: e = 2^(exp2_scale * (s - max)), rv = 1 / SUM e, so
-# softmax(scale * s) = e * rv with exp2_scale = scale * log2(e). FP32, one
-# binary for every shape (attn_softmax_tm.asm).
+# softmax(scale * s) = e * rv with exp2_scale = scale * log2(e). maxv keeps
+# each row's max: (maxv, rv) of key chunks merge in attn_merge_tm (online
+# softmax over any lk). FP32, one binary for every shape (attn_softmax_tm.asm).
 [kernel]
 op = "attn_softmax_tm"
 formats = ["fp32"]                         # exp2 / reciprocal ACTIVATE.EXACT
@@ -34,8 +35,8 @@ shape = ["heads * np * ktiles * 2", 128]   # s's layout, 2^(c (s - max)), zero p
 [outputs.rv]
 shape = ["heads * nbh", 128]               # row h * nbh + q // 64, lane 2 (q % 64) + m: 1 / sum
 
-[scratch.maxv]
-shape = [1, 128]
+[outputs.maxv]
+shape = ["heads * nbh", 128]               # rv's layout: the raw row max (of s, before c), 0 past a head's rows
 
 [abi]
 s          = "CR2"
