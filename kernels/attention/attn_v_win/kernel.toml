@@ -1,0 +1,105 @@
+# attn_v_win: windowed self-attention output (Hiera / Swin), token-major, FP32:
+# o[w n + i, D h + c] = rv[h, q] SUM_j e[h, q, j] v[w n + j, D h + c] for the
+# n keys of query q's window, e and rv from attn_softmax_tm (lk = n), V
+# token-major (no V^T): per (query, key) one MULT.RC.VE of the key's V tile
+# by the probability. Many windows a call. One binary for every shape
+# (attn_v_win.asm).
+[kernel]
+op = "attn_v_win"
+formats = ["fp32"]                       # ACTIVATE.EXACT identity stores
+tables = "tables.py:tables"
+
+[params]
+heads    = { type = "int", min = 1, max = 32 }
+head_dim = { type = "int", choices = [64, 96, 128], default = 96 }   # >= 64: at most two heads a tile
+win      = { type = "int", min = 2, max = 128 }
+windows  = { type = "int", min = 1, max = 2048 }         # lq = windows win <= 4096
+
+[derived]
+lq     = "windows * win"
+np     = "ceil(lq / 2)"
+nbh    = "ceil(np / 64)"                  # rv rows a head
+nbq    = "ceil(lq / 128)"                 # rv batches a head (= nbh)
+ct     = "ceil(heads * head_dim / 128)"
+cn     = "halves(ct, win * ct)"
+nk     = "halves(win - 2, (win + 65533) % 65536)"   # a half reads sign-extended: -1 = 65535
+kl0    = "(win - 1) * ct"
+qlast  = "(lq - 1) * ct"
+lqn    = "halves(2 * np, heads)"
+dh     = "halves(head_dim, heads - 1)"
+bq     = "halves(nbq - 1, (lq - 128 * nbq + 65662) % 65536)"   # .H: rows of the last batch - 2
+ds_qf  = "halves(ds(128), case_qf)"
+
+[inputs.e]
+shape = ["heads * np * 2", 128]          # row h 2 np + q, lane j < n
+
+[inputs.rv]
+shape = ["heads * nbh", 128]             # row h nbh + q // 128, lane q % 128
+
+[inputs.v]
+shape = ["lq", "128 * ct"]               # row q ct + t, window-major tokens, heads at stride D
+
+[outputs.o]
+shape = ["lq", "heads * head_dim"]       # row q ct + t
+
+[scratch.p]                              # e rv, e's rows
+shape = ["heads * np * 2", 128]
+
+[scratch.hm]                             # R_MASK image a tile: slot 0 / 1 its first / second head's lanes, slot 2 all
+shape = ["ct", 128]
+bytes = "gen.py:tile_masks"
+
+[abi]
+e      = "CR2"
+rv     = "CR3"
+v      = "CR4"
+o      = "CR5"
+p      = "CR6"
+hm     = "CR7"
+cn     = "CR8"
+nk     = "CR9"
+kl0    = "CR10"
+qlast  = "CR11"
+lqn    = "CR12"
+dh     = "CR13"
+bq     = "CR14"
+ds_qf  = "CR15"
+
+[golden]
+reference = "reference.py:reference"
+tolerance = { fp32 = "FP32_LONG" }       # an n-term fp32 sum of e rv v
+
+[cases.default]                          # Hiera-T stage 1: one head of 96, 8x8 windows
+heads = 1
+head_dim = 96
+win = 64
+windows = 3
+generator = "gen.py:pv"
+
+[cases.stage2]                           # Hiera-T stage 2: two heads of 96, 4x4 windows (tile 0 holds both)
+heads = 2
+head_dim = 96
+win = 16
+windows = 5
+generator = "gen.py:pv"
+
+[cases.stage4]                           # Hiera-T stage 4: eight heads of 96, 7x7 windows, odd lq
+heads = 8
+head_dim = 96
+win = 49
+windows = 1
+generator = "gen.py:pv"
+
+[cases.head_dims]                        # 64 / 128 heads, odd and even windows
+heads = 3
+head_dim = [64, 128]
+win = [2, 7]
+windows = 3
+generator = "gen.py:pv"
+
+[cases.batches]                          # 130 queries: two rv rows a head
+heads = 2
+head_dim = 64
+win = 13
+windows = 10
+generator = "gen.py:pv"

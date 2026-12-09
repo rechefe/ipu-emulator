@@ -1,0 +1,96 @@
+# attn_scores_win: windowed self-attention scores (Hiera / Swin), token-major,
+# FP32, in the dot orientation: s[h, q, j] = q_h[q] . k_h[w n + j] for the n
+# keys of query q's window w (q = w n + i), one MULT.RC.VV of the Q tile by
+# the K tile and AGG.SUM into lane j. Many windows a call, no K^T: the keys
+# of a short window (n <= 128) cost n words a query, not head_dim. Output
+# in attn_softmax_tm's rows (heads, lq = windows n, lk = n). One binary for
+# every shape (attn_scores_win.asm).
+[kernel]
+op = "attn_scores_win"
+formats = ["fp32"]                       # ACTIVATE.EXACT identity stores
+tables = "tables.py:tables"
+
+[params]
+heads    = { type = "int", min = 1, max = 32 }
+head_dim = { type = "int", choices = [64, 96, 128], default = 96 }
+win      = { type = "int", min = 2, max = 128 }          # tokens (queries = keys) a window
+windows  = { type = "int", min = 1, max = 2048 }         # windows a call (lq = windows win <= 4096)
+
+[derived]
+lq     = "windows * win"
+np     = "ceil(lq / 2)"
+ct     = "ceil(heads * head_dim / 128)"   # row tiles a token (heads at stride head_dim)
+cn     = "halves(ct, win * ct)"
+nk     = "halves(win - 2, (win + 65533) % 65536)"   # a half reads sign-extended: -1 = 65535
+kl0    = "(win - 1) * ct"
+th     = "halves(128 - head_dim, heads)"
+dodd   = "halves(head_dim, lq % 2)"
+qlast  = "(lq - 1) * ct"
+lq2    = "2 * np"
+ds_qf  = "halves(ds(128), case_qf)"
+
+[inputs.q]
+shape = ["lq", "128 * ct"]               # row q ct + t, window-major tokens (q = w win + i)
+
+[inputs.k]
+shape = ["lq", "128 * ct"]               # q's layout
+
+[outputs.s]
+shape = ["heads * np * 2", 128]          # row h 2 np + q, lane j (attn_softmax_tm's rows at lk = win)
+
+[scratch.hm]                             # R_MASK image a head: slot 0 its lanes of tile t0, slot 1 of t0 + 1
+shape = ["heads", 128]
+bytes = "gen.py:head_masks"
+
+[abi]
+q      = "CR2"
+k      = "CR3"
+s      = "CR4"
+hm     = "CR5"
+cn     = "CR6"
+nk     = "CR7"
+th     = "CR8"
+dodd   = "CR9"
+qlast  = "CR10"
+lq2    = "CR11"
+kl0    = "CR12"
+ds_qf  = "CR15"
+
+[golden]
+reference = "reference.py:reference"
+tolerance = { fp32 = "FP32_LONG" }       # a head_dim-term fp32 dot product (AGG lane order)
+
+[cases.default]                          # Hiera-T stage 1: one head of 96, 8x8 windows
+heads = 1
+head_dim = 96
+win = 64
+windows = 3
+generator = "gen.py:qk"
+
+[cases.stage2]                           # Hiera-T stage 2: two heads of 96 (the second straddles), 4x4 windows
+heads = 2
+head_dim = 96
+win = 16
+windows = 5
+generator = "gen.py:qk"
+
+[cases.stage4]                           # Hiera-T stage 4: eight heads of 96, 7x7 windows (odd lq: phantom rows)
+heads = 8
+head_dim = 96
+win = 49
+windows = 1
+generator = "gen.py:qk"
+
+[cases.head_dims]                        # 64 / 128 heads, odd and even windows
+heads = 3
+head_dim = [64, 128]
+win = [2, 7]
+windows = 3
+generator = "gen.py:qk"
+
+[cases.full_tile]                        # 128 keys a window
+heads = 1
+head_dim = 64
+win = 128
+windows = 2
+generator = "gen.py:qk"
