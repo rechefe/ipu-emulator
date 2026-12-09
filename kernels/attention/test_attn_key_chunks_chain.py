@@ -50,8 +50,9 @@ def eager(q, k, v, keep, heads, d):
     return (torch.softmax(s, -1) @ vh).transpose(0, 1).reshape(lq, heads * d).numpy()
 
 
-def run_chunk(chain, heads, d, exp2_scale, qkvm):
-    """scores -> softmax -> P.V over one chunk's keys: (o, maxv, rv, cycles)."""
+def run_chunk(chain, heads, d, exp2_scale, qkvm, dv=None):
+    """scores -> softmax -> P.V over one chunk's keys: (o, maxv, rv, cycles).
+    dv: V's head_dim when it differs from Q / K's d (the folded V below)."""
     q, k, v, bias = qkvm
     lq, lk = q.shape[0], k.shape[0]
     dims = {"heads": heads, "kv_heads": heads, "head_dim": d, "lq": lq, "lk": lk}
@@ -72,7 +73,7 @@ def run_chunk(chain, heads, d, exp2_scale, qkvm):
     assert sm.result.passed, sm.result.describe()
     pv = chain.run(
         load_manifest(HERE / "attn_v_hd"),
-        dims,
+        {**dims, "head_dim": dv or d},
         {"e": sm.resident["e"], "rv": sm.resident["rv"], "v": GEN.to_cm(v)},
         check=True,
     )
@@ -120,3 +121,119 @@ def test_key_chunks_merge_to_the_full_attention(heads, d, lq, splits):
     # the merge matters: the chunks' plain mean is far from the attention
     assert np.abs(np.mean(np.asarray(outs, np.float64), 0) - want).max() > 1e-2
     print(f"{splits}: chunk cycles {cycles}, merge {merge.result.cycles}")
+
+
+# SAM 2's memory cross-attention (one head of 256, kv_in_dim 64): V carries no
+# RoPE and the softmax rows sum to 1, so
+#   out_proj(P v_proj(m)) = (W_o W_v) (P m) + (W_o b_v + b_o)
+# exactly: P.V and the merge run on the raw 64-channel memory (head_dim 64,
+# a quarter of the MACs), the V projection disappears, and out_proj becomes a
+# 64 -> 256 linear with the fused weight. Q / K (and their RoPE) are unchanged.
+KERNELS = HERE.parent
+GEMM = load_manifest(KERNELS / "linear" / "gemm_tm")
+
+
+def sam2_cross_attention(q, mem, pos, w, x):
+    """float64 SAM 2 RoPEAttention, one head (RoPE already in q; k's is a
+    per-key rotation, orthogonal to the V fold): out_proj(softmax(q k^T /
+    16) v) + x, k = k_proj(mem + pos), v = v_proj(mem)."""
+    t = {n: torch.from_numpy(a).double() for n, a in w.items()}
+    k = (torch.from_numpy(mem + pos).double()) @ t["wk"].T + t["bk"]
+    v = torch.from_numpy(mem).double() @ t["wv"].T + t["bv"]
+    p = torch.softmax(torch.from_numpy(q).double() @ k.T / 16.0, -1)
+    return ((p @ v) @ t["wo"].T + t["bo"] + torch.from_numpy(x).double()).numpy()
+
+
+def test_memory_v_fold_matches_sam2_cross_attention():
+    lq, d, kv, splits = 9, 256, 64, (128, 128, 70)
+    lk = sum(splits)
+    rng = np.random.default_rng(64)
+    f = lambda *s, sd=1.0: rng.normal(0, sd, s).astype(np.float32)  # noqa: E731
+    q, mem, pos, x = f(lq, d), f(lk, kv), f(lk, kv, sd=0.5), f(lq, d)
+    w = dict(wk=f(d, kv, sd=0.125), bk=f(d, sd=0.1), wv=f(d, kv, sd=0.125), bv=f(d, sd=0.1))
+    w.update(wo=f(d, d, sd=0.0625), bo=f(d, sd=0.1))
+    k = ((mem + pos) @ w["wk"].T + w["bk"]).astype(np.float32)  # gemm_tm cm_out, as today
+    bias = GEN.mask_bias(np.ones((lq, lk), bool)).astype(np.float32)
+    exp2_scale = float(np.float32(math.log2(math.e) / math.sqrt(d)))
+
+    chain, outs, maxv, rv, start = Chain(FP32), [], [], [], 0
+    for n in splits:
+        cols = slice(start, start + n)
+        o, m, r, _ = run_chunk(
+            chain, 1, d, exp2_scale, (q, k[cols], mem[cols], bias[:, cols]), dv=kv
+        )
+        outs.append(o)
+        maxv.append(m)
+        rv.append(r)
+        start += n
+    merge = chain.run(
+        load_manifest(HERE / "attn_merge_tm"),
+        {"chunks": len(splits), "heads": 1, "head_dim": kv, "lq": lq, "exp2_scale": exp2_scale},
+        {"oc": PACK.stack(outs), "mc": PACK.stack(maxv), "rc": PACK.stack(rv)},
+        check=True,
+    )
+    assert merge.result.passed, merge.result.describe()
+    w_fold = (w["wo"].astype(np.float64) @ w["wv"]).astype(np.float32)
+    b_fold = (w["wo"].astype(np.float64) @ w["bv"] + w["bo"]).astype(np.float32)
+    gp = {
+        "tokens": lq,
+        "in_features": kv,
+        "out_features": d,
+        "has_bias": True,
+        "has_residual": True,
+    }
+    out = chain.run(
+        GEMM, gp, {"x": merge.result.outputs["o"], "w": w_fold, "b": b_fold, "r": x}, check=True
+    )
+    assert out.result.passed, out.result.describe()
+    got = np.asarray(out.result.outputs["y"], np.float64)
+    np.testing.assert_allclose(got, sam2_cross_attention(q, mem, pos, w, x), rtol=1e-4, atol=5e-5)
+
+
+def _cyc(kernel, rel):
+    spec = importlib.util.spec_from_file_location(f"kc_{kernel}", KERNELS / rel)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.expected_cycles
+
+
+def test_sam2_memory_v_fold_cycles_on_the_real_shapes():
+    """One SAM 2 memory-attention layer's cross-attention V side: 4096
+    queries (2 blocks of 2048) over 7 x 4096 + 64 = 28736 keys (chunks of
+    8192), merged over all 4096 queries. Old: V^T = v_proj (64 -> 256,
+    cm_out), P.V / merge at 256, out_proj 256 -> 256 + res. New: V^T = the
+    raw memory, P.V / merge at 64, out_proj 64 -> 256 + res (W_o W_v)."""
+    pv = _cyc("v", "attention/attn_v_hd/test_attn_v_hd.py")
+    mg = _cyc("m", "attention/attn_merge_tm/test_attn_merge_tm.py")
+    gmod = importlib.util.spec_from_file_location(
+        "kc_g", KERNELS / "linear/gemm_tm/test_gemm_tm.py"
+    )
+    g = importlib.util.module_from_spec(gmod)
+    gmod.loader.exec_module(g)
+
+    def gemm(tokens, i, o, **kw):
+        parts = [4096] * (tokens // 4096) + ([tokens % 4096] if tokens % 4096 else [])
+        return sum(
+            g.expected_cycles(
+                g._params(tokens=t, in_features=i, out_features=o, has_bias=True, **kw)
+            )
+            for t in parts
+        )
+
+    lk, lq = 7 * 4096 + 64, 4096
+    kchunks = [8192] * (lk // 8192) + [lk % 8192]
+
+    def side(dv):
+        p = 2 * sum(pv(1, 1, dv, 2048, kk) for kk in kchunks)
+        m = mg({"chunks": len(kchunks), "heads": 1, "head_dim": dv, "lq": lq, "exp2_scale": 0.09})
+        return p, m, gemm(lq, dv, 256, has_residual=True)
+
+    old_pv, old_merge, old_out = side(256)
+    vproj = gemm(lk, 64, 256, cm_out=True)
+    new_pv, new_merge, new_out = side(64)
+    assert (old_pv, old_merge, old_out, vproj) == (238_182_736, 43_783, 2_138_121, 7_530_662)
+    assert (new_pv, new_merge, new_out) == (60_150_040, 22_887, 561_161)
+    old, new = old_pv + old_merge + old_out + vproj, new_pv + new_merge + new_out
+    assert (old, new) == (247_895_302, 60_734_088)  # 4.08x, 187.2 M saved a layer
+    # the memory encoder writes each new memory frame channel-major once (V^T)
+    assert gemm(4096, 256, 64, cm_out=True) < (old - new) // 300
