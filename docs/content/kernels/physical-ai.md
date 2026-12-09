@@ -1170,7 +1170,7 @@ formula pinned in the kernel's test). Formulas are the `.asm` header's;
 
 | Kernel or mode | What it does | Cycles | Headline |
 |---|---|---|---|
-| `conv2d_tm_c3` (op `conv2d_stem`) | 7x7 s2 3 to 64 stem (`cin` <= 16, `cout` <= 64, ReLU) on host pair patches; two output pixels an accumulator row, P64 output, every word a MULT | `4 + pairs (nl + 1)`, `pairs = h_out ceil(w_out / 2)`, stem `nl` = 189 | 95 words a pixel, **77.4%** (ceiling 77.8%) against `gemm_tm`'s 55.3% (133 words) |
+| `conv2d_tm_c3` (op `conv2d_stem`) | 7x7 s2 3 to 64 stem (`cin` <= 16, `cout` <= 64, act none / relu / silu: also the YOLO 3x3 s2 stems) on host pair patches; two output pixels an accumulator row, P64 output, every word a MULT | `4 + pairs (nl + 1)`, `pairs = h_out ceil(w_out / 2)`, stem `nl` = 189 | 95 words a pixel, **77.4%** (ceiling 77.8%) against `gemm_tm`'s 55.3% (133 words) |
 | `conv2d_tm`, `cin` tail (`kw` = 1) | any `cin` for 1x1 convs: a part-filled last input tile costs no padded MAC; MBConv pointwise also runs on `gemm_tm` | the `conv2d_tm` formula, tail tile shortened | 35 RT-1 / Octo / Dreamer convs with `cin` 144, 192, 288, 576, 816, 1392 no longer refused |
 | `rmsnorm_rows` `act` | none / relu / mish / silu after the weighted norm (weight mode only; `weight = 0` and `modulate` take `act` 0) | unchanged for every `act` (branch slots were empty) | DreamerV3 norm to SiLU |
 | `layernorm_rows` `act` 0..4 | none / relu / mish / silu / **exact erf GELU** (4) | unchanged for every `act` | TD-MPC2 (mish), HPT, Gato |
@@ -1202,7 +1202,7 @@ formula pinned in the kernel's test). Formulas are the `.asm` header's;
 | `gather_rows` | row gather `y[i] = table[idx_i]`, scatter, scatter-add, for indices the **host** knows (tokenizer ids, fixed tables): 15 indices a call in CRs, each 0..65535 | `3 + count (ct + 1)`; scatter-add `4 + count (2 ct + 1)` | 50-token embedding: SmolVLA 462 cycles, OpenVLA 1,662 (4 calls) |
 | `onehot_gather` | exact one-hot from indices **computed on chip** (float index row), `relu(1 - (v - idx)^2)`, for `gemm_tm` to select rows of a small table (V <= 2048) | `5 + cv (3 tokens + 2)`, `cv = ceil(V / 128)` | DreamerV3 32 x 32 classes: 103; RT-1 action bins 11 x 256: 75 |
 | `attn_scores_tm`, `attn_v_tm` `kv_tiles`; `attn_softmax_tm` `lk` <= 8192 | as the `_hd` pair: K^T / V^T / mask laid out for `Ts` tiles, a call computes its first `T`; `attn_scores_tm` CR14 is now `mk` / `mk_u` | words unchanged | DINO-WM predictor attention 58.99 M to 39.09 M a sample (-33.7%) |
-| `conv2d_tm_c64b` | 3x3 stride-1 64 to 64 conv on the same P64 rows as `conv2d_tm_c64` (no repack), 2x2 output blocks: two V rows `(a|d)`, `(e|b)` and two H rows `(a|b)`, `(d|e)`, 1280 MACs for 1152 rows of work; routed over `conv2d_tm_c64` for `act` none or relu, any `h`, `w` >= 2 (odd sizes add half-block tail passes) | interior block 1299 cycles (1298 without residual); full sum in the `.asm` header | 56x56 89.1% (was 73.9%), 28x28 89.5%, 21x21 87.2%, 19x19 87.0%; ACT layer1 4.78 M to 3.96 M (-17.1%); Diffusion Policy layer1 1.19 M to 0.99 M |
+| `conv2d_tm_c64b` | 3x3 stride-1 64 to 64 conv on the same P64 rows as `conv2d_tm_c64` (no repack), 2x2 output blocks: two V rows `(a|d)`, `(e|b)` and two H rows `(a|b)`, `(d|e)`, 1280 MACs for 1152 rows of work; routed over `conv2d_tm_c64` for `act` none, relu or silu (silu: `2 - res` more dispatch cycles), any `h`, `w` >= 2 (odd sizes add half-block tail passes) | interior block 1299 cycles (1298 without residual); full sum in the `.asm` header | 56x56 89.1% (was 73.9%), 28x28 89.5%, 21x21 87.2%, 19x19 87.0%; ACT layer1 4.78 M to 3.96 M (-17.1%); Diffusion Policy layer1 1.19 M to 0.99 M |
 
 Converting costs about 1 cycle an element, so a model switches layout only at
 stage boundaries (see the RT-1 and NoMaD rows below).
@@ -1311,7 +1311,7 @@ the session notes (`sol/*_detail.md`), not in the repo.
 | 3D Diffuser Actor (4 cameras, 100 DDPM steps; config **[M]**) | 111.2 M (was 115.7 M before `conv1x1_tm_c64`; ResNet-50 trunk 81%) | 89.7 | 9.0 Hz (keyframe) | yes, 18 MiB |
 | V-JEPA 2-AC (one planned action: CEM 800 samples x 10 iterations; config **[M]**) | 5.35 T | 96.9 | 5,347 s an action (the GPU reference is about 16 s **[M]**) | no: 3.8 GiB encoder + 1.1 GiB predictor (a 96 MiB ViT-g layer fits; streaming not modelled) |
 | SAM 2 Hiera-T video tracking (1024^2, 7 memory frames; **[M]**) | 3,740 M (memory attention 65%) | 95.2 | 0.27 fps against 10 to 30 | yes, 149 MiB weights, peak about 437 MiB untiled |
-| YOLOv8n (640^2; **[M]**) | 54.1 M | 62.2 | 18.5 fps against 30 | yes, 12 MiB |
+| YOLOv8n (640^2; **[M]**) | 49.4 M (was 54.1 M before SiLU in `conv2d_tm_c3` / `conv2d_tm_c64b`) | 67.9 | 20.2 fps against 30 | yes, 12 MiB |
 | RT-DETR-R18 (640^2; **[M]**) | 377.3 M | 90.7 | 2.7 fps against 30 | yes, about 76 MiB |
 | BAKU (2 cameras 128^2; **[M]**) | 9.92 M (ResNet-18 encoders 88%) | 92.3 | 101 Hz against 20 Hz | yes, about 115 MiB |
 

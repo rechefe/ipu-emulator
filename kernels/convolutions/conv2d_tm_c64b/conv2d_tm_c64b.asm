@@ -6,7 +6,9 @@
     conv2d_tm_c64's layer1 shape (ResNet-18's 64-channel stage: 3x3 s1 p1,
     ReLU, optional residual) at 89% instead of 75%, any h_in, w_in >= 2. Same
     P64 layout in and out (pack.py: conv2d_tm_c64's "pixels64"), so it chains
-    with conv2d_tm_c64 and with itself with no repack.
+    with conv2d_tm_c64 and with itself with no repack. act: 0 none, 1 relu
+    (ACTIVATE.QUANTIZE), 2 silu (ACTIVATE.EXACT, emulator-only: YOLO's
+    C2f bottlenecks); one body copy per (act, residual).
 
     WHY 75% IS A CEILING FOR PAIRS: an accumulator row holds two pixels (lanes
     0-63 / 64-127) and a MULT.RC.VE multiplies one x scalar into both halves.
@@ -70,7 +72,8 @@
                16 + res + 512 a block less the top / bottom H rows, half row
                12 + res + 640 a block less the edge pixels, corner 8 + res +
                256; a few words to enter them)
-    (mode = act + 2 res; test_conv2d_tm_c64b pins it). Interior block 1299
+    (mode = act + 2 res for none / relu, 4 + res for silu: act 2 adds
+    2 - res, the dispatch's two extra tests; test_conv2d_tm_c64b pins it). Interior block 1299
     (1298 no residual) words for 1152 rows of work, 88.7%; the edges skip
     the padding's MACs: ResNet-18 layer1 (56 x 56) 89.1%, 28 x 28 89.5%,
     21 x 21 87.2%, 19 x 19 87.0%.
@@ -85,7 +88,7 @@
       block row's X(r, 0)), CR12 (.L 254: the ascending loops' last lane - 1,
       .H w_in % 2 + h_in % 2), CR13 (.L 64, .H 128), CR14 (.L the last full
       block's p, .H the right-edge p, -1 for odd w_in), CR15 (.L DS = every
-      lane, .H the copy: 0, 1, 64, 128). The QF operand is CR0.L (FP32
+      lane, .H the copy: 0, 1, 64, 128; silu 256, 320). The QF operand is CR0.L (FP32
       ignores it). LD.MASK leaves R_MASK slot 0 and 3-7 all lanes, 1 lanes
       0-63, 2 lanes 64-127. The program sets every LR it reads; R_ACC is
       seeded by .FIRST; nothing is multiplied before it is loaded.
@@ -143,7 +146,11 @@ LD.MULT.CYCLIC {{ wp }} {{ cr.wb }} {{ zero }} ;
 {%- endmacro %}
 
 {%- macro body(c, act, res) %}
+{%- if act == 2 %}
+{%- set store = "ACTIVATE.EXACT silu " ~ DS ~ " " ~ cr.y %}
+{%- else %}
 {%- set store = "ACTIVATE.QUANTIZE " ~ ("relu" if act else "identity") ~ " " ~ DS ~ " " ~ QF ~ " " ~ cr.y %}
+{%- endif %}
 {%- set vstore = "ACTIVATE.QUANTIZE identity " ~ DS ~ " " ~ QF ~ " " ~ cr.vs %}
 {#- VA = (a | d): bias seed, image rows r and r + 1, columns c - 1 .. c + 1 #}
 blk_{{c}}:
@@ -491,7 +498,9 @@ cn_{{c}}:
     BEQ {{MODE}} CR0 blk_0 ;;
     BEQ {{MODE}} CR1 blk_1 ;;
     BEQ {{MODE}} {{c64}} blk_2 ;;
-    B blk_3 ;;
-{%- for c in range(4) %}
-{{ body(c, c % 2, c >= 2) }}
+    BEQ {{MODE}} {{c128}} blk_3 ;;
+    BEQ {{MODE}} {{c256}} blk_4 ;;
+    B blk_5 ;;
+{%- for c in range(6) %}
+{{ body(c, 2 if c >= 4 else c % 2, c in (2, 3, 5)) }}
 {%- endfor %}

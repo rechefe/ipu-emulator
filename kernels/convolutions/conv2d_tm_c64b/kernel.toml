@@ -5,7 +5,7 @@
 # activation and residual setting (conv2d_tm_c64b.asm).
 [kernel]
 op = "conv2d"
-cost = -1                                # wins over conv2d_tm_c64 wherever it applies (h, w >= 2; act none or relu)
+cost = -1                                # wins over conv2d_tm_c64 wherever it applies (h, w >= 2)
 formats = ["fp32"]
 tables = "tables.py:tables"              # the edge paths decide the walks
 
@@ -20,7 +20,7 @@ sh       = { type = "int", choices = [1], default = 1 }
 sw       = { type = "int", choices = [1], default = 1 }
 ph       = { type = "int", choices = [1], default = 1 }
 pw       = { type = "int", choices = [1], default = 1 }
-act      = { type = "int", choices = [0, 1], default = 0 }     # 0 none, 1 relu
+act      = { type = "int", choices = [0, 1, 2], default = 0 }  # 0 none, 1 relu, 2 silu
 residual = { type = "bool", default = false }                  # y = act(conv + b + r)
 
 [derived]
@@ -33,8 +33,8 @@ rows    = "halves((h_in - 2) * w2 + (h_in % 2) * (32767 - (h_in - 2) * w2), (2 *
 lims    = "halves(254, w_in % 2 + h_in % 2)"                  # LOW: the ascending loops' last lane - 1; HIGH: odd tails
 c64s    = "halves(64, 128)"
 cols    = "halves(w_in // 2 - 1, (w_in // 2 - 1 - (w_in % 2) * (w_in // 2) + 65536) % 65536)"   # LOW: the last full block's p; HIGH: the right-edge p (-1: none, odd w_in)
-mode_nr = "halves(ds(128), act)"                              # LOW: every lane; HIGH: the copy (0, 1)
-mode_r  = "halves(ds(128), 64 + 64 * act)"                    # the copy (64, 128)
+mode_nr = "halves(ds(128), act + 127 * act * (act - 1))"      # LOW: every lane; HIGH: the copy (0, 1, silu 256)
+mode_r  = "halves(ds(128), 64 + 64 * act + 64 * act * (act - 1))"   # the copy (64, 128, silu 320)
 
 [inputs.x]
 shape = ["h_in", "w_in", "cin"]          # P64: row h * w2 + w // 2, lanes 64 (w % 2) + i
@@ -135,6 +135,15 @@ cout = 64
 h_in = 6
 w_in = [3, 5]
 act = 1
+residual = [false, true]
+generator = "gen.py:fan_in"
+
+[cases.silu]                             # YOLO's C2f bottleneck conv: SiLU, with and without a residual, odd width
+cin = 64
+cout = 64
+h_in = 4
+w_in = [4, 5]
+act = 2
 residual = [false, true]
 generator = "gen.py:fan_in"
 

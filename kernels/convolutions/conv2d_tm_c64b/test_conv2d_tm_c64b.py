@@ -50,7 +50,8 @@ def expected_cycles(p):
     tail store; then the odd tails (conv2d_tm_c64b.asm, ODD SIZES)."""
     res = int(p["residual"])
     odd_w, odd_h = p["w_in"] % 2, p["h_in"] % 2
-    total = 6 + p["act"] + 2 * res + p["h_in"] // 2
+    mode = 4 + res if p["act"] == 2 else p["act"] + 2 * res  # the dispatch test that branches
+    total = 6 + mode + p["h_in"] // 2
     for _, top, bottom, left, right in TABLES.blocks(p):
         total += 1 + (4 + 384 - 128 * left) + (4 + 384 - 128 * right)
         total += 3 + res if top else 5 + res + 256 - 64 * left - 63 * right
@@ -106,6 +107,19 @@ def test_the_output_is_not_degenerate(kernel, cases, run_case):
     check_not_degenerate(pre - ins["r"], ins["x"], w, b)
 
 
+def test_silu_is_the_float64_silu_of_the_conv(kernel, cases, run_case):
+    """act 2: y = pre sigmoid(pre), pre = conv + b (+ r), both signs seen."""
+    for case in [c for c in cases if c.name.split("[")[0] == "silu"]:
+        _, plan, ins = _case(kernel, cases, case.name)
+        result = run_case(case, FP32)
+        assert result.passed, result.describe()
+        w, b = _split(ins, plan.params)
+        pre = conv2d(ins["x"], w, b) + (ins["r"] if plan.params["residual"] else 0)
+        y = np.asarray(result.outputs["y"])
+        np.testing.assert_allclose(y, pre / (1 + np.exp(-pre)), rtol=1e-4, atol=1e-4)
+        assert (pre < -0.5).any() and (pre > 0.5).any(), (case.name, "one sign only")
+
+
 def test_the_guard_fails_on_degenerate_outputs(kernel, cases):
     _, plan, ins = _case(kernel, cases, "default")
     w, b = _split(ins, plan.params)
@@ -123,7 +137,8 @@ def test_the_guard_fails_on_degenerate_outputs(kernel, cases):
 
 
 @pytest.mark.parametrize(
-    "name", ["default", "plain", "one_block", "part", "tall", "odd_w", "odd_h", "odd_both"]
+    "name",
+    ["default", "plain", "one_block", "part", "tall", "silu", "odd_w", "odd_h", "odd_both"],
 )
 def test_cycles_follow_the_header_formula(kernel, cases, run_case, name):
     for case in [c for c in cases if c.name.split("[")[0] == name]:

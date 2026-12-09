@@ -82,7 +82,18 @@ def test_the_output_is_the_conv_at_each_pixels_own_column(kernel, cases, run_cas
     assert not np.allclose(y[:, : shifted.shape[1]], shifted, atol=1e-2), "a one-column shift"
 
 
-@pytest.mark.parametrize("name", ["default", "odd", "gray", "k5", "nopad"])
+def test_silu_is_the_float64_silu_of_the_conv(kernel, cases, run_case):
+    """The YOLOv8n stem (3x3 s2 p1, SiLU): y = pre sigmoid(pre), both signs seen."""
+    case, _, ins = _case(kernel, cases, "yolo")
+    result = run_case(case, FP32)
+    assert result.passed, result.describe()
+    y = np.asarray(result.outputs["y"], dtype=np.float64)
+    pre = conv(ins["x"], ins["wb"], case.values)
+    np.testing.assert_allclose(y, pre / (1 + np.exp(-pre)), atol=1e-5)
+    assert (pre < -0.5).any() and (pre > 0.5).any(), "SiLU saw one sign only"
+
+
+@pytest.mark.parametrize("name", ["default", "odd", "yolo", "gray", "k5", "nopad"])
 def test_cycles_follow_the_header_formula(kernel, cases, run_case, name):
     for case in [c for c in cases if c.name.split("[")[0] == name]:
         result = run_case(case, FP32)

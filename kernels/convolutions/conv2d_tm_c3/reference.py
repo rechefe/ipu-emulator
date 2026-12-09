@@ -1,7 +1,7 @@
 import torch
 import torch.nn.functional as F
 
-ACTS = {0: lambda y: y, 1: torch.relu}
+ACTS = {0: lambda y: y, 1: torch.relu, 2: F.silu}
 
 
 def reference(x: torch.Tensor, wb: torch.Tensor, **p: int) -> dict[str, torch.Tensor]:

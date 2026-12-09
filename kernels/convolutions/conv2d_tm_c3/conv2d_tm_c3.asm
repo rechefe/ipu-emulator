@@ -42,6 +42,8 @@
     LOAD (nl + 3) / 2 + 2 a pair, LR 3 a word (s, rc, and a slot step, a
     pointer or nothing).
       CYCLES = 4 + pairs (nl + 1)       (pairs = h_out ceil(w_out / 2))
+    for every act: silu (act 2, ACTIVATE.EXACT, emulator-only) branches
+    from the second word to its own copy of the third, so it adds nothing.
     pinned by test_conv2d_tm_c3.py. The stem (nl = 189): 95 words a pixel,
     77.4% of 147 x 64 MACs (77.8% is the ceiling of any two-pixel row: the
     union of two windows 2 apart is 9 columns for 7 used); gemm_tm 55.3%.
@@ -49,8 +51,8 @@
     ABI (CR0 = 0, CR1 = 1 hardwired; kernel.toml [abi]):
       CR2 x, CR3 wb, CR4 y, CR5 (.L o, .H 248 the loop bound), CR6 (.L 128,
       .H 254), CR7 pairs - 1, CR8 (.L -128), CR15 (.L DS = every lane, .H
-      act). QF is CR0.L (FP32 ignores it). The program sets every LR it
-      reads; R_ACC is seeded by .FIRST.
+      act: 0 none, 1 relu, 2 silu). QF is CR0.L (FP32 ignores it). The
+      program sets every LR it reads; R_ACC is seeded by .FIRST.
 
     Word rules: LR and COND read LRs at cycle start, LOAD/MULT/ACC/AAQ after
     the word's LR writes; MULT reads R0/R1/R_CYCLIC at cycle start (load one
@@ -82,7 +84,11 @@ INC.MODP2 {{li}} {{C128}} 9
 {%- endmacro %}
 
 {%- macro body(act) %}
-{%- set fn = "relu" if act else "identity" %}
+{%- if act == 2 %}
+{%- set store = "ACTIVATE.EXACT silu " ~ DS ~ " " ~ cr.y %}
+{%- else %}
+{%- set store = "ACTIVATE.QUANTIZE " ~ ("relu" if act else "identity") ~ " " ~ DS ~ " " ~ QF ~ " " ~ cr.y %}
+{%- endif %}
 pair_{{act}}:
     SET {{s}} {{O}} ; INC {{rc}} 128 ; INC {{xp}} 1 ;
     LD.MULT R1 {{xp}} {{cr.x}} ;
@@ -98,17 +104,24 @@ loop_{{act}}:
     INC {{s}} 1 ; INC {{rc}} 64 ; {{ slot() }} ; {{ ldw() }} ; {{ mac() }} ;;
     INC {{s}} 1 ; INC {{rc}} 64 ; {{ slot() }} ; {{ ldw() }} ; {{ mac() }} ;;
     INC {{s}} 1 ; INC {{rc}} 64 ; {{ slot() }} ; {{ ldw() }} ; {{ mac() }} ;
-    ACTIVATE.QUANTIZE {{fn}} {{DS}} {{QF}} {{cr.y}} {{yp}} ;
+    {{ store }} {{yp}} ;
     BLT.S {{yp}} {{cr.last}} pair_{{act}} ;;
 {%- endmacro %}
 
 {#- the prologue: stream rows 0, 1 into slots 0, 1; pair 0's R0 #}
     SET {{zero}} CR0 ; SET {{li}} CR0 ; SET {{s}} {{C254}} ; {{ ldw() }} ;;
-    INC {{s}} 1 ; INC {{li}} 128 ; SET {{xp}} CR0 ; {{ ldw() }} ;;
+    INC {{s}} 1 ; INC {{li}} 128 ; SET {{xp}} CR0 ; {{ ldw() }} ;
+    BLT.S CR1 {{MODE}} pro_2 ;;
     SUB {{yp}} {{zero}} CR1 ; SET {{rc}} {{M128}} ;
     LD.MULT R0 {{xp}} {{cr.x}} ;
     BEQ {{MODE}} CR0 pair_0 ;;
 {{ body(1) }}
     HALT ;;
 {{ body(0) }}
+    HALT ;;
+{#- silu (act 2): the third word again, without the test #}
+pro_2:
+    SUB {{yp}} {{zero}} CR1 ; SET {{rc}} {{M128}} ;
+    LD.MULT R0 {{xp}} {{cr.x}} ;;
+{{ body(2) }}
     HALT ;;
