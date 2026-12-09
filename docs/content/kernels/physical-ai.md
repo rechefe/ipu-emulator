@@ -1318,6 +1318,9 @@ the session notes (`sol/*_detail.md`), not in the repo.
 | SAM 2 Hiera-T video tracking (1024^2, 7 memory frames; **[M]**) | 3,740 M (memory attention 65%, key-chunked + `attn_merge_tm`: +0.17 M) | 95.2 | 0.27 fps against 10 to 30 | yes, 149 MiB weights, peak about 437 MiB untiled |
 | YOLOv8n (640^2; **[M]**) | 38.9 M (was 54.1 M; SiLU in `conv2d_tm_c3` / `conv2d_tm_c64b`, `conv2d_cm_s2` for the three stride-2 convs, `conv2d_tm_agg` for the Detect convs with cin 128 / 256, `conv2d_cm_s1` for the 80x80 Detect convs and cls @40) | 86.2 | 25.7 fps against 30 | yes, 12 MiB |
 | RT-DETR-R18 (640^2; **[M]**) | 365.0 M (was 377.3 M before `deform_attn_tm`; value_proj into V^T assumed **[E]**) | 93.8 | 2.7 fps against 30 | yes, about 76 MiB |
+| BEVFormer-tiny (6 cameras 480x800, ResNet-50, BEV 50x50, 3 + 6 layers; **[M]**) | 1,940 M (ResNet-50 x 6 cameras 77%; `deform_attn_tm` 15% with 2 dummy levels, SCA 800 hit queries a camera **[E]**) | 81.6 | 0.52 fps against 12 | yes, about 123 MiB weights, peak about 404 MiB |
+| PointPillars (KITTI, 12,000 pillars x 100 points, 496x432 BEV; **[M]**) | 311 M (2-D backbone 79%; pillar feature net 8%; voxelization and NMS on the host) | 87.9 | 3.2 fps against 10 | yes, 18 MiB weights, peak about 200 MiB (PFN input streamed) |
+| Cosmos Tokenizer CV8x8x8 encoder (17 frames 256^2; **[M]**) | 2,277 M a clip (causal 3x3x3 convs 96% on `conv2d_tm_agg`; GroupNorm, Haar and temporal attention **[E]**) | 97.6 | 7.5 frames/s against 30 | yes, about 349 MiB weights, peak about 421 MiB |
 | BAKU (2 cameras 128^2; **[M]**) | 9.92 M (ResNet-18 encoders 88%) | 92.3 | 101 Hz against 20 Hz | yes, about 115 MiB |
 
 What the new kernels changed in these rows:
