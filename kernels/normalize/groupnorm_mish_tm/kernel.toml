@@ -273,3 +273,33 @@ w64 = 19
 groups = 4
 act = 1
 generator = "gen.py:offset_groups"
+
+# Cosmos Tokenizer CV8x8x8 encoder: GroupNorm(32, eps 1e-6) + swish (act 3)
+# over a whole (T, H, W) clip, frames stacked as one pixel-major map
+# (conv2d_tm_agg's x: row pixel * tiles + j), T = frames * H * W rows.
+# cpg 4 / 8 / 16: every group inside one 128-lane tile. test_cosmos.py.
+[cases.cosmos_small]                     # 32 groups of 16 over 4 tiles, the real shape's words at T 64
+channels = 512
+T = 64
+groups = 32
+act = [0, 3]
+eps = 9.999999974752427e-07
+generator = "gen.py:offset_groups"
+
+[cases.cosmos]                           # levels 1, 2, mid, out: 3 frames x 32 x 32
+channels = [256, 512]
+T = 3072
+groups = 32
+act = 3
+eps = 9.999999974752427e-07
+generator = "gen.py:offset_groups"
+tier = "nightly"
+
+[cases.cosmos_l0]                        # level 0: 5 frames x 64 x 64
+channels = [128, 256]
+T = 20480
+groups = 32
+act = 3
+eps = 9.999999974752427e-07
+generator = "gen.py:offset_groups"
+tier = "nightly"
