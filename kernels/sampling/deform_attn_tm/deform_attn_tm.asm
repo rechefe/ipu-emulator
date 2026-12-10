@@ -13,7 +13,7 @@
     A gather is ISA-blocked (no data-dependent address), so every sample is
     DENSE: per (query q, head h, level l) the sampling map over the level's
     H x W keys, S[y, x] = SUM_p a_p(y) tx_p(x), with tx_p(x) = tent(x + 0.5 -
-    px_p) and a_p(y) = w_p tent(y + 0.5 - py_p), tent(d) = relu(1 - |d|): the
+    px_p) and a_p(y) = w_p tent(y + 0.5 - py_p), tent(d) = relu(1 - abs(d)): the
     bilinear weights, zero off the image (the zero padding). Then out =
     S . V^T as lane dot products (attn_v_hd's P.V). S is separable, so it is
     built from 24 tent rows a (q, h) and one rank-4 row a y; only the P.V
@@ -23,7 +23,7 @@
     (3 h + l) 4 + p, element 255 = -1): P = G off + Dx cx + Dy cy, G = Kx w +
     Ky h (cst rows, tables.py). Per (q, h, l):
     1. Tents, 6 MULT words each: D = A - s (A = i + 0.5, BIG past the level);
-       M = max(D, -D) - 1 = |d| - 1; then relu(-M) for x, relu(-w M) for y
+       M = max(D, -D) - 1 = abs(d) - 1; then relu(-M) for x, relu(-w M) for y
        (ACC.SUB.FIRST): tx_p and a_p rows (work 20..23, 24..27).
     2. Rows: C_y = SUM_p a_p(y) tx_p, 4 words a row (tx_p in the 4 R_CYCLIC
        slots, a_p(y) an element of R0 / R1, reloaded a word); lanes >= W 0.

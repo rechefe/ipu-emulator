@@ -11,7 +11,7 @@
     two-hot bins, RT-1's 256 action bins). gemm_tm already does the GEMM;
     this kernel builds the one-hot on chip.
 
-    EXACT. ACC has max, no min, and no activation negates, so 1 - |d| (a
+    EXACT. ACC has max, no min, and no activation negates, so 1 - abs(d) (a
     hat, concave) is not reachable from max-of-products; the square is:
     1 - (v - idx)^2 = (1 - v^2) + 2 v idx - idx^2, three products, every
     partial sum an integer below 2^24 for V <= 2048, so relu (ACTIVATE.

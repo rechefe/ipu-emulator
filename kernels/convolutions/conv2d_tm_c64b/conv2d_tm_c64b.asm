@@ -20,13 +20,13 @@
     c + 1), d (r + 1, c), e (r + 1, c + 1); y rows (a|b) and (d|e) (P64). The
     4x4 union is split over four accumulator rows, each scalar into at most
     two of them, every half used except H rows' corner scalars:
-      VA = (a|d), image rows r, r + 1, columns c - 1 .. c + 1   384 MACs
+      VA = (a ++ d), image rows r, r + 1, columns c - 1 .. c + 1   384 MACs
       VB = (e|b), image rows r, r + 1, columns c .. c + 2       384 MACs
       H1 = (a|b), image row r - 1, columns c - 1 .. c + 2       256 MACs
       H2 = (d|e), image row r + 2, columns c - 1 .. c + 2       256 MACs
     1280 MACs for 4 x 9 x 64 x 64 / 128 = 1152 rows of work: 90%. VA and VB
     are seeded with the bias and stored to scratch (vs rows 0, 1), reloaded
-    into R_CYCLIC slots 2 (256: a | d) and 3 (384: e | b), and merged:
+    into R_CYCLIC slots 2 (256: a ++ d) and 3 (384: e ++ b), and merged:
       out1 (a|b) = H1 + slot 2 masked to lanes 0-63 (R_MASK slot 1)
                       + slot 3 masked to lanes 64-127 (R_MASK slot 2) (+ r1)
       out2 (d|e) = H2 + the window at 320 (d | e, no mask)            (+ r2)
@@ -152,7 +152,7 @@ LD.MULT.CYCLIC {{ wp }} {{ cr.wb }} {{ zero }} ;
 {%- set store = "ACTIVATE.QUANTIZE " ~ ("relu" if act else "identity") ~ " " ~ DS ~ " " ~ QF ~ " " ~ cr.y %}
 {%- endif %}
 {%- set vstore = "ACTIVATE.QUANTIZE identity " ~ DS ~ " " ~ QF ~ " " ~ cr.vs %}
-{#- VA = (a | d): bias seed, image rows r and r + 1, columns c - 1 .. c + 1 #}
+{#- VA = (a ++ d): bias seed, image rows r and r + 1, columns c - 1 .. c + 1 #}
 blk_{{c}}:
     SET {{wp}} CR1 ; SUB {{L}} {{c64}} CR1 ;
     LD.MULT R1 {{xr}} {{cr.x}} ;
@@ -167,7 +167,7 @@ blk_{{c}}:
     SUB {{t}} {{t}} CR1 ;
     LD.MULT R0 {{t}} {{cr.x}} ;;
 {{ mac("va1_" ~ c, "INC", "BLT.S", LIM) }}
-{#- VB = (e | b): store VA, bias seed, columns c + 2 .. c descending #}
+{#- VB = (e ++ b): store VA, bias seed, columns c + 2 .. c descending #}
     ADD {{L}} {{c128}} {{c64}} ;
     LD.MULT R0 {{xr}} {{cr.x}} ;
     {{ vstore }} {{zero}} ;
