@@ -1,0 +1,46 @@
+load("@ipu_deps//:requirements.bzl", "requirement")
+load("@rules_python//python:defs.bzl", "py_binary", "py_library")
+load("@rules_python_pytest//python_pytest:defs.bzl", "py_pytest_test")
+load("//tools:lint.bzl", "ruff_test")
+
+exports_files(["README.md"])
+
+# Whole-model cycle mappings of the physical-AI workloads: kernel cost
+# formulas at the model shapes. README.md.
+py_library(
+    name = "pai_mapping",
+    srcs = glob(["pai_mapping/**/*.py"]),
+    imports = ["."],
+    deps = [
+        # The kernel tree: every cost formula is read from a kernel's own
+        # test_*.py / walk.py / tables.py by path.
+        "//kernels:all_kernels",
+        "//src/ipu-harness:ipu_harness_lib",
+        "//src/ipu-isa:ipu_isa_lib",
+    ],
+)
+
+#   bazel run //tools/pai_mapping:pai_mapping -- sam2
+#   bazel run //tools/pai_mapping:pai_mapping -- --all
+py_binary(
+    name = "pai_mapping_bin",
+    srcs = ["pai_mapping/__main__.py"],
+    main = "pai_mapping/__main__.py",
+    deps = [":pai_mapping"],
+)
+
+# Every model's total cycles pinned exactly and rounded to the docs figure.
+py_pytest_test(
+    name = "test_totals",
+    size = "medium",
+    srcs = ["test_totals.py"],
+    deps = [
+        ":pai_mapping",
+        requirement("pytest"),
+    ],
+)
+
+ruff_test(
+    name = "ruff",
+    srcs = glob(["**/*.py"]),
+)

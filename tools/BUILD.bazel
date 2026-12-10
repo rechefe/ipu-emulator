@@ -305,6 +305,7 @@ test_suite(
         "//src/ipu-kernels:ruff",
         "//tools:ruff_lint",
         "//tools/bench:ruff",
+        "//tools/pai_mapping:ruff",
         "//vscode-ipu-asm:ruff",
     ],
 )
