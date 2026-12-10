@@ -149,7 +149,7 @@ KERNELS = {
 #: //kernels:test_families. A family adds an edge here when it needs one, for
 #: example attention uses softmax's layouts.
 FAMILY_DEPS = {
-    "attention": ["softmax", "linear", "elementwise"],
+    "attention": ["softmax", "linear", "elementwise", "normalize"],
     "convolutions": ["linear", "normalize"],
     "elementwise": ["linear", "normalize", "pooling"],
     "linear": ["pooling"],
