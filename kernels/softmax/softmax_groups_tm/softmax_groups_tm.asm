@@ -202,9 +202,11 @@
 {%- set dst = ZERO if (2 * nl - 1 - li) % 2 == 0 else capl %}
 {%- set mrow = (ZERO if s == 1 else (one if s == 8 else "")) %}
 {%- set scan = li < nl %}
-{{- level(p ~ ("p" if scan else "m") ~ s, src[0], src[1], LV, dst, s, KEEP if li == 0 else "CR1",
-          "ACC.ADD" if scan else "ACC.MAX", DS if scan else DSN,
-          "reciprocal" if li == 2 * nl - 1 else "identity", mrow, scan) }}
+{%- set keep = KEEP if li == 0 else "CR1" %}
+{%- set acc = "ACC.ADD" if scan else "ACC.MAX" %}
+{%- set ds = DS if scan else DSN %}
+{%- set act = "reciprocal" if li == 2 * nl - 1 else "identity" %}
+{{- level(p ~ ("p" if scan else "m") ~ s, src[0], src[1], LV, dst, s, keep, acc, ds, act, mrow, scan) }}
 {%- endfor %}
 {%- endmacro %}
 
