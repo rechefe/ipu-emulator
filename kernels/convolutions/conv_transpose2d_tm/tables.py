@@ -7,7 +7,9 @@ the next run's first) then r cin again (the store word's rewind); x rows
 accepts (a new input row restarts the walk). x: one repetition reaching back
 over an input row. b: whole_run, one row of overhead (the last run end of an
 input row loads one past); w one row (the prefetch past the last run).
-y: written once.
+y: one repetition reaching back over an output pixel row: a run's pixels step
+k ct_out rows, and the next run (dx + 1, or the next dy's first) restarts
+beside the first.
 """
 
 LANES = 128
@@ -18,21 +20,23 @@ def _tiles(n):
 
 
 def walks(cin, cout, h_in, w_in, k):
-    """The w and x rows the program reads, in order."""
+    """The w, x and y rows the program reads and writes, in order."""
     ct_in, ct_out = _tiles(cin), _tiles(cout)
     runs = k * k * ct_out
-    w, x = [], []
-    for y in range(h_in):
+    w, x, y = [], [], []
+    for yi in range(h_in):
         w.append(0)
         for r in range(runs):
             ws = r * cin
             for px in range(w_in):
                 w.extend(range(ws + 1, ws + cin + 1))
                 w.append(ws)
-                xb = (y * w_in + px) * ct_in
+                xb = (yi * w_in + px) * ct_in
                 x.extend(range(xb, xb + ct_in))
+                dy, dx, ot = r // (k * ct_out), r // ct_out % k, r % ct_out
+                y.append(((k * yi + dy) * k * w_in + k * px + dx) * ct_out + ot)
             w.append(ws + cin)
-    return w, x
+    return w, x, y
 
 
 def split(rows, jump_back):
@@ -51,7 +55,7 @@ def split(rows, jump_back):
 def tables(plan):
     p = plan.params
     cin, cout, h_in, w_in, k = (p[n] for n in ("cin", "cout", "h_in", "w_in", "k"))
-    w, x = walks(cin, cout, h_in, w_in, k)
+    w, x, y = walks(cin, cout, h_in, w_in, k)
     w_over = max(0, max(w) - k * k * _tiles(cout) * cin + 1)
     jump_back = 0
     while True:
@@ -60,9 +64,10 @@ def tables(plan):
             break
         jump_back = reach
     _, x_reach = split(x, max(x))
+    _, y_reach = split(y, max(y))
     return {
         "x": {"repetitions": 1, "jump_back": x_reach},
         "w": {"repetitions": reps, "jump_back": jump_back, "overhead_rows": w_over},
         "b": {"whole_run": True, "overhead_rows": 1},
-        "y": {},
+        "y": {"repetitions": 1, "jump_back": y_reach},
     }
