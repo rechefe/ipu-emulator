@@ -91,9 +91,9 @@
 {%- set sp = "LR13" %}{%- set sm = "LR14" %}
 
 {#- The batch: bt = min(cap, rem) tiles from b0. -#}
-{%- macro header(p) %}
+{%- macro header(p, first) %}
 {{ p }}batch:
-    SET {{ bt }} {{ rem }} ; {{ caller() }} BLT.S {{ rem }} {{ CAP }} {{ p }}bs ;;
+    SET {{ bt }} {{ rem }} ; {{ first }} BLT.S {{ rem }} {{ CAP }} {{ p }}bs ;;
     SET {{ bt }} {{ CAP }} ;;
 {{ p }}bs:
 {%- endmacro %}
@@ -127,7 +127,7 @@
 
 {%- macro agg_path(n) %}
 {%- set p = "m" ~ n ~ "_" %}
-{%- call header(p) %}SUB {{ rc }} {{ S128 }} {{ GH }} ; SUB {{ f }} {{ ZERO }} CR1 ;{% endcall %}
+{{- header(p, "SUB " ~ rc ~ " " ~ S128 ~ " " ~ GH ~ " ; SUB " ~ f ~ " " ~ ZERO ~ " CR1 ;") }}
     SET {{ xp }} {{ b0 }} ; SET {{ k }} CR1 ; LD.MULT.CYCLIC {{ xp }} {{ X }} {{ ZERO }} ;;
 {{- agg_pass(p ~ "max", n, X, xp, C, "AGG.MAX.FIRST", "identity", ZERO) }}
     LD.MULT R0 {{ ZERO }} {{ STAT }} ; SET {{ xp }} {{ b0 }} ; SUB {{ f }} {{ ZERO }} CR1 ; SET {{ k }} CR1 ;;
@@ -212,7 +212,7 @@
 {%- set p = ("s" if seg else "x") ~ nl ~ "_" %}
 {{ p }}go:
     SET {{ capl }} {{ CAP }}{% if p == "x3_" %} ; BNE {{ NH }} LR8 more{% endif %} ;;
-{%- call header(p) %}{% endcall %}
+{{- header(p, "") }}
 {{- reduction(p ~ "max", nl, X, C, "ACC.MAX", DSN, "identity") }}
     SET {{ ip }} {{ b0 }} ; SUB {{ op }} {{ b0 }} CR1 ; SET {{ k }} CR0 ; LD.MULT.CYCLIC {{ ip }} {{ X }} {{ ZERO }} ;;
     SUB {{ mp }} {{ ZERO }} CR1 ;;
