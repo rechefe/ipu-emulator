@@ -235,7 +235,8 @@ extra:
   # here (IMPLEMENTATION-DECISIONS.md, E00-06). Values come from https://giscus.app,
   # or GraphQL: repository.id and repository.discussionCategories[].id.
   # category_id: the "Announcements" category id (DIC_...) still has to be filled in
-  # by a human (planning/architecture-deepening/00-verified-fixes/13-giscus-category-id.md).
+  # by a human, from https://giscus.app (enter rechefe/ipu-emulator, pick
+  # "Announcements", copy data-category-id).
   # Until then the widget renders only when the GISCUS_CATEGORY_ID secret is set, and
   # without it the docs workflow's master-only giscus check warns.
   # GISCUS_* environment variables override these values; Bazel forwards them only

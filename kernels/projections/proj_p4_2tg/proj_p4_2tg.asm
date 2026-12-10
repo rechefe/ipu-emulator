@@ -1,16 +1,16 @@
-{#- proj_p4_2tg.asm -- multi-stream transformer projection, two token groups (P=4), identity.
+{#- proj_p4_2tg.asm -- multi-stream transformer projection, two token groups (P=4).
 
-    y[p, tg, j, t] = sum_k a[j, k] * b[p, tg, k, t]
+    y[p, tg, j, t] = act(sum_k a[j, k] * b[p, tg, k, t])
       p in [0, 4), tg in [0, 2), j in [0, n_out), k in [0, k), t in [0, n_tok)
 
-    The template of the L3 (144) QKV, OutProj and FFN2 entries in registry.toml. L3
+    The template of the L3 (144) projection entries in registry.toml. L3
     has 256 tokens per stream, two token groups of 128 (n_tg = 2). One set of
     learned weights a (output-major [n_out, k], stored verbatim, no
     transpose) is applied to each of the 4 pixel-streams' data blocks b[p]
     (channel-major [2, k, n_tok]) in one invocation, instead of 4 host
     round-trips through the single-stream matmul_144x*_x128 kernels it is
-    built from. The store applies ACTIVATE.EXACT identity
-    (activation = none); proj_p4_2tg_silu is the same body with silu.
+    built from. act is the activation parameter, applied by ACTIVATE.EXACT
+    at the store: identity for none (QKV, OutProj, FFN2), silu for FFN1.
 
     Design notes
 
@@ -206,7 +206,7 @@ tg0_chunk_body:
     BLT.S {{ chunk_idx }} {{ CHUNK_COUNT }} tg0_chunk_loop;;
 
 tg0_store:
-    ACTIVATE.EXACT identity {{ DSTRUCT }} {{ OUTPUT_BASE }} {{ out_ptr }};;  # C[p,tg=0,j,:] = R_ACC
+    ACTIVATE.EXACT {{ "identity" if activation == "none" else activation }} {{ DSTRUCT }} {{ OUTPUT_BASE }} {{ out_ptr }};;  # C[p,tg=0,j,:] = R_ACC
 
     # ---- tg=1: chunk 0 (prime + peel first k-iter, ACC.ADD.FIRST) ----------
     # weight_row_off is UNCHANGED here -- tg=1 re-reads the SAME j's weights
@@ -268,7 +268,7 @@ tg1_chunk_body:
     BLT.S {{ chunk_idx }} {{ CHUNK_COUNT }} tg1_chunk_loop;;
 
 tg1_store:
-    ACTIVATE.EXACT identity {{ DSTRUCT }} {{ OUTPUT_BASE }} {{ out_ptr_tg1 }};;  # C[p,tg=1,j,:] = R_ACC
+    ACTIVATE.EXACT {{ "identity" if activation == "none" else activation }} {{ DSTRUCT }} {{ OUTPUT_BASE }} {{ out_ptr_tg1 }};;  # C[p,tg=1,j,:] = R_ACC
 
     ADD {{ out_ptr }} {{ out_ptr }} {{ ONE }};;                      # advance tg=0 output ptr, packed (1 row/j)
     ADD {{ out_ptr_tg1 }} {{ out_ptr_tg1 }} {{ ONE }};;              # advance tg=1 output ptr, packed (1 row/j)

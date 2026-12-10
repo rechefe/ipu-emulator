@@ -63,7 +63,6 @@ KERNELS = {
         "packed_output_linear_p4",
         "proj_p4",
         "proj_p4_2tg",
-        "proj_p4_2tg_silu",
     ],
     "reshape": [
         "concat",

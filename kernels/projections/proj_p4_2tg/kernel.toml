@@ -1,5 +1,6 @@
-# proj_p4_2tg: the two-token-group projection template (E07-02), identity at
-# the store. registry.toml fixes its parameters for the 3 L3 identity entries (proj_{qkv,outproj,ffn2}_144_p4);
+# proj_p4_2tg: the two-token-group projection template (E07-02), the activation
+# fused at the store. registry.toml fixes its parameters for the 4 L3 entries
+# (proj_{qkv,outproj,ffn2}_144_p4 identity, proj_ffn1_144_p4 SiLU);
 # run by itself it is a small shape of the same program.
 [kernel]
 op = "projection"
@@ -13,7 +14,7 @@ n_out      = { type = "int", min = 1 }                       # output channels
 n_tok      = { type = "int", min = 1, max = 128 }            # tokens per group: one row
 n_tg       = { type = "int", choices = [2], default = 2 }    # token groups (hand-duplicated)
 n_streams  = { type = "int", choices = [4], default = 4 }    # pixel-streams per invocation
-activation = { type = "str", choices = ["none"], default = "none" }  # fused at the store
+activation = { type = "str", choices = ["none", "silu"], default = "none" }  # fused at the store
 
 [derived]
 neg_one         = "-1"                             # data-pointer and fixed_idx startup
@@ -72,3 +73,11 @@ generator = "gen.py:seeded_uniform"
 k = 144
 n_out = 4
 n_tok = 128
+
+# The default case with the FFN1 SiLU fused at the store.
+[cases.silu]
+generator = "gen.py:seeded_uniform"
+k = 144
+n_out = 4
+n_tok = 128
+activation = "silu"

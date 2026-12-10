@@ -29,7 +29,6 @@ FAMILY = Path(__file__).parent
 TEMPLATES = [
     "proj_p4",
     "proj_p4_2tg",
-    "proj_p4_2tg_silu",
     "packed_output_linear",
     "packed_output_linear_p4",
 ]

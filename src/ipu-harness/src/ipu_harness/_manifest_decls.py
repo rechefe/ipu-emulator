@@ -281,8 +281,3 @@ class KernelManifest:
         known once the case's regions (and format) are, so only ``[abi]`` reads
         them."""
         return MappingProxyType(placed_reads(self.derived))
-
-    @property
-    def byte_units(self) -> bool:
-        """Whether a parameter counts bytes (a legacy kernel, L16)."""
-        return any(p.unit == "bytes" for p in self.params.values())
