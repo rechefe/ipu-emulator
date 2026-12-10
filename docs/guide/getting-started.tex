@@ -243,9 +243,10 @@ Conv $3\times3$ & \texttt{conv\_universal} \\
 %======================================================================
 \section{The IPU architecture}
 
-Hardware specifications: \doc{specs/ARCH-stage-ctrl}{control stage},
+Hardware specifications: \doc{specs/ARCH-ipu-top}{IPU top},
+\doc{specs/ARCH-stage-ctrl}{control stage},
 \doc{specs/ARCH-stage-mult}{multiply stage}, \doc{specs/ARCH-stage-acc}{accumulator stage}, \doc{specs/ARCH-stage-aaq-str}{AaQ stage},
-\doc{specs/cache-unit}{cache unit}, \doc{specs/riscv-host-integration}{RISC-V host integration}.
+\doc{specs/cache-unit}{cache unit}, \doc{specs/ARCH-crm}{CRM}, \doc{specs/riscv-host-integration}{RISC-V host integration}.
 
 \subsection{System}
 
@@ -278,6 +279,12 @@ Hardware specifications: \doc{specs/ARCH-stage-ctrl}{control stage},
 \caption{The IPU in its system (solid: data, dashed: control).}
 \end{figure}
 
+The IPU has two \textbf{contexts}. Each holds an instruction memory bank
+(1024 words), a CR bank and a table set. The host loads the next kernel into
+the inactive context and arms it, and it starts as soon as the running kernel
+is done (\doc{requirements/execution-flow}{Execution flow}). The emulator runs
+one program until \texttt{HALT} and has no contexts.
+
 \subsection{The pipeline}
 
 \begin{figure}[H]\centering
@@ -303,7 +310,8 @@ Hardware specifications: \doc{specs/ARCH-stage-ctrl}{control stage},
 \draw[arr] (xmem.south -| mult.north) -- node[lab, left]{load} (mult.north);
 \draw[arr] (aaq.north) -- node[lab, right]{write row} (xmem.south -| aaq.north);
 \end{tikzpicture}
-\caption{The pipeline. CTRL issues one instruction word per cycle; the AAQ
+\caption{The pipeline. CTRL issues one instruction word per cycle and stalls
+on an XMEM miss (a stall changes no result; the emulator has no stalls); the AAQ
 stage writes its result to XMEM itself.}
 \end{figure}
 
@@ -336,6 +344,15 @@ its type, such as \texttt{e4}, \texttt{e5} or \texttt{dynamic}. In both modes
 each element to FP32 first, and the AAQ stage quantizes the result back when
 it stores it.
 
+An XMEM access names a base CR and an offset LR. The CR holds a \textbf{table
+ID} (0--15), never a row: the table is the array the kernel reads or writes,
+and the LR is the row within it. The hardware forms the row address by
+concatenating the two, $\{\mathrm{table\_id}, \mathrm{offset}\}$, and does not
+add them, so a program cannot step from one table into the next with a base
+register. The harness gives every tensor an ID at launch and binds it to the
+tensor's CR; an access to an unbound ID, or past the table's rows, faults
+F-6 (\doc{requirements/memory-access}{Memory access}).
+
 \needspace{7cm}
 \subsection{Registers}
 
@@ -349,9 +366,9 @@ Register & Holds & Role \\
 \texttt{R\_MASK} & 8 masks of 128 bits & one enable bit per lane \\
 \texttt{MULT\_RES} & 128 $\times$ FP32 & result of the multiply stage \\
 \texttt{R\_ACC} & 128 $\times$ FP32 & accumulator \\
-AaQ LUT & 5 segments of 1024 bits & the table the hardware evaluates \texttt{generic} with; \texttt{LD.LUT} loads it \\
-\texttt{LR0}--\texttt{LR15} & 16 $\times$ 32-bit & loop registers, changed by the program \\
-\texttt{CR0}--\texttt{CR15} & 16 $\times$ 32-bit & configuration registers, set before the run \\
+AaQ LUT & 256 entries of 17 bits and 46 bits of metadata, loaded as 5 segments of 128 bytes & the table the hardware evaluates \texttt{generic} with; \texttt{LD.LUT} loads it \\
+\texttt{LR0}--\texttt{LR15} & 16 $\times$ 32-bit & loop registers, changed by the program; \texttt{LRD0}, \texttt{LRD2}, \ldots, \texttt{LRD14} name the 8 pairs $\{\texttt{LR}(n{+}1), \texttt{LR}n\}$ (no extra storage) \\
+\texttt{CR0}--\texttt{CR15} & 16 $\times$ 32-bit, one bank per context & configuration registers, set before the run: table IDs, parameters, constants \\
 \bottomrule
 \end{tabularx}
 \end{center}
@@ -362,17 +379,32 @@ halves, written \texttt{CRn.L} (low) and \texttt{CRn.H} (high). Two kinds of
 operand always name a half:
 
 \begin{itemize}
-\item a \textbf{DS} (data structure) half gives the vector's shape: how many
-  of the 128 elements are valid, and how they are partitioned. By convention
+\item a \textbf{DS} (data structure) half gives the vector's shape: the 128
+  elements form 1, 2, 4 or 8 equal partitions, of which the first
+  \texttt{valid\_partitions} are active and, in each, the first
+  \texttt{valid\_elements}; \texttt{mask\_type} is the pad value written into the
+  rest ($0$, $+\infty$, $-\infty$ or NaN). By convention
   \texttt{CR15.L} holds it; at reset it names all 128 elements.
 \item a \textbf{QF} (quantization format) half names the NX8 type the elements
-  are read or written in. FP32 ignores it. Kernels bind it to a CR of their
+  are read or written in: \texttt{dynamic}, \texttt{sign}, the exponent width
+  (\texttt{e1}--\texttt{e7}) and the element width (1--8 bits). FP32 ignores it. Kernels bind it to a CR of their
   own (\texttt{CR14.L} in the examples below).
 \end{itemize}
 
 A bare \texttt{CR15} where a DS or QF half is expected is an assembler error.
 The \doc{reference/isa/configuration-registers}{Configuration registers} page
 gives the bit layout of each half.
+
+\begin{note}
+\textbf{At kernel start} \texttt{R\_MASK} is all ones and nothing else is
+defined: the LRs, \texttt{R0}, \texttt{R1}, \texttt{R\_CYCLIC}, the
+accumulator and the rest hold whatever the previous kernel left. The harness
+fills them with seeded random bytes (NaNs and infinities included) before every
+run, so a program that reads a register it never wrote fails its own tests. Set
+every LR the program reads, as the loops below do with \texttt{SET}. A kernel
+that needs the \texttt{R\_MASK} the previous kernel left declares
+\texttt{keeps\_mask = true} in \texttt{[kernel]}.
+\end{note}
 
 \subsection{Instruction words and slots}
 
@@ -389,7 +421,7 @@ Slot & Does & Instructions \\
 \midrule
 \texttt{load} & a memory row into \texttt{R0}, \texttt{R1}, \texttt{R\_CYCLIC} or \texttt{R\_MASK} & \texttt{LD.MULT}, \texttt{LD.MULT.CYCLIC}, \texttt{LD.MASK} \\
 \texttt{mult} & 128-lane multiply into \texttt{MULT\_RES} & \texttt{MULT.VE}, \texttt{MULT.EE}, \texttt{MULT.RC.VV}, \texttt{MULT.RC.VE}, \texttt{MULT.RC.VS} \\
-\texttt{acc} & \texttt{MULT\_RES} into \texttt{R\_ACC}: add, subtract, max; across lanes (\texttt{AGG}); decimate, scatter & \texttt{ACC.ADD}, \texttt{ACC.SUB}, \texttt{ACC.MAX} (each also \texttt{.FIRST}); \texttt{AGG.SUM}, \texttt{AGG.MAX} (also \texttt{.FIRST}); \texttt{ACC.STRIDE}, \texttt{ACC.RESHAPE} \\
+\texttt{acc} & \texttt{MULT\_RES} into \texttt{R\_ACC}: add, subtract, max; across lanes (\texttt{AGG}); strided and reshaped writes & \texttt{ACC.ADD}, \texttt{ACC.SUB}, \texttt{ACC.MAX} (each also \texttt{.FIRST}); \texttt{AGG.SUM}, \texttt{AGG.MAX} (also \texttt{.FIRST}); \texttt{ACC.STRIDE}, \texttt{ACC.RESHAPE} \\
 \texttt{aaq} & activates \texttt{R\_ACC}, quantizes it and stores the row; loads the LUT & \texttt{ACTIVATE.QUANTIZE}, \texttt{LD.LUT} \\
 \texttt{aaq\_exact} & emulator only, FP32 mode only: exact activation, stores an FP32 row & \texttt{ACTIVATE.EXACT} \\
 \texttt{lr} (three) & LR arithmetic: addresses, counters & \texttt{SET}, \texttt{ADD}, \texttt{SUB}, \texttt{INC}, \texttt{DEC}, \texttt{INC.MODP2}, \texttt{ADDB}, \texttt{ADDBI} \\
@@ -400,7 +432,9 @@ Slot & Does & Instructions \\
 \end{center}
 
 A \texttt{.FIRST} variant starts a new sum (or max) instead of adding to the
-previous one. Empty slots are filled with \texttt{NOP}.
+previous one. Empty slots are filled with \texttt{NOP}. \texttt{LD.LUT} and
+the \texttt{load} slot cannot share a word, and \texttt{HALT} is the last word
+of a kernel (its other slots still execute).
 The \doc{reference/isa/instructions}{Instruction Reference} documents every
 instruction, and \doc{reference/isa/assembly-syntax}{Assembly Syntax} the
 full syntax.
@@ -409,9 +443,10 @@ full syntax.
 \subsection{Multiplies and stores}
 
 Every \texttt{MULT} instruction ends with a DS half and a QF half. This one
-multiplies \texttt{R0}, from element \texttt{LR0}, by the constant in
-\texttt{CR3}, with mask slot 0 and the mask shift in \texttt{LR2}; the elements of
-\texttt{R0} are decoded with the QF half \texttt{CR14.L}:
+multiplies \texttt{R0} (the LR in the first operand holds 0 for \texttt{R0}, 128
+for \texttt{R1}) by the constant in \texttt{CR3}, with mask slot 0 and the mask
+shift ($-3$ to $+3$ elements) in \texttt{LR2}; the elements of \texttt{R0} are
+decoded with the QF half \texttt{CR14.L}:
 
 \begin{pycode}
     MULT.VE LR0 CR3 0 LR2 CR15.L CR14.L ;;
@@ -421,17 +456,17 @@ The AAQ stage stores its own result; no register holds it in between
 (\doc{reference/isa/activate-quantize}{ACTIVATE.QUANTIZE, ACTIVATE.EXACT and LD.LUT}):
 
 \begin{pycode}
-    ACTIVATE.QUANTIZE relu CR15.L CR14.L CR2 LR1 ;; # relu, quantize, store row CR2+LR1
+    ACTIVATE.QUANTIZE relu CR15.L CR14.L CR2 LR1 ;; # relu, quantize, store row LR1 of table CR2
     ACTIVATE.EXACT silu CR15.L CR3 LR1 ;;           # FP32 mode only: exact silu, store
-    LD.LUT 0 CR4 LR0 ;;                             # LUT segment 0 <- row CR4+LR0
+    LD.LUT 0 CR4 LR0 ;;                             # LUT segment 0 <- row LR0 of table CR4
 \end{pycode}
 
 \begin{itemize}
 \item \texttt{ACTIVATE.QUANTIZE activation\_fn ds qf table\_id table\_offset}
   applies \texttt{identity}, \texttt{relu}, \texttt{relu6},
   \texttt{reciprocal}, \texttt{rsqrt}, \texttt{exp2} or \texttt{generic} to
-  the valid elements of \texttt{R\_ACC}, and stores the row at
-  \texttt{CR[table\_id] + LR[table\_offset]}. In NX8 it quantizes the row to
+  the valid elements of \texttt{R\_ACC}, and stores it as
+  row \texttt{LR[table\_offset]} of table \texttt{CR[table\_id]}. In NX8 it quantizes the row to
   the QF half and stores 128 bytes and the row's metadata; in FP32 it stores
   the 128 FP32 values (512 bytes). Invalid elements are written as 0.
 \item \texttt{ACTIVATE.EXACT activation\_fn ds table\_id table\_offset} is
@@ -450,10 +485,10 @@ The loop of the \texttt{identity} kernel, which copies rows:
 
 \begin{pycode}
 row_loop:
-    LD.MULT R0 LR1 CR2 ;;                       # load:      row CR2+LR1 -> R0
+    LD.MULT R0 LR1 CR2 ;;                       # load:      row LR1 of table CR2 -> R0
     MULT.VE LR0 CR1 0 LR0 CR15.L CR14.L ;       # mult:      R0 x 1.0
     ACC.ADD.FIRST ;;                            # acc:       R_ACC = MULT_RES
-    ACTIVATE.EXACT identity CR15.L CR3 LR1 ;;   # aaq_exact: store R_ACC at row CR3+LR1
+    ACTIVATE.EXACT identity CR15.L CR3 LR1 ;;   # aaq_exact: store R_ACC at row LR1 of table CR3
     ADD LR1 LR1 CR1 ;;                          # lr:        next row
     BLT.S LR1 CR4 row_loop ;;                   # cond:      loop while LR1 < CR4
 \end{pycode}
@@ -515,10 +550,9 @@ share the store's word, or the store would see the stepped row.
 Tool & Why \\
 \midrule
 Linux or WSL2 & the build runs on Linux; on Windows use WSL2 with Ubuntu \\
-Bazelisk & installs and runs the right Bazel version; provides the \texttt{bazel} command \\
+Bazelisk & installs and runs the right Bazel version (\texttt{.bazelversion}); provides the \texttt{bazel} command \\
 Git & to get the code \\
-C/C++ compiler (\texttt{gcc}) & Bazel uses it for native build steps \\
-Python 3.10 or newer & used by the build tooling; Bazel brings its own Python for the emulator \\
+Curl & downloads Bazelisk \\
 VS Code (optional) & with the IPU assembly extension (section~\ref{sec:vscode}): syntax colouring and error squiggles \\
 \bottomrule
 \end{tabularx}
@@ -539,40 +573,41 @@ there are much slower.
 
 \subsection{Linux dependencies}
 
+The repository has no C or C++ code, so no compiler is needed, and Bazel
+installs Python and every package itself. Install Git and curl, then clone;
+\texttt{tools/bootstrap.sh} installs Bazelisk as \texttt{bazel}, at the version
+and checksum the CI uses:
+
 \begin{termcmd}
 $ sudo apt-get update
-$ sudo apt-get install -y build-essential git curl python3
-\end{termcmd}
-
-Bazelisk is a single file. Download it as \texttt{bazel}:
-
-\begin{termcmd}
-$ sudo curl -L -o /usr/local/bin/bazel \
-    https://github.com/bazelbuild/bazelisk/releases/latest/download/bazelisk-linux-amd64
-$ sudo chmod +x /usr/local/bin/bazel
-\end{termcmd}
-
-(On macOS: \texttt{brew install bazelisk}.)
-
-\needspace{0.45\textheight}
-\subsection{Verify the tools}
-
-\needspace{11.2cm}
-\begin{termcmd}
-$ bazel --version
-$ git --version
-$ python3 --version
-$ gcc --version | head -1
-$ grep PRETTY_NAME /etc/os-release
-\end{termcmd}
-
-\terminal[0.5]{install_versions.png}{Tool versions (Ubuntu 24.04 under WSL2).}
-
-\subsection{Clone and run the first test}
-
-\begin{termcmd}
+$ sudo apt-get install -y git curl
 $ git clone https://github.com/rechefe/ipu-emulator.git
 $ cd ipu-emulator
+$ ./tools/bootstrap.sh
+\end{termcmd}
+
+The script installs into \texttt{/usr/local/bin}, or into
+\texttt{\textasciitilde/.local/bin} when that is not writable (add it to
+\texttt{PATH}). On macOS the script is not supported: use
+\texttt{brew install bazelisk}.
+
+\needspace{5cm}
+\subsection{Verify the tools}
+
+The first \texttt{bazel} call downloads the Bazel version the repository pins:
+
+\begin{termcmdtop}
+$ bazel --version
+$ git --version
+\end{termcmdtop}
+\begin{termout}
+bazel 8.3.0
+git version 2.43.0
+\end{termout}
+
+\subsection{Run the first test}
+
+\begin{termcmd}
 $ bazel test //kernels/reshape/identity
 \end{termcmd}
 
@@ -581,7 +616,7 @@ takes a few minutes; later builds reuse them. The \texttt{identity} kernel
 copies a matrix; its test runs each of its cases and checks the copy:
 
 \begin{termout}
-//kernels/reshape/identity:identity                                      PASSED in 4.3s
+//kernels/reshape/identity:identity                                      PASSED in 4.5s
     PASSED  ...test_case[default-fp32] (2.8s)
     PASSED  ...test_case[single_row-fp32] (0.0s)
 Test cases: finished with 2 passing, 0 skipped and 0 failing out of 2 test cases
@@ -664,10 +699,12 @@ residual_add/
 
 \texttt{kernel.toml} says everything the harness needs: which tensors the
 kernel reads and writes and their shapes, which configuration register holds each
-region and parameter (\texttt{[abi]}), the reference and its tolerance
+region's table ID and each parameter (\texttt{[abi]}), the reference and its tolerance
 (\texttt{[golden]}), and the named cases. The harness places the tensors in
-XMEM, writes them and the registers, runs the program and compares each output
-with the reference. A family can also hold one \emph{template} program with
+XMEM as tables, writes them and the registers, runs the program and compares each output
+with the reference. An optional \texttt{[tables]} section declares how the
+program walks each region, and \texttt{--tables} (section~\ref{sec:args})
+checks the run against it. A family can also hold one \emph{template} program with
 several \emph{entries} in its \texttt{registry.toml}, one per shape (the
 matmuls, for example); an entry is a kernel like any other.
 Section~\ref{sec:newkernel} builds a complete kernel, file by file.
@@ -888,6 +925,8 @@ options:
   --alias-report ALIAS_REPORT
                         write the alias profile as JSON instead (implies
                         profiling; with --format all, PATH.<format>.json each)
+  --tables              print each XMEM table the run used and the findings
+                        against [tables]
 \end{termout}
 
 \subsection{Problem size}
@@ -916,6 +955,23 @@ $ python3 -c "import numpy; print(numpy.load('out/y.npy').shape)"
 \begin{termout}
 depthwise_conv_universal/c16_32/fp32: PASS  cycles=1277  MAC util=86.5%  y: max|err|=4.76837e-07 (FP32_ORDER)
 (16, 32, 32)
+\end{termout}
+
+\needspace{5cm}
+\subsection{Tables}
+
+\texttt{--tables} prints each XMEM table the run used: the CR that names it,
+its table ID, its rows in XMEM, and how the program walked it. Here the
+\texttt{identity} kernel reads \texttt{x} (CR2, table 0) and writes \texttt{y}
+(CR3, table 1), three rows each:
+
+\begin{termcmdtop}
+$ bazel run //kernels/reshape/identity -- --tables
+\end{termcmdtop}
+\begin{termout}
+identity/default/fp32: PASS  cycles=17  MAC util=0.0%  y: max|err|=0 (EXACT)
+x: CR2 (table 0) rows 0+3  reads=3 writes=0 rows 0..2 repetitions=1 jump_back=0
+y: CR3 (table 1) rows 3+3  reads=0 writes=3 rows 0..2 repetitions=1 jump_back=0
 \end{termout}
 
 \subsection{Errors}
@@ -1129,8 +1185,10 @@ that use \texttt{LR3} refresh immediately.
 \texttt{row|byte BASE OFFSET COUNT FORMAT}, where \texttt{BASE} and
 \texttt{OFFSET} may be registers and \texttt{COUNT} is in bytes. The editor
 starts with the current tab's request. Clear it and type
-\texttt{row cr4 0 512 f32} --- one row (512 bytes) from the row in \texttt{CR4},
-the output of \texttt{residual\_add} --- then press \texttt{Enter}:
+\texttt{row cr4 0 512 f32} --- one row (512 bytes) from the table whose ID is
+in \texttt{CR4}, the output of \texttt{residual\_add} --- then press
+\texttt{Enter}. A run binds its tables, so a CR base reads as the table's first
+row (an immediate base is a plain row):
 
 \screenshot{dbg_f2_added.png}{A new tab shows the output
 row as FP32, at byte address \texttt{0x00100000} (row 2048). The tab keeps its
@@ -1376,12 +1434,13 @@ row_loop:
 \begin{itemize}
 \item \texttt{\{\{ cr.x \}\}} --- the configuration register \texttt{kernel.toml}'s
   \texttt{[abi]} binds to \texttt{x} (here \texttt{CR2}); the harness writes
-  the region's first row into it. \texttt{\{\{ cr.qf \}\}.L} is the low half
-  of the register that holds the case's QF (here \texttt{CR14.L}).
+  the table ID of \texttt{x} into it. The program never reads it as a number:
+  the row within the table comes from an LR. \texttt{\{\{ cr.qf \}\}.L} is the
+  low half of the register that holds the case's QF (here \texttt{CR14.L}).
 \item \texttt{SET LR0 CR0 ; SET LR1 CR0 ;;} --- one word, two \texttt{LR}
   slots: both start at 0.
-\item \texttt{LD.MULT R0 LR1 \{\{ cr.x \}\} ;;} --- load input row
-  \texttt{LR1} (and, in NX8, its metadata) into \texttt{R0}.
+\item \texttt{LD.MULT R0 LR1 \{\{ cr.x \}\} ;;} --- load row \texttt{LR1} of
+  table \texttt{x} (and, in NX8, its metadata) into \texttt{R0}.
 \item \texttt{MULT.VE LR0 CR1 0 LR0 CR15.L \{\{ cr.qf \}\}.L ; ACC.ADD.FIRST ;;}
   --- multiply \texttt{R0} by \texttt{CR1} (= 1.0), with mask slot 0, no mask
   shift, the DS half \texttt{CR15.L} (all 128 elements) and the QF half the
@@ -1389,8 +1448,8 @@ row_loop:
 \item \texttt{MULT.VE ... ; ACC.ADD ;;} --- the same again, added on top:
   \texttt{R\_ACC} = $x + x = 2x$.
 \item \texttt{ACTIVATE.QUANTIZE identity CR15.L \{\{ cr.qf \}\}.L \{\{ cr.y \}\} LR1 ;;}
-  --- pass \texttt{R\_ACC} through unchanged and store it at output row
-  \texttt{LR1}: quantized to the case's QF, with the row's metadata, in NX8;
+  --- pass \texttt{R\_ACC} through unchanged and store it as row
+  \texttt{LR1} of table \texttt{y}: quantized to the case's QF, with the row's metadata, in NX8;
   as 128 FP32 values in FP32.
 \item \texttt{ADD ... ;; BLT.S LR1 \{\{ cr.rows \}\} row\_loop ;;} --- next
   row, loop while \texttt{LR1} is below the row count; \texttt{HALT ;;} halts.
@@ -1440,7 +1499,8 @@ parameters and their domains; a query outside them is refused.
 terms of the parameters; the harness places them in XMEM, in NX8 each row with
 its metadata. \texttt{[derived]} computes values from the case:
 \texttt{case\_qf} is the QF half of the case's variant (0 in FP32).
-\texttt{[abi]} names the configuration register of each region, parameter and
+\texttt{[abi]} names the configuration register of each region (it holds the
+region's table ID, and a region has exactly one) and of each parameter and
 derived value. \texttt{[golden]} names the reference and the tolerance each
 variant is held to (\texttt{nx8} covers every NX8 type). Each
 \texttt{[cases.<name>]} is a set of values; the inputs come from the
@@ -1599,6 +1659,7 @@ Below, \texttt{<kernel>} stands for a kernel's target,
 \texttt{... -- --list-cases}\par
 \texttt{... -- --case <name> --format e4}\par
 \texttt{... -- --output out}\par
+\texttt{... -- --tables}\par
 \texttt{... -- --max-cycles N}\par
 
 \medskip\textbf{\sffamily Test}\par
@@ -1663,7 +1724,7 @@ Below, \texttt{<kernel>} stands for a kernel's target,
 \medskip\textbf{\sffamily Registers}\par
 \begin{tabular}{@{}ll@{}}
 \texttt{CR0} = 0, \texttt{CR1} = 1 & fixed \\
-\texttt{CR2}, \ldots & set from \texttt{[abi]} \\
+\texttt{CR2}, \ldots & table IDs, parameters: \texttt{[abi]} \\
 \texttt{CRn.L}, \texttt{CRn.H} & 16-bit halves: DS, QF \\
 \texttt{CR15.L} & DS: all 128 elements \\
 \texttt{LR0}--\texttt{LR15} & the program's counters \\
