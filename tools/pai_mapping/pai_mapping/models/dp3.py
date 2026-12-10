@@ -93,6 +93,8 @@ def _encoder(m: Model) -> None:
     m.add("maxpool_points 256 channels, 2 frames", "maxpool_points", 1, pool(256, 2, 512))
     gemv = cycles_of("linear", "gemv_act")
     m.add("final_projection 256->64 (batch 2)", "gemv_act", 1, gemv(2, 256, 64, 0, 0), 2 * 256 * 64)
+    ln = cycles_of("normalize", "layernorm_rows")
+    m.add("final_projection LayerNorm(64) (batch 2)", "layernorm_rows", 1, ln(2, 64))
     m.add("state_mlp 24->64 relu (batch 2)", "gemv_act", 1, gemv(2, 24, 64, 0, 1), 2 * 24 * 64)
     m.add("state_mlp 64->64 (batch 2)", "gemv_act", 1, gemv(2, 64, 64, 0, 0), 2 * 64 * 64)
 

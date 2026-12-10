@@ -27,7 +27,7 @@ PINNED = {
     ("dino_wm", None): 5_929_677_799_840,
     ("dino_wm", "noskip"): 6_527_217_769_840,
     ("dino_wm", "encode"): 51_154_880,
-    ("dp3", None): 71_342_339,
+    ("dp3", None): 71_342_367,
     ("dreamerv3", None): 5_572_435,
     ("dreamerv3", "acting_strided"): 1_744_386,
     ("dreamerv3", "acting_2023"): 1_510_762,

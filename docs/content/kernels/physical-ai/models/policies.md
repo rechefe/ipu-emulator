@@ -36,7 +36,7 @@ comparison is against the MACs that touch real data, the "real-tap SOL".
 | **Inference (10 steps + encoder)** | 11,787 M | 92,083,800 | 71,314,949 | 129.1% | 98.9% |
 
 The table is from the earlier mapping script. `python -m pai_mapping dp3` gives
-71,342,339 cycles (98.8% real-tap): `conv1d_tm`'s current formula is 27 k cycles higher.
+71,342,367 cycles (98.8% real-tap): `conv1d_tm`'s current formula is 27 k cycles higher.
 
 The GroupNorm + Mish (+ FiLM) cost is 10,401 cycles a step, 0.15 percent of
 the step. The only shapes it takes from an estimate are `(512, 8)` and

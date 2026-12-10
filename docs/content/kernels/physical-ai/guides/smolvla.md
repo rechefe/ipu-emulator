@@ -263,8 +263,8 @@ cycles of SmolVLA on the emulator. What runs on the emulator are small
 chains whose structure is SmolVLA's, with each step held to its kernel's
 formula and the end result held to torch in float64. Run one with
 `python -m pytest -p no:cacheprovider -q <file>` from `kernels/`, with the
-kernel test paths on `PYTHONPATH`; the four chain files below took 291 s
-together.
+kernel test paths on `PYTHONPATH`; the chain files below took 291 s
+together (the layer chain adds about a minute).
 
 | Test | Runs | Proves |
 |---|---|---|
@@ -272,11 +272,12 @@ together.
 | `kernels/attention/test_kv_cache_chain.py` | `gemm_tm` `cm_out` writes the prefix K / V, `gemm_tm` `cache_write` appends 10 keys, `rope` rotates the whole cache, then the attention triple with a causal mask | the append-in-place path of section 3, with the prefix columns bit-unchanged; its 10 steps total 10,884 cycles at the small shape |
 | `kernels/linear/gemm_tm/test_kv_cache.py` | the cache region across steps at SmolVLA's key geometry (241 prefix, 50 appended, 291 keys) | each step overwrites the previous step's keys and no others |
 | `kernels/linear/gemm_tm/test_gemm_tm.py` | every SmolVLA linear at its real token count (the `SMOLVLA` table) | each runs near SOL; formulas equal emulator cycles on the small cases |
+| `kernels/attention/test_smolvla_layer_chain.py` | One whole layer, `layernorm_rows` or `rmsnorm_rows` through the MLP, at reduced shapes (3 heads, width 192, 20 to 24 tokens): the SigLIP layer (LayerNorm, q / k / v with bias, `cm_out` K and V, scores, softmax, P V, `out_proj` with the layer input as seed, LayerNorm, `fc1` with `gelu_tanh`, `fc2` with the residual) and the VLM layer (RMSNorm with `weight = false` and the weight folded into the GEMMs, RoPE on q and on channel-major K, 3 query heads over 1 KV head with a padded-key mask, `o_proj` + residual, RMSNorm, the interleaved gate\|up GEMM, the `gated` down GEMM + residual) | each step's output stays in XMEM as the next step's input (no host copy but the weights, masks and `cos` / `sin`); the layer output matches torch in float64 (max error 3.5e-6 SigLIP, 2.8e-6 VLM); every step's cycles equal its kernel's `expected_cycles` (SigLIP 65,326 in all, VLM 39,167), so the per-step formulas of section 3 hold back to back, with each step reading the previous one's layout |
 | `kernels/attention/test_gqa_chain.py` | the older channel-major chain `gqa_scores`, softmax, `gqa_attn_v` | the alternative mapping, kept for comparison |
 
-What these do **not** prove: a whole SmolVLA layer on the emulator (no test
-chains `layernorm_rows` or `rmsnorm_rows` into `gemm_tm` into attention into
-the MLP), the weight streaming (the totals assume it is free), the host work
+What these do **not** prove: a whole layer at the real shapes (the layer chain
+runs the same steps at reduced ones, and the action-expert layer with its KV-cache
+append is the separate `test_kv_cache_chain.py`, not one chain with the MLP), the weight streaming (the totals assume it is free), the host work
 (im2col, the pixel shuffle, masks, `cos` / `sin`, the timestep embedding) or
 the model's accuracy end to end. One detail: the mapping prices cross-attention
 unmasked (96,511 cycles of scores), the chain test's table masked (98,019). The totals rest on the formulas, which each

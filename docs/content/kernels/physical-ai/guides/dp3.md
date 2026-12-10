@@ -69,7 +69,7 @@ words an output row, and the host pre-centres the weights so the LayerNorm needs
 mean pass. `maxpool_points` writes its result features-in-lanes, the layout
 `gemv_act` reads, so the pool feeds `final_projection` directly. The projection's
 LayerNorm(64) is `layernorm_rows` (28 cycles at batch 2; see
-[section 6](#6-what-the-chain-tests-prove)); the package does not price it.
+[section 6](#6-what-the-chain-tests-prove)); the package prices it as its own row.
 
 ### 3.2 One `ConditionalResidualBlock1D`
 
@@ -191,14 +191,15 @@ From the package, over the whole run:
 | `gemv_act` | 882,439 | 1.2% |
 | `pointnet_layer` + `maxpool_points` | 350,840 | 0.5% |
 | `groupnorm_mish_tm` | 120,930 | 0.17% |
-| total | 71,342,339 | |
+| `layernorm_rows` | 28 | 0.00004% |
+| total | 71,342,367 | |
 
 ## 4. Why DP3 shows 129 percent of the standard SOL
 
 SOL (speed of light) is the multiply-accumulates divided by 128, the MACs one MULT word does a
 cycle. For DP3 the package counts a convolution's MACs over the **zero-padded** input,
 `cin * cout * k * t_out`, the standard count a framework reports. That is 11.79 G MAC, **92,083,800**
-SOL cycles. The run takes **71,342,339** cycles, so the utilization is **129.1 percent**: more than 100
+SOL cycles. The run takes **71,342,367** cycles, so the utilization is **129.1 percent**: more than 100
 because the time-major kernels clip the taps that read padding, and never spend a
 MULT on them (`conv1d_tm` above: 74 taps, not 80).
 
@@ -215,7 +216,7 @@ So the 142 percent of the convolutions at `T` 4 (the 2048-channel blocks) is
 `1 / 0.7` of a kernel that is at the LOAD floor. The **real-tap SOL** is the MACs over the real taps
 only (the padding and the `conv_transpose1d_tm` edge taps removed): 9,025.6 M MAC,
 **70,512,120** cycles. Our cycles against that are **98.8 percent**
-(70,512,120 / 71,342,339 = 98.84). That is the honest figure: the kernels are within
+(70,512,120 / 71,342,367 = 98.84). That is the honest figure: the kernels are within
 about 1.2 percent of the minimum work for the data that is really there.
 
 The real-tap SOL is not a column of the package's output. It was computed for this
@@ -282,8 +283,8 @@ GN_NEAREST = {(512, 8): (1024, 8), (1024, 4): (1024, 8)}
 
 Eight of the GroupNorm rows are [E] (the two blocks and two norms of each of `up0` and `up1`).
 They are 37,320 cycles, 0.05 percent of the model. The `GN` table is the only hand-written cost in the
-file; the other costs are kernel formulas. The encoder's `layernorm_rows` and the
-residual adds are not in the mapping.
+file; the other costs are kernel formulas. The residual adds (267 cycles a block
+in the chain test) are not in the mapping.
 
 ### Run it
 
@@ -291,7 +292,7 @@ With Bazel (from the repository root):
 
 ```bash
 bazel run //tools/pai_mapping:pai_mapping_bin -- dp3
-bazel test //tools/pai_mapping:test_totals       # every total pinned, DP3's 71,342,339 included
+bazel test //tools/pai_mapping:test_totals       # every total pinned, DP3's 71,342,367 included
 ```
 
 Without Bazel, with the repository's source directories on `PYTHONPATH` (the list is
@@ -307,14 +308,14 @@ The output is one row a layer, then the totals. The last lines, as printed:
 ```text
 | UNet denoising steps (x1 | final 1x1 512->26 | conv1d_tm | 10 | 8,357 | 83,570 | 20% |
 
-71,342,339 cycles = 71.3 M, 14.02 runs/s at 1 GHz, SOL 92,083,800 cycles, utilization 129.1% (11.79 GMAC)
+71,342,367 cycles = 71.3 M, 14.02 runs/s at 1 GHz, SOL 92,083,800 cycles, utilization 129.1% (11.79 GMAC)
 Obs encoder (once) 0.4 M (0%, 94% SOL); UNet denoising steps (x10) 71.0 M (100%, 129% SOL)
 ```
 
 (The stage name is cut to 24 characters in the table.) The cost table on the
 [policies page](../models/policies.md#dp3) gives 71,314,949 as the total: it is from the
 earlier script. The package now prices `conv1d_tm` on its current formula, which is
-about 27 k cycles higher over a run, and gives **71,342,339**; both round to 71.3 M.
+about 27 k cycles higher over a run, and gives **71,342,367**; both round to 71.3 M.
 
 ### Add a model
 
@@ -330,30 +331,32 @@ first (section 2), then the kernels from the [catalogue](../kernels.md) (or
 
 The mapping adds up kernel formulas. A **chain test** runs consecutive kernels on the
 emulator, each one's output rows in XMEM being the next one's input, and compares the
-end result with the torch module. Two cover DP3, both plain pytest tests (the first takes about two minutes):
+end result with the torch module. Three cover DP3, all plain pytest tests (the first takes about two minutes, the third about three):
 
 | Test | Chain | What it proves |
 |---|---|---|
 | `kernels/linear/test_pointnet_chain.py` | `pointnet_layer` x 3, then `maxpool_points`, on 2 frames of 512 points and of 100 | The encoder's output matches `PointNetEncoderXYZ` in float64 (rtol 1e-4); each layer's `y` is the next one's `x` with no host copy; the pool never reads the padding lanes. Measured cycles per step: **4,359, 71,135, 273,279, 2,067**, total **350,840**. |
 | `kernels/normalize/test_layernorm_rows_chain.py` | `gemv_act`, then `layernorm_rows` | `final_projection` (Linear 256 to 64 + LayerNorm, batch 2) matches torch; a `gemv_act` output is `layernorm_rows`' input in place. Measured: `gemv_act` **536**, `layernorm_rows` **28**. |
+| `kernels/convolutions/test_dp3_block_chain.py` | The FiLM encoder (`gemv_act`, Mish on its input), `conv1d_tm` (k5), `groupnorm_mish_tm` with FiLM, `conv1d_tm`, `groupnorm_mish_tm`, then the residual, at 512 channels and T = 16; also the first block, 26 to 512, with its 1x1 residual `conv1d_tm` | A whole `ConditionalResidualBlock1D` matches torch in float64 (rtol 2e-4, max error 8e-6 and 1.1e-5); the encoder's `y` is `groupnorm_mish_tm`'s `scale` and `bias` in place and each convolution's `y` is the next norm's `x`. Measured cycles per step: **3,120, 152,985, 512, 152,985, 377** (the 26 to 512 block: 8,240 for the first convolution, 1,972 for the 1x1 residual), each equal to the formula and to the rows of section 3.2; the residual add (`residual_add_rows`, not priced in the mapping) takes 267. |
 
 The four encoder step counts of the first test are the same numbers the package prints
 for those rows (4,359, 71,135, 273,279, 2,067, and 536 for the projection), so for the encoder the
 formula total and the chained emulator run **agree exactly**: the 0.5 percent of
 the model the chain covers is measured, not estimated. The chain's 350,840 cycles is
-the package's 4,359 + 71,135 + 273,279 + 2,067; the package's encoder stage, 351,589,
-adds the three `gemv_act` rows (536 + 67 + 146) and leaves out the 28 cycles of
-`layernorm_rows`.
+the package's 4,359 + 71,135 + 273,279 + 2,067; the package's encoder stage, 351,617,
+adds the three `gemv_act` rows (536 + 67 + 146) and the 28 cycles of
+`layernorm_rows` (measured by the second test).
 
-**What no test chains.** There is no emulator chain of the UNet:
-no test runs `conv1d_tm`, `groupnorm_mish_tm` and the FiLM encoder in a row on the
-emulator, and none runs a whole `ConditionalResidualBlock1D`. Each of them is checked on its
-own, against the formula (`conv1d_tm`, `conv_transpose1d_tm`, `gemv_act` and
-`groupnorm_mish_tm`'s DP3 shapes, see section 3), so the 99.5 percent of the cycles in the UNet
-is **formula, per kernel, pinned to the emulator; the hand-over between kernels
-(the shared row layout of section 2) is stated in the kernel documentation and not
-run as a chain**. The crossing from the point encoder to the UNet is on the host and is
-not costed.
+**What no test chains.** The third test runs one block (two resolutions of it, 512 and
+26 input channels), not the whole UNet: the downsample, the skip concatenations, the
+`conv_transpose1d_tm` upsample and the mid blocks at 1024 and 2048 channels run only
+against their own formulas (`conv1d_tm`, `conv_transpose1d_tm`, `gemv_act` and
+`groupnorm_mish_tm`'s DP3 shapes, see section 3). The block's hand-over (the shared row
+layout of section 2) is run; between blocks it is the same layout. The crossing from the
+point encoder to the UNet is on the host and is not costed. One bookkeeping detail of the
+chain test: `groupnorm_mish_tm` names its row-major layout (`gn_rows`, `gn_vec`) as a pack, which at
+`w64 = 0` is the default layout `conv1d_tm` and `gemv_act` write, so the test re-labels
+the resident rows (no copy).
 
 ## Where to go next
 
