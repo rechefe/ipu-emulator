@@ -20,10 +20,8 @@ work (im2col, embeddings, masks, the scheduler's coefficients) is not counted.
 One inference is at 1 GHz, FP32. The default test tier runs small cases; the
 full shapes sit in the nightly tier and each kernel's `[benchmark]`. The
 per-layer derivations are the `tools/pai_mapping` package
-(`python -m pai_mapping <id>`). It has 8 models so far (BEVFormer-tiny,
-PointPillars, Cosmos, SAM 2, YOLOv8n, RT-DETR-R18, Depth Anything V2-S,
-DreamerV3; `--list` prints them); the other figures come from the earlier
-mapping scripts and are being ported.
+(`python -m pai_mapping <id>`). Every model below is there (`--list` prints the ids and
+variants), and `tools/pai_mapping/test_totals.py` pins each figure.
 
 **[M]** marks a config or control rate taken from memory and not verified;
 **[E]** an estimate no kernel pins.
@@ -44,28 +42,28 @@ mapping, are on the model pages.
 | SmolVLA (action chunk of 50) | 3,299 M | 98.2 | 0.30 chunks/s, about 15 actions/s | no, weights streamed | [SmolVLA](models/vla.md#smolvla) |
 | pi0 | 17,316 M | 98.8 | 0.058 inf/s, 2.9 actions/s | no, weights streamed | [pi0, pi0.5 and pi0-FAST](models/vla.md#pi0-pi05-and-pi0-fast) |
 | pi0.5 | 19,847 M | 98.9 | 0.05 inf/s, 2.5 actions/s | no, weights streamed | [pi0, pi0.5 and pi0-FAST](models/vla.md#pi0-pi05-and-pi0-fast) |
-| OpenVLA-7B | 16,672 M (OFT 1 image 19,146 M, 2 images 34,347 M) | 98.2 (OFT 98.9, 98.8) | 0.060 inf/s = 0.42 actions/s; OFT 2.9 / 1.6 actions/s | no, 27 GB of weights | [OpenVLA, OFT, MiniVLA and SpatialVLA](models/vla.md#openvla-oft-minivla-and-spatialvla) |
+| OpenVLA-7B | 16,613 M (OFT 1 image 19,145 M, 2 images 34,345 M) | 98.6 (OFT 98.9, 98.9) | 0.060 inf/s = 0.42 actions/s; OFT 2.9 / 1.6 actions/s | no, 27 GB of weights | [OpenVLA, OFT, MiniVLA and SpatialVLA](models/vla.md#openvla-oft-minivla-and-spatialvla) |
 | GR00T N1.5 (1 camera) | 2,241 M | 98.6 | 0.45 inf/s, 7.1 actions/s | not costed (3B parameters, streamed) | [GR00T N1.5](models/vla.md#gr00t-n15) |
-| ACT (4 cameras 480x640, chunk 100) | 598.6 M (was 619.1 M) | 93.1 | 1.67 inf/s, 167 actions/s | not costed | [ACT](models/policies.md#act) |
-| Diffusion Policy (robomimic, 2 cameras) | 717.0 M (100 DDPM); 78.2 M (10 DDIM) | 98.7; 97.6 | 1.40; 12.8 inf/s | no, weights streamed | [Diffusion Policy](models/policies.md#diffusion-policy) |
+| ACT (4 cameras 480x640, chunk 100) | 585.0 M (was 619.1 M) | 95.3 | 1.71 inf/s, 171 actions/s | not costed | [ACT](models/policies.md#act) |
+| Diffusion Policy (robomimic, 2 cameras) | 716.6 M (100 DDPM); 77.8 M (10 DDIM) | 98.8; 98.0 | 1.40; 12.9 inf/s | no, weights streamed | [Diffusion Policy](models/policies.md#diffusion-policy) |
 | DP3 | 71.3 M | 98.9 (real-tap) | 14 inf/s | not costed | [DP3](models/policies.md#dp3) |
-| Octo-Base (B / cached C) | 518.6 M / 273.1 M | 97.0 | 7.7 / 14.6 actions/s against about 5 Hz **[M]** | yes, 496 of 537 MB; T5-base runs on the host | [Octo-Base](models/vla.md#octo-base) |
-| RT-1 (6 images; cached) | 137.2 M; 29.7 M (was 180.9 M; 37.0 M) | 73.1; 76.8 | 7.3 / 33.7 steps/s against 3 Hz **[M]** | yes, 163 MiB | [RT-1](models/policies.md#rt-1) |
+| Octo-Base (B / cached C) | 518.1 M / 272.5 M | 97.2 | 7.7 / 14.7 actions/s against about 5 Hz **[M]** | yes, 496 of 537 MB; T5-base runs on the host | [Octo-Base](models/vla.md#octo-base) |
+| RT-1 (6 images; cached) | 137.2 M; 29.7 M (was 180.9 M; 37.0 M) | 73.3; 77.4 | 7.3 / 33.7 steps/s against 3 Hz **[M]** | yes, 163 MiB | [RT-1](models/policies.md#rt-1) |
 | TD-MPC2 5M / 19M / 48M (one MPPI step) | 192.7 M / 632.4 M / 1,505.9 M | 96.8 / 97.9 / 98.4 | 5.2 / 1.6 / 0.66 Hz against 50 Hz (DMControl): 9.6x / 32x / 76x short | yes, 35 / 96 / 226 MiB | [TD-MPC2](models/world-models.md#td-mpc2) |
-| HPT-Large (2 cameras, config inferred **[M]**) | 43.0 M (was 44.7 M) | 92.0 | 23.2 inf/s, about 186 actions/s | yes, 276 MB | [HPT](models/vla.md#hpt) |
+| HPT-Large (2 cameras, config inferred **[M]**) | 42.9 M (was 44.7 M) | 92.3 | 23.3 inf/s, about 186 actions/s | yes, 276 MB | [HPT](models/vla.md#hpt) |
 | DreamerV3-L, acting | 5.57 M **[E]** | 94.7 | 180 steps/s | yes, 371 MiB (imagination in chunks; 10.2 G cycles a batch, 95.4%) | [DreamerV3](models/world-models.md#dreamerv3) |
-| Gato-79M (config from memory **[M]**), steady step | 33.9 M (was 41.1 M; prefill 570 M, was 697 M) | 93.6 (prefill 97.1) | 29 Hz against 10 to 20 Hz **[M]** | steady 455 MB yes; prefill only in 4 query chunks | [Gato](models/policies.md#gato) |
+| Gato-79M (config from memory **[M]**), steady step | 33.6 M (was 41.1 M; prefill 570 M, was 697 M) | 94.4 (prefill 97.1) | 30 Hz against 10 to 20 Hz **[M]** | steady 455 MB yes; prefill only in 4 query chunks | [Gato](models/policies.md#gato) |
 | PerAct (keyframe) | 4,551 M as run; about 3.4 G with the new small-`cout` conv **[E]** | 60.5 as run | 0.22 inf/s, keyframe policy (no fixed rate) | weights 159 MB; the voxel phase needs depth-slab streaming | [PerAct](models/3d-driving.md#peract) |
-| DINO-WM | encode 51.4 M; predictor 189 M a sample-step before key-tile skipping; default CEM plan 5.93 T | 93.1 encode; plan 93.3 | plan 1.65 h at 1 GHz | weights 160 MiB; CEM in groups of 5 samples (362 MiB) | [DINO-WM](models/world-models.md#dino-wm) |
-| MDT | 42.2 M (was 42.9 M) | 93.0 | 23.7 inf/s = 237 actions/s against 10 to 30 Hz **[M]** | yes, 310 MB | [MDT](models/policies.md#mdt) |
-| Mamba Policy (parameter count 36.9 M against the paper's 47.9 M, unresolved) | 5.15 M (was 5.49 M; selective scan 0.5%, `selective_scan_tm`) | 88.8 | 194 inf/s, about 776 actions/s against about 10 Hz **[M]** | yes, 141 to 183 MiB | [Mamba Policy](models/policies.md#mamba-policy) |
-| RVT-2 (both stages; host renderer not counted) | 508.8 M (9-tap softmax now pinned; gap 1.33 M to 0.24 M **[E]**) | 97.5 | 1.97 inf/s (keyframe) | yes, 376 MB | [RVT-2](models/3d-driving.md#rvt-2) |
-| NoMaD (deploy: 8 samples, 1 goal) | 8.62 M (was 10.82 M) **[E]** | 69.4 | 116 inf/s against 4 Hz **[E]** | yes, under 110 MiB | [NoMaD](models/policies.md#nomad) |
+| DINO-WM | encode 51.2 M; predictor 189 M a sample-step before key-tile skipping; default CEM plan 5.93 T | 93.5 encode; plan 93.3 | plan 1.65 h at 1 GHz | weights 160 MiB; CEM in groups of 5 samples (362 MiB) | [DINO-WM](models/world-models.md#dino-wm) |
+| MDT | 41.9 M (was 42.9 M) | 93.6 | 23.8 inf/s = 238 actions/s against 10 to 30 Hz **[M]** | yes, 310 MB | [MDT](models/policies.md#mdt) |
+| Mamba Policy (parameter count 36.9 M against the paper's 47.9 M, unresolved) | 5.16 M (was 5.49 M; selective scan 0.5%, `selective_scan_tm`) | 88.8 | 194 inf/s, about 776 actions/s against about 10 Hz **[M]** | yes, 141 to 183 MiB | [Mamba Policy](models/policies.md#mamba-policy) |
+| RVT-2 (both stages; host renderer not counted) | 507.4 M (9-tap softmax now pinned; gap 1.33 M to 0.24 M **[E]**, not in the total) | 97.8 | 1.97 inf/s (keyframe) | yes, 376 MB | [RVT-2](models/3d-driving.md#rvt-2) |
+| NoMaD (deploy: 8 samples, 1 goal) | 8.62 M (was 10.82 M) **[E]** | 69.9 | 116 inf/s against 4 Hz **[E]** | yes, under 110 MiB | [NoMaD](models/policies.md#nomad) |
 | Locomotion, batch 1 | transformer 20.4 us; MLP 1.6 to 2.3 us; GRU-256 2.8 us | 64.5; about 96; 96.5 | about 1000x the 50 Hz need | yes | [Locomotion policies](models/policies.md#locomotion-policies) |
-| VQ-BeT (one 84 px ResNet-18, GPT d512 x 8 x 11 tokens; config **[M]**) | 4.45 M | 92.9 | 225 inf/s against about 10 Hz **[M]** | yes, 45 MiB | [VQ-BeT](models/policies.md#vq-bet) |
-| RDT-1B (3 cameras x 2 frames, SigLIP so400m, 28-layer DiT, 5 steps) | 15,590 M | 98.1 | 0.064 inf/s, 4.1 actions/s against about 6 Hz | no: 6.1 GiB of weights | [RDT-1B](models/vla.md#rdt-1b) |
+| VQ-BeT (one 84 px ResNet-18, GPT d512 x 8 x 11 tokens; config **[M]**) | 4.43 M | 93.2 | 226 inf/s against about 10 Hz **[M]** | yes, 45 MiB | [VQ-BeT](models/policies.md#vq-bet) |
+| RDT-1B (3 cameras x 2 frames, SigLIP so400m, 28-layer DiT, 5 steps) | 15,592 M | 98.1 | 0.064 inf/s, 4.1 actions/s against about 6 Hz | no: 6.1 GiB of weights | [RDT-1B](models/vla.md#rdt-1b) |
 | Depth Anything V2-S (518 px; 266 px) | 478.2 M | 94.0; 93.9 | 2.1 / 10.2 fps (perception, 10 to 30 Hz) | yes, about 95 MiB weights + up to 300 MiB activations | [Depth Anything V2-S](models/perception.md#depth-anything-v2-s) |
-| 3D Diffuser Actor (4 cameras, 100 DDPM steps; config **[M]**) | 111.2 M (was 115.7 M before `conv1x1_tm_c64`; ResNet-50 trunk 81%) | 89.7 | 9.0 Hz (keyframe) | yes, 18 MiB | [3D Diffuser Actor](models/3d-driving.md#3d-diffuser-actor) |
+| 3D Diffuser Actor (4 cameras, 100 DDPM steps; config **[M]**) | 110.3 M (was 115.7 M before `conv1x1_tm_c64`; ResNet-50 trunk 81%) | 90.4 | 9.0 Hz (keyframe) | yes, 18 MiB | [3D Diffuser Actor](models/3d-driving.md#3d-diffuser-actor) |
 | V-JEPA 2-AC (one planned action: CEM 800 samples x 10 iterations; config **[M]**) | 5.35 T | 96.9 | 5,347 s an action (the GPU reference is about 16 s **[M]**) | no: 3.8 GiB encoder + 1.1 GiB predictor | [V-JEPA 2-AC](models/world-models.md#v-jepa-2-ac) |
 | SAM 2 Hiera-T video tracking (1024^2, 7 memory frames; **[M]**) | 2,959 M **[M]** | 93.5 | 0.34 fps against 10 to 30 | yes, 149 MiB weights, peak about 444 MiB untiled | [SAM 2 (Hiera-T video tracking)](models/perception.md#sam-2-hiera-t-video-tracking) |
 | YOLOv8n (640^2; **[M]**) | 38.6 M | 87.4 | 25.9 fps against 30 | yes, 12 MiB | [YOLOv8n](models/perception.md#yolov8n) |
@@ -73,7 +71,7 @@ mapping, are on the model pages.
 | BEVFormer-tiny (6 cameras 480x800, ResNet-50, BEV 50x50, 3 + 6 layers; **[M]**) | 1,835 M **[E]** | 86.4 | 0.55 fps against 12 | yes, about 123 MiB weights, peak about 404 MiB | [BEVFormer-tiny](models/3d-driving.md#bevformer-tiny) |
 | PointPillars (KITTI, 12,000 pillars x 100 points, 496x432 BEV; **[M]**) | 289 M | 94.7 (the PFN fold drops MACs the count includes) | 3.5 fps against 10 | yes, 18 MiB weights, peak about 200 MiB (PFN input streamed) | [PointPillars](models/3d-driving.md#pointpillars) |
 | Cosmos Tokenizer CV8x8x8 encoder (17 frames 256^2; **[M]**) | 2,255 M a clip **[E]** **[M]** | 98.5 | 7.5 frames/s against 30 | yes, about 349 MiB weights, peak about 421 MiB | [Cosmos Tokenizer CV8x8x8](models/world-models.md#cosmos-tokenizer-cv8x8x8) |
-| BAKU (2 cameras 128^2; **[M]**) | 9.92 M (ResNet-18 encoders 88%) | 92.3 | 101 Hz against 20 Hz | yes, about 115 MiB | [BAKU](models/policies.md#baku) |
+| BAKU (2 cameras 128^2; **[M]**) | 9.88 M (ResNet-18 encoders 88%) | 92.6 | 101 Hz against 20 Hz | yes, about 115 MiB | [BAKU](models/policies.md#baku) |
 
 ### Table notes
 

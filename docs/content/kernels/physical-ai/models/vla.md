@@ -204,7 +204,7 @@ Per-layer breakdown: `python -m pai_mapping pi0` (tools/pai_mapping)
 
 OpenVLA-7B: SigLIP and DINOv2-L vision, a Llama-2 7B prefill and decode. OFT swaps the decode for a parallel action head (1 or 2 images); MiniVLA uses Qwen2.5-0.5B. SpatialVLA (Gemma-2 2B) has no whole-model figure.
 
-- **OpenVLA-7B**: 16,672 M (OFT 1 image 19,146 M, 2 images 34,347 M) cycles a run, 98.2 (OFT 98.9, 98.8)% of SOL. Rate: 0.060 inf/s = 0.42 actions/s; OFT 2.9 / 1.6 actions/s. Fits 512 MiB: no, 27 GB of weights.
+- **OpenVLA-7B**: 16,613 M (OFT 1 image 19,145 M, 2 images 34,345 M; decode K / V appended a row at a time) cycles a run, 98.6 (OFT 98.9, 98.9)% of SOL. Rate: 0.060 inf/s = 0.42 actions/s; OFT 2.9 / 1.6 actions/s. Fits 512 MiB: no, 27 GB of weights.
 
 **Layer to kernel:**
 
@@ -222,7 +222,7 @@ Per-layer breakdown: `python -m pai_mapping openvla` (tools/pai_mapping)
 
 ## RDT-1B
 
-- **RDT-1B (3 cameras x 2 frames, SigLIP so400m, 28-layer DiT, 5 steps)**: 15,590 M (SigLIP 51%, adaptors + cross K/V over 4,374 image tokens 28%, DiT 21%) cycles a run, 98.1% of SOL. Rate: 0.064 inf/s, 4.1 actions/s against about 6 Hz. Fits 512 MiB: no: 6.1 GiB of weights (stream a 160 MiB layer at a time), cross K/V cache 0.93 GiB.
+- **RDT-1B (3 cameras x 2 frames, SigLIP so400m, 28-layer DiT, 5 steps)**: 15,592 M (SigLIP 51%, adaptors + cross K/V over 4,374 image tokens 28%, DiT 21%) cycles a run, 98.1% of SOL. Rate: 0.064 inf/s, 4.1 actions/s against about 6 Hz. Fits 512 MiB: no: 6.1 GiB of weights (stream a 160 MiB layer at a time), cross K/V cache 0.93 GiB.
 
 **Layer to kernel:**
 
@@ -253,7 +253,7 @@ Per-layer breakdown: `python -m pai_mapping gr00t` (tools/pai_mapping)
 
 ## Octo-Base
 
-- **Octo-Base (B / cached C)**: 518.6 M / 273.1 M cycles a run, 97.0% of SOL. Rate: 7.7 / 14.6 actions/s against about 5 Hz **[M]**. Fits 512 MiB: yes, 496 of 537 MB; T5-base runs on the host.
+- **Octo-Base (B / cached C)**: 518.1 M / 272.5 M cycles a run, 97.2% of SOL. Rate: 7.7 / 14.7 actions/s against about 5 Hz **[M]**. Fits 512 MiB: yes, 496 of 537 MB; T5-base runs on the host.
 
 **Layer to kernel:**
 
@@ -268,7 +268,7 @@ Per-layer breakdown: `python -m pai_mapping octo` (tools/pai_mapping)
 
 ## HPT
 
-- **HPT-Large (2 cameras, config inferred **[M]**)**: 43.0 M (was 44.7 M) cycles a run, 92.0% of SOL. Rate: 23.2 inf/s, about 186 actions/s. Fits 512 MiB: yes, 276 MB.
+- **HPT-Large (2 cameras, config inferred **[M]**)**: 42.9 M (was 44.7 M) cycles a run, 92.3% of SOL. Rate: 23.3 inf/s, about 186 actions/s. Fits 512 MiB: yes, 276 MB.
 
 **Layer to kernel:**
 

@@ -87,7 +87,7 @@ Per-layer breakdown: `python -m pai_mapping dp3` (tools/pai_mapping)
 
 ## Diffusion Policy
 
-- **Diffusion Policy (robomimic, 2 cameras)**: 717.0 M (100 DDPM); 78.2 M (10 DDIM) cycles a run, 98.7; 97.6% of SOL. Rate: 1.40; 12.8 inf/s. Fits 512 MiB: no, weights streamed.
+- **Diffusion Policy (robomimic, 2 cameras)**: 716.6 M (100 DDPM); 77.8 M (10 DDIM) cycles a run, 98.8; 98.0% of SOL. Rate: 1.40; 12.9 inf/s. Fits 512 MiB: no, weights streamed.
 
 **Layer to kernel:**
 
@@ -97,11 +97,11 @@ Per-layer breakdown: `python -m pai_mapping dp3` (tools/pai_mapping)
 
 | Model | Stage | Cycles | % of SOL |
 |---|---|--:|--:|
-| Diffusion Policy (robomimic, 2 cameras, crop 76) | ResNet-18/GN encoder per image | 1.80M | 84.8 |
+| Diffusion Policy (robomimic, 2 cameras, crop 76) | ResNet-18/GN encoder per image | 1.70M | 90.0 |
 | | ConditionalUnet1D [512, 1024, 2048], per step (incl. 12 ResBlock residual adds, DDPM update) | 7.10M | 98.8 |
-| | **total, 100 DDPM steps: 1.40 inferences/s** | **717.0M** | **98.7** |
-| | total, 10 DDIM steps: 12.8 inferences/s | 78.2M | 97.6 |
-| Diffusion Policy (Push-T, 1 camera, crop 84) | 100 steps: 1.41 inferences/s; 10 steps: 13.3 inferences/s | 710.7M; 75.1M | 98.7; 98.0 |
+| | **total, 100 DDPM steps: 1.40 inferences/s** | **716.6M** | **98.8** |
+| | total, 10 DDIM steps: 12.9 inferences/s | 77.8M | 98.0 |
+| Diffusion Policy (Push-T, 1 camera, crop 84) | 100 steps: 1.41 inferences/s; 10 steps: 13.4 inferences/s | 710.5M; 74.8M | 98.8; 98.3 |
 
 Diffusion Policy's time is the UNet (99%).
 Policy's is the UNet (99%). The ResNet-18 stem pool, layer1 GroupNorm and
@@ -122,7 +122,7 @@ Per-layer breakdown: `python -m pai_mapping diffusion_policy` (tools/pai_mapping
 
 ## ACT
 
-- **ACT (4 cameras 480x640, chunk 100)**: 598.6 M (was 619.1 M) cycles a run, 93.1% of SOL. Rate: 1.67 inf/s, 167 actions/s. Fits 512 MiB: not costed.
+- **ACT (4 cameras 480x640, chunk 100)**: 585.0 M (was 619.1 M; the 7x7 stem on `conv2d_tm_c3`, layers 3 and 4 on `conv2d_tm_agg`) cycles a run, 95.3% of SOL. Rate: 1.71 inf/s, 171 actions/s. Fits 512 MiB: not costed.
 
 **Layer to kernel:**
 
@@ -136,7 +136,7 @@ Per-layer breakdown: `python -m pai_mapping act` (tools/pai_mapping)
 
 ## BAKU
 
-- **BAKU (2 cameras 128^2; **[M]**)**: 9.92 M (ResNet-18 encoders 88%) cycles a run, 92.3% of SOL. Rate: 101 Hz against 20 Hz. Fits 512 MiB: yes, about 115 MiB.
+- **BAKU (2 cameras 128^2; **[M]**)**: 9.88 M (ResNet-18 encoders 88%) cycles a run, 92.6% of SOL. Rate: 101 Hz against 20 Hz. Fits 512 MiB: yes, about 115 MiB.
 
 **Layer to kernel:**
 
@@ -146,7 +146,7 @@ Per-layer breakdown: `python -m pai_mapping baku` (tools/pai_mapping)
 
 ## MDT
 
-- **MDT**: 42.2 M (was 42.9 M) cycles a run, 93.0% of SOL. Rate: 23.7 inf/s = 237 actions/s against 10 to 30 Hz **[M]**. Fits 512 MiB: yes, 310 MB.
+- **MDT**: 41.9 M (was 42.9 M) cycles a run, 93.6% of SOL. Rate: 23.8 inf/s = 238 actions/s against 10 to 30 Hz **[M]**. Fits 512 MiB: yes, 310 MB.
 
 **Layer to kernel:**
 
@@ -160,7 +160,7 @@ Per-layer breakdown: `python -m pai_mapping mdt` (tools/pai_mapping)
 
 ## VQ-BeT
 
-- **VQ-BeT (one 84 px ResNet-18, GPT d512 x 8 x 11 tokens; config **[M]**)**: 4.45 M cycles a run, 92.9% of SOL. Rate: 225 inf/s against about 10 Hz **[M]**. Fits 512 MiB: yes, 45 MiB.
+- **VQ-BeT (one 84 px ResNet-18, GPT d512 x 8 x 11 tokens; config **[M]**)**: 4.43 M cycles a run, 93.2% of SOL. Rate: 226 inf/s against about 10 Hz **[M]**. Fits 512 MiB: yes, 45 MiB.
 
 **Layer to kernel:**
 
@@ -170,7 +170,7 @@ Per-layer breakdown: `python -m pai_mapping vqbet` (tools/pai_mapping)
 
 ## Mamba Policy
 
-- **Mamba Policy (parameter count 36.9 M against the paper's 47.9 M, unresolved)**: 5.15 M (was 5.49 M; selective scan 0.5%, `selective_scan_tm`) cycles a run, 88.8% of SOL. Rate: 194 inf/s, about 776 actions/s against about 10 Hz **[M]**. Fits 512 MiB: yes, 141 to 183 MiB.
+- **Mamba Policy (parameter count 36.9 M against the paper's 47.9 M, unresolved)**: 5.16 M (was 5.49 M; selective scan 0.5%, `selective_scan_tm`) cycles a run, 88.8% of SOL. Rate: 194 inf/s, about 776 actions/s against about 10 Hz **[M]**. Fits 512 MiB: yes, 141 to 183 MiB.
 
 **Layer to kernel:**
 
@@ -185,7 +185,7 @@ Per-layer breakdown: `python -m pai_mapping mamba_policy` (tools/pai_mapping)
 
 ## NoMaD
 
-- **NoMaD (deploy: 8 samples, 1 goal)**: 8.62 M (was 10.82 M) **[E]** cycles a run, 69.4% of SOL. Rate: 116 inf/s against 4 Hz **[E]**. Fits 512 MiB: yes, under 110 MiB.
+- **NoMaD (deploy: 8 samples, 1 goal)**: 8.62 M (was 10.82 M) **[E]** cycles a run, 69.9% of SOL. Rate: 116 inf/s against 4 Hz **[E]**. Fits 512 MiB: yes, under 110 MiB.
 
 **Layer to kernel:**
 
@@ -200,7 +200,7 @@ Per-layer breakdown: `python -m pai_mapping nomad` (tools/pai_mapping)
 
 ## RT-1
 
-- **RT-1 (6 images; cached)**: 137.2 M; 29.7 M (was 180.9 M; 37.0 M) cycles a run, 73.1; 76.8% of SOL. Rate: 7.3 / 33.7 steps/s against 3 Hz **[M]**. Fits 512 MiB: yes, 163 MiB.
+- **RT-1 (6 images; cached)**: 137.2 M; 29.7 M (was 180.9 M; 37.0 M) cycles a run, 73.3; 77.4% of SOL. Rate: 7.3 / 33.7 steps/s against 3 Hz **[M]**. Fits 512 MiB: yes, 163 MiB.
 
 **Layer to kernel:**
 
@@ -228,7 +228,7 @@ Per-layer breakdown: `python -m pai_mapping rt1` (tools/pai_mapping)
 
 ## Gato
 
-- **Gato-79M (config from memory **[M]**), steady step**: 33.9 M (was 41.1 M; prefill 570 M, was 697 M) cycles a run, 93.6 (prefill 97.1)% of SOL. Rate: 29 Hz against 10 to 20 Hz **[M]**. Fits 512 MiB: steady 455 MB yes; prefill only in 4 query chunks.
+- **Gato-79M (config from memory **[M]**), steady step**: 33.6 M (was 41.1 M; prefill 570 M, was 697 M) cycles a run, 94.4 (prefill 97.1)% of SOL. Rate: 30 Hz against 10 to 20 Hz **[M]**. Fits 512 MiB: steady 455 MB yes; prefill only in 4 query chunks.
 
 **Layer to kernel:**
 

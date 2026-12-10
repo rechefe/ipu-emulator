@@ -43,7 +43,7 @@ Per-layer breakdown: `python -m pai_mapping tdmpc2` (tools/pai_mapping)
 
 ## DINO-WM
 
-- **DINO-WM**: encode 51.4 M; predictor 189 M a sample-step before key-tile skipping; default CEM plan 5.93 T (was 6.56 T) cycles a run, 93.1 encode; plan 93.3% of SOL. Rate: plan 1.65 h at 1 GHz. Fits 512 MiB: weights 160 MiB; CEM in groups of 5 samples (362 MiB).
+- **DINO-WM**: encode 51.2 M; predictor 189 M a sample-step before key-tile skipping; default CEM plan 5.93 T (was 6.56 T) cycles a run, 93.5 encode; plan 93.3% of SOL. Rate: plan 1.65 h at 1 GHz. Fits 512 MiB: weights 160 MiB; CEM in groups of 5 samples (362 MiB).
 
 **Layer to kernel:**
 

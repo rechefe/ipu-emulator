@@ -56,7 +56,7 @@ Per-layer breakdown: `python -m pai_mapping peract` (tools/pai_mapping)
 
 ## RVT-2
 
-- **RVT-2 (both stages; host renderer not counted)**: 508.8 M (9-tap softmax now pinned; gap 1.33 M to 0.24 M **[E]**) cycles a run, 97.5% of SOL. Rate: 1.97 inf/s (keyframe). Fits 512 MiB: yes, 376 MB.
+- **RVT-2 (both stages; host renderer not counted)**: 507.4 M (9-tap softmax now pinned; gap 1.33 M to 0.24 M **[E]**, not in the total) cycles a run, 97.8% of SOL. Rate: 1.97 inf/s (keyframe). Fits 512 MiB: yes, 376 MB.
 
 **Layer to kernel:**
 
@@ -70,7 +70,7 @@ Per-layer breakdown: `python -m pai_mapping rvt2` (tools/pai_mapping)
 
 ## 3D Diffuser Actor
 
-- **3D Diffuser Actor (4 cameras, 100 DDPM steps; config **[M]**)**: 111.2 M (was 115.7 M before `conv1x1_tm_c64`; ResNet-50 trunk 81%) cycles a run, 89.7% of SOL. Rate: 9.0 Hz (keyframe). Fits 512 MiB: yes, 18 MiB.
+- **3D Diffuser Actor (4 cameras, 100 DDPM steps; config **[M]**)**: 110.3 M (was 115.7 M before `conv1x1_tm_c64`; ResNet-50 trunk 81%) cycles a run, 90.4% of SOL. Rate: 9.1 Hz (keyframe). Fits 512 MiB: yes, 18 MiB.
 
 **Layer to kernel:**
 
