@@ -205,6 +205,21 @@ py_pytest_test(
     ],
 )
 
+# AGG.SUM's pairwise FP32 tree (ADR 0008, the ACC prototype amendment):
+# order, signed zeros, subnormals, NaN rule, overflow.
+py_pytest_test(
+    name = "test_agg_tree",
+    size = "small",
+    srcs = ["test/test_agg_tree.py"],
+    imports = ["src"],
+    deps = [
+        ":emu_test_support",
+        ":ipu_emu_lib",
+        "//src/ipu-isa:ipu_isa_lib",
+        requirement("pytest"),
+    ],
+)
+
 # ACC, AGG and the load/store helpers under NX8 and FP32 against
 # the scalar arithmetic they replaced; no format branch in the slot modules (E04-16).
 py_pytest_test(

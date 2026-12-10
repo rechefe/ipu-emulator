@@ -47,10 +47,14 @@ register reads: [`ACTIVATE.QUANTIZE`](instructions.md#activatequantize-activate-
 result, [timing model](../../explanation/timing-model.md#rule-3)) and leaves it
 unchanged.
 
-1. **Activate** each active element with the architecture spec's special
-   cases (§4.3.1): `reciprocal` and `rsqrt` of a subnormal or zero input add
-   the smallest epsilon, 2^-127, with the input's sign; of ±inf they are 0;
-   `rsqrt` of a negative input is NaN; `exp2(-inf)` is 0.
+1. **Activate** each active element. `identity`, `relu` and `relu6` are
+   exact. `reciprocal`, `rsqrt`, `exp2` and `generic` read one entry of the
+   LUT that `LD.LUT` loaded, as it was when the word started (see "The LUT
+   evaluator" below), after the architecture spec's special cases (§4.3.1):
+   `reciprocal` and `rsqrt` of a subnormal or zero input add the smallest
+   epsilon, 2^-127, with the input's sign; `reciprocal(±inf)` and
+   `rsqrt(+inf)` are 0; `rsqrt` of a negative input, `-0` included, is NaN;
+   `exp2(-inf)` is 0, and `exp2` of a positive input follows the table rule.
 2. **Quantize** (NX8 mode) the active elements to one row in the QF half's
    format (§4.3.2): the row's `scale` comes from the largest magnitude, each
    element is rounded to nearest with ties half up, and a dynamic format picks
@@ -73,23 +77,38 @@ of the scale; a saturation sets the `QUANT_SATURATION`
 QF half is a configuration error, raised in the word's check phase: the word
 leaves the state as a fault does. A row outside XMEM is fault F-6, found in
 the same phase. A NaN to quantize in NX8 (for example `rsqrt` of a negative
-input), `exp2` of a positive input, and `generic` with no declared function
-depend on `R_ACC`, which the same word's ACC forwards. They are emulator
+input) and `generic` with `range_mode` 3 depend on `R_ACC`, which the same word's ACC forwards. They are emulator
 errors raised when `ACTIVATE.QUANTIZE` executes, after the word's LR, LOAD,
 MULT and ACC writes have landed.
 
-**The LUT and `generic`.** The hardware evaluates `generic` through the LUT
-that five `LD.LUT` loads fill. The 17-bit entry format and the interpolation
-are not published yet
-([OQ-38](../../requirements/open-questions.md#emulator-and-isa)), so every
-function, `generic` included, is evaluated with exact math. `generic`
-computes the function the test declares as loaded:
+## The LUT evaluator
+
+The prototype defines the 17-bit entry format, the lookup and the range
+reduction
+([ADR 0008](https://github.com/rechefe/ipu-emulator/blob/fpga/u55c-proto/docs/adr/0008-fpga-prototype-defaults.md),
+OQ-38, OQ-47); the [AaQ spec's prototype amendment](../../specs/ARCH-stage-aaq-str.md#prototype-amendment-the-lut-evaluator)
+is the definition and `ipu_isa.lut_eval` the code.
+
+- An entry is the top 17 bits of an FP32 value: `decode(entry) = {entry, 15'b0}`.
+- The result is one entry, the one nearest the input on its side of the
+  table (`RTN(|x| / interval)`, halves up); there is no interpolation. This is
+  how the FPGA prototype's AaQ reads the table (rechefe/ipu-fpga ADR 0004,
+  AaQ MAS section 4), so the emulator predicts it bit for bit.
+- `reciprocal`, `rsqrt` and `exp2` reduce the input to the table's octave
+  (`[1, 2)`, `[1, 4)`, `[0, 1)`) and scale the entry back by a power of two; they ignore the
+  metadata block. `generic` reads it: `range_mode` 0, 1 or 2 (versions 1 to
+  3) over `2^(max_exp_num - 127)`, and outside the range `x` itself or the
+  `pos_c` / `neg_c` constant.
+
+The LUT is all zeros after reset, and there is no table in hardware: a kernel
+loads the one it uses. `ipu_isa.lut.default_image` gives the tables the DeiT-S
+port needs, `exp2`, `reciprocal`, `rsqrt` and `gelu` (for `generic`):
 
 ```python
-from ipu_emu.activations import AaqOptions
-from ipu_emu.ipu_state import IpuState
+from ipu_isa.lut import default_image
 
-state = IpuState(aaq=AaqOptions(generic=lambda x: x / (1 + abs(x))))
+rows = default_image("exp2")  # five 128-byte rows, for LD.LUT 0-4
+assert len(rows) == 5 and all(len(row) == 128 for row in rows)
 ```
 
 ## `LD.LUT`
@@ -109,8 +128,8 @@ the emulator ([OQ-39](../../requirements/open-questions.md#emulator-and-isa)).
 that holds both is an assembler error.
 
 `ipu_isa.lut.lut_image(fn, range_mode, range_exp)` builds the five rows that
-load a function. The entry bits it writes are provisional until the entry
-format is published (`ipu_isa/lut.py`):
+load a function for `generic`, and `ipu_isa.lut.image_rows` the rows of any
+256 entry codes and metadata fields:
 
 ```python
 from ipu_isa.lut import lut_image
@@ -129,8 +148,8 @@ forwarded `R_ACC` and stores the row as 128 FP32 values at
 row `LR[table_offset]` of table `CR[table_id]`, inactive lanes 0. It has the 13 functions
 of the `ActivationFn` operand (`ACTIVATION_FN_NAMES`): `identity`, `relu`,
 `relu6`, `sigmoid`, `tanh`, `gelu`, `softplus`, `elu`, `exp2`, `reciprocal`,
-`rsqrt`, `silu` and `window`. Unlike `ACTIVATE.QUANTIZE`, `rsqrt` of an input
-at or below 0 is 0, and `exp2` takes any input.
+`rsqrt`, `silu` and `window`. Unlike `ACTIVATE.QUANTIZE`, the functions are
+exact, and `rsqrt` of an input at or below 0 is 0.
 
 It is in its own emulator-only slot, `AAQ_EXACT`, which runs after ACC.
 It is for FP32 kernels that need a function the hardware list lacks: the

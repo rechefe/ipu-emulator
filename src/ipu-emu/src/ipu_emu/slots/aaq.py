@@ -1,7 +1,9 @@
 """AAQ slot handlers: ``ACTIVATE.QUANTIZE`` and ``LD.LUT`` (ADR 0007).
 
 ``ACTIVATE.QUANTIZE`` activates the forwarded R_ACC with the ARCH function
-(``ipu_emu.activations.apply_aaq_activation``) and stores one row at
+(``ipu_emu.activations.apply_aaq_activation``; ``reciprocal``, ``rsqrt``,
+``exp2`` and ``generic`` evaluate the LUT as it was at cycle start) and stores
+one row at
 ``CR[table_id] + LR[table_offset]``. In NX8 mode the active elements (the DS
 half) are quantized to one NX8 row in the QF half's format by
 ``ipu_isa.nx8.encode_row`` (``ARCH-stage-aaq-str.md`` §4.3.2), and the row's
@@ -19,17 +21,19 @@ or QF (``CrContentError``) in the word's check phase.
 
 from __future__ import annotations
 
+from functools import lru_cache
 from typing import TYPE_CHECKING
 
 import numpy as np
 
-from ipu_emu.activations import apply_aaq_activation
+from ipu_emu.activations import apply_aaq_activation, reads_lut
 from ipu_emu.cr_contents import float32_bytes
 from ipu_emu.errors import EmulatorError
 from ipu_emu.geometry import fp32_mode, table_row, table_row_check, xmem_row_addr
 from ipu_isa.errors import IsaValueError
 from ipu_isa.faults import ArithmeticEvent, FaultId
 from ipu_isa.lut import SEGMENT_BYTES, TABLE_BITS, load_segment, segment_payload
+from ipu_isa.lut_eval import Lut
 from ipu_isa.nx8 import encode_row
 from ipu_isa.registers import REGISTER_DEFINITIONS
 
@@ -87,6 +91,12 @@ def check_activate_quantize(
     return table_row_check(ipu.state, table_id, table_offset)
 
 
+@lru_cache(maxsize=8)
+def _decoded_lut(image: bytes) -> Lut:
+    """The LUT the ``aaq_lut`` register image holds (a kernel loads few tables)."""
+    return Lut.from_image(int.from_bytes(image, "little"))
+
+
 def _activated(
     ipu: Ipu, activation_fn: int, shape: DataStructure
 ) -> tuple[list[float], list[bool]]:
@@ -96,9 +106,9 @@ def _activated(
     """
     lanes = ipu.codec.load_acc(ipu.view.read("r_acc")).tolist()
     active = list(shape.active())
-    options = ipu.state.aaq
+    lut = _decoded_lut(bytes(ipu.view.read("aaq_lut"))) if reads_lut(activation_fn) else None
     values = [
-        apply_aaq_activation(activation_fn, x, options) if on else 0.0
+        apply_aaq_activation(activation_fn, x, lut) if on else 0.0
         for x, on in zip(lanes, active, strict=True)
     ]
     with np.errstate(all="ignore"):  # an overflow is an infinity, as the FP32 datapath has
@@ -112,8 +122,8 @@ def execute_activate_quantize(
     """Execute ACTIVATE.QUANTIZE: activate R_ACC, quantize (NX8) and store one row.
 
     Raises:
-        EmulatorError: An activation raised (``exp2`` of a positive input,
-            ``generic`` with no declared function), or NX8 mode and an
+        EmulatorError: An activation raised (``generic`` with
+            ``range_mode`` 3), or NX8 mode and an
             activated element is NaN (NX8 has no NaN, OQ-37).
     """
     state = ipu.state

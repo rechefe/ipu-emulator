@@ -1118,9 +1118,10 @@ INSTRUCTION_SPEC = {
                 notes=(
                     "Special cases follow the architecture spec: reciprocal and rsqrt of a subnormal "
                     "input add epsilon = 2^-127 with the input's sign; rsqrt of a negative input is NaN, which cannot be "
-                    "quantized (emulator error); exp2 of a positive input is an emulator error. ±inf "
+                    "quantized (emulator error). ±inf "
                     "saturates to the largest magnitude; a saturation sets QUANT_SATURATION. "
-                    "`generic` computes the function the test declares as loaded with `LD.LUT`."
+                    "reciprocal, rsqrt, exp2 and `generic` read one entry of the LUT that `LD.LUT` loaded, "
+                    "as it was at cycle start (ARCH-stage-aaq-str, prototype amendment; `ipu_isa.lut_eval`)."
                 ),
             ),
             "implicit_reads": [

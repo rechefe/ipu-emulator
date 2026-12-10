@@ -6,7 +6,8 @@ with ``codec.acc_add``/``acc_sub``/``max`` and stores with
 ``codec.store_acc_events``, which rounds once and stores the IEEE result (an
 overflow is an infinity). AGG.* reads the first ``valid_elements`` elements
 of its DS half (``ARCH-stage-acc.md``); the whole DS must be valid, checked in
-the word's check phase (ADR 0007). The events it reports
+the word's check phase (ADR 0007). AGG.SUM is the pairwise FP32 tree of the
+ACC prototype amendment (ADR 0008), ``ipu_emu.numerics.fp32``. The events it reports
 (accumulator overflow, NaN result) set the state's sticky arithmetic flags
 and never halt (E04-23, Q53).
 """
@@ -21,12 +22,13 @@ import numpy as np
 
 from ipu_emu.errors import EmulatorError
 from ipu_emu.geometry import agg_lane_count, lrd_bytes
+from ipu_emu.numerics import fp32
 from ipu_isa.acc_stride_enums import (
     get_elements_per_row,
     get_horizontal_stride_bits,
     get_vertical_stride_bits,
 )
-from ipu_isa.faults import FaultId
+from ipu_isa.faults import ArithmeticEvent, FaultId
 from ipu_isa.geometry import LANES
 from ipu_isa.reshape_mask import RESHAPE_ELEMENT_COUNT, RESHAPE_MASK_LR_OFFSET
 
@@ -310,16 +312,6 @@ def _store_dest(ipu: Ipu, codec: LaneCodec, dest: int, value: np.ndarray | float
     _store_events(ipu, codec, out, np.asarray(value).reshape(1))
 
 
-def _fold_sum(lanes: list) -> float:
-    # Summed in lane order, one lane at a time, in Python floats: floating-
-    # point addition is not associative, so a pairwise (numpy) sum would give
-    # a different answer.
-    total = 0.0
-    for value in lanes:
-        total += value
-    return total
-
-
 def _fold_max(lanes: list, seed: float) -> float:
     # Python's max fold: a lane replaces the best only when strictly greater,
     # so a NaN seed stays and the first of equal values (+0.0, -0.0) wins.
@@ -330,17 +322,52 @@ def _fold_max(lanes: list, seed: float) -> float:
     return best
 
 
+def _tree_inputs(ipu: Ipu, ds: int, dest_slot: int) -> tuple[np.ndarray, int]:
+    """The 128 tree leaves (MULT_RES lanes below ``valid_elements``, +0.0 above)
+    and the R_ACC lane written."""
+    active = agg_lane_count(ipu.view.ds(ds).valid_elements)
+    leaves = np.zeros(LANES, dtype=np.float32)
+    leaves[:active] = np.frombuffer(ipu.view.read("mult_res"), dtype="<f4", count=active)
+    return leaves, int(dest_slot) % LANES
+
+
+def _store_sum(ipu: Ipu, dest: int, value: np.float32, overflow: bool) -> None:
+    """Write the float32 *value* to R_ACC[dest] as it is; record the events."""
+    out = ipu.state.regfile.mutable("r_acc", dest * _ACC_LANE_BYTES, _ACC_LANE_BYTES)
+    out[:] = np.asarray([value], dtype="<f4").tobytes()
+    events = set()
+    if overflow:
+        events.add(ArithmeticEvent.ACC_OVERFLOW)
+    if np.isnan(value):
+        events.add(ArithmeticEvent.NAN_RESULT)
+    if events:
+        ipu.state.record_arith(frozenset(events))
+
+
 def execute_agg_sum_first(ipu: Ipu, *, dest_slot: int, ds: int) -> None:
-    """Execute AGG.SUM.FIRST: sum active MULT_RES elements, write to R_ACC[dest] (clean init)."""
-    codec, lanes, dest = _agg_inputs(ipu, ds, dest_slot)
-    _store_dest(ipu, codec, dest, _fold_sum(lanes))
+    """Execute AGG.SUM.FIRST: sum active MULT_RES elements, write to R_ACC[dest] (clean init).
+
+    The sum is the pairwise FP32 tree of ``ARCH-stage-acc.md`` (prototype
+    amendment): 128 leaves, lanes from ``valid_elements`` on +0.0, seven levels
+    of float32 adds, a -0.0 root written +0.0.
+    """
+    leaves, dest = _tree_inputs(ipu, ds, dest_slot)
+    root, overflow = fp32.tree_sum(leaves)
+    _store_sum(ipu, dest, root, overflow)
 
 
 def execute_agg_sum(ipu: Ipu, *, dest_slot: int, ds: int) -> None:
-    """Execute AGG.SUM: sum active MULT_RES elements and add to R_ACC[dest] (running accumulation)."""
-    codec, lanes, dest = _agg_inputs(ipu, ds, dest_slot)
-    partial = np.asarray([_fold_sum(lanes)])
-    _store_dest(ipu, codec, dest, codec.acc_add(partial, _agg_dest(ipu, codec, dest)))
+    """Execute AGG.SUM: sum active MULT_RES elements and add to R_ACC[dest] (running accumulation).
+
+    ``R_ACC[dest] = add(tree, R_ACC[dest])``: the tree of
+    :func:`execute_agg_sum_first` first, R_ACC[dest] at cycle start second.
+    """
+    leaves, dest = _tree_inputs(ipu, ds, dest_slot)
+    root, overflow = fp32.tree_sum(leaves)
+    snap = ipu.view.read("r_acc")
+    seed = np.frombuffer(snap, dtype="<f4", count=1, offset=dest * _ACC_LANE_BYTES)
+    total, final_overflow = fp32.add(np.asarray([root], dtype=np.float32), seed.astype(np.float32))
+    _store_sum(ipu, dest, total[0], overflow or final_overflow)
 
 
 def execute_agg_max_first(ipu: Ipu, *, dest_slot: int, ds: int) -> None:

@@ -7,7 +7,6 @@ inline assembly into encoded instruction words, load them into an
 
 from __future__ import annotations
 
-import math
 import os
 import struct
 import subprocess
@@ -27,7 +26,7 @@ from emu_support import (
 
 from ipu_as.compound_inst import CompoundInst
 from ipu_as.lark_tree import assemble, parse
-from ipu_emu.activations import AaqOptions, ActivationParams, apply_activation
+from ipu_emu.activations import ActivationParams, apply_activation
 from ipu_emu.emulator import (
     DebugAction,
     load_program,
@@ -42,6 +41,7 @@ from ipu_emu.xmem import XMEM_SIZE_BYTES
 from ipu_isa.codec.word import DecodedWord
 from ipu_isa.cr_halves import MaskType, constant, ds, qf
 from ipu_isa.faults import FaultId
+from ipu_isa.lut import default_image, image_rows
 from ipu_isa.nx8 import Nx8Format, decode_row, encode_row, split_metadata
 
 
@@ -2545,13 +2545,38 @@ HALT;;
 _OUT_ROW = 40
 
 
-def _activate(asm_fn: str, acc, *, ds_half: int | None = None, fmt=ElementFormat.NX8, **kw):
-    """Run one AaQ store of R_ACC = *acc* (padded with 0); return the state."""
+#: The rows a LUT image is placed at (CR4-CR8 hold them) before LD.LUT 0-4.
+_LUT_ROW = 60
+
+
+def _activate(
+    asm_fn: str,
+    acc,
+    *,
+    ds_half: int | None = None,
+    fmt=ElementFormat.NX8,
+    lut: list[bytes] | tuple[bytes, ...] | None = None,
+    **kw,
+):
+    """Run one AaQ store of R_ACC = *acc* (padded with 0); return the state.
+
+    With *lut*, five ``LD.LUT`` words first load its rows (``ipu_isa.lut``).
+    """
     acc = list(acc) + [0.0] * (128 - len(acc))
-    state = make_state(f"{asm_fn};;\nHALT;;\n", cr={2: _OUT_ROW}, fmt=fmt, ds=ds_half, **kw)
+    loads = "".join(f"LD.LUT {k} cr{4 + k} lr0;;\n" for k in range(5)) if lut else ""
+    cr = {2: _OUT_ROW, **{4 + k: _LUT_ROW + k for k in range(5)}}
+    state = make_state(f"{loads}{asm_fn};;\nHALT;;\n", cr=cr, fmt=fmt, ds=ds_half, **kw)
+    row_bytes = 512 if fmt is ElementFormat.FP32 else 128
+    for k, row in enumerate(lut or ()):
+        state.xmem.write_address((_LUT_ROW + k) * row_bytes, row)
     state.regfile.set_r_acc_bytes(struct.pack("<128f", *acc))
     run_until_complete(state)
     return state
+
+
+def _stored_bits(state: IpuState, lanes: int = 1) -> tuple[int, ...]:
+    """The FP32 patterns stored at _OUT_ROW (FP32 mode)."""
+    return struct.unpack(f"<{lanes}I", state.xmem.read_address(_OUT_ROW * 512, 4 * lanes))
 
 
 def _stored_nx8(state: IpuState, fmt: Nx8Format = E4) -> list[float]:
@@ -2590,51 +2615,89 @@ class TestActivateQuantize:
             ("relu", 5.0, 5.0),
             ("relu6", 7.5, 6.0),
             ("relu6", 2.0, 2.0),
-            ("reciprocal", 4.0, 0.25),
-            ("reciprocal", float("inf"), 0.0),
-            ("rsqrt", 4.0, 0.5),
-            ("rsqrt", float("inf"), 0.0),
-            ("exp2", -3.0, 0.125),
-            ("exp2", float("-inf"), 0.0),
-            ("exp2", 0.0, 1.0),
         ],
     )
-    def test_arch_functions(self, fn, x, y):
-        """The seven ARCH functions and their special cases (ARCH-stage-aaq-str §4.3.1)."""
+    def test_exact_functions(self, fn, x, y):
+        """identity, relu and relu6 read no LUT (ARCH-stage-aaq-str §4.3.1)."""
         state = _activate(_QUANTIZE.format(fn), [x], ds_half=ds(1))
         # A lone zero is "treated as normalized" (§4.3.2): it quantizes to 2^(0-127).
         assert _stored_nx8(state)[0] == pytest.approx(y, abs=1e-37)
 
-    def test_reciprocal_of_a_subnormal_adds_epsilon(self):
-        """reciprocal of 0 (a "non-negative subnormal") is 1/(0 + 2^-127) = 2^127;
-        of -0, 1/(-0 - 2^-127) = -2^127. FP32 mode stores them exactly."""
+    @pytest.mark.parametrize(
+        ("fn", "x", "bits"),
+        [
+            ("reciprocal", 4.0, 0x3E800000),  # E[0] = 1, scaled by 2^-2
+            ("reciprocal", 3.0, 0x3EAA8000),  # E[128] = 2/3 to 17 bits (0x3F2A8000), / 2
+            ("reciprocal", -3.0, 0xBEAA8000),  # the input's sign
+            ("reciprocal", 1.302734375, 0x3F440000),  # half way past E[77]: E[78], halves up
+            ("reciprocal", float("inf"), 0),
+            ("reciprocal", float("-inf"), 0),
+            ("reciprocal", 0.0, 0x7F000000),  # 1 / (0 + 2^-127) = 2^127
+            ("reciprocal", -0.0, 0xFF000000),  # 1 / (-0 - 2^-127)
+            ("rsqrt", 4.0, 0x3F000000),  # E[0] = 1, m = 1
+            ("rsqrt", 2.0, 0x3F350000),  # q = 1: E[128] = 1/sqrt(2) to 17 bits
+            ("rsqrt", 0.5, 0x3FB50000),  # e = -1: m = -1, q = 1
+            ("rsqrt", float("inf"), 0),
+            ("rsqrt", -1.0, 0x7FC00000),  # NaN
+            ("rsqrt", -0.0, 0x7FC00000),  # -0 is negative: NaN
+            ("exp2", -3.0, 0x3E000000),  # m = 3, h = 0
+            ("exp2", -0.5, 0x3F350000),  # E[128] = 2^-0.5 to 17 bits
+            ("exp2", 0.0, 0x3F800000),
+            ("exp2", -0.0, 0x3F800000),
+            ("exp2", float("-inf"), 0),
+            ("exp2", 0.5, 0x3FB50000),  # positive: E[128] = sqrt(2), no error
+            ("exp2", float("inf"), 0x7F800000),
+        ],
+    )
+    def test_lut_functions_read_the_loaded_default_table(self, fn, x, bits):
+        """The fixed-range functions of the AaQ amendment, from ipu_isa.lut's tables."""
         state = _activate(
-            _QUANTIZE.format("reciprocal"), [0.0, -0.0], ds_half=ds(2), fmt=ElementFormat.FP32
+            _QUANTIZE.format(fn), [x], ds_half=ds(1), fmt=ElementFormat.FP32, lut=default_image(fn)
         )
-        assert _stored_fp32(state)[:2] == (2.0**127, -(2.0**127))
+        assert _stored_bits(state)[0] == bits
+
+    def test_a_lut_function_reads_the_lut_at_reset_as_zeros(self):
+        """No LD.LUT: every entry is 0, so reciprocal reads a zero entry."""
+        state = _activate(
+            _QUANTIZE.format("reciprocal"), [4.0], ds_half=ds(1), fmt=ElementFormat.FP32
+        )
+        assert _stored_bits(state)[0] == 0
+
+    def test_lut_functions_quantize_in_nx8(self):
+        state = _activate(
+            _QUANTIZE.format("reciprocal"), [4.0], ds_half=ds(1), lut=default_image("reciprocal")
+        )
+        assert _stored_nx8(state)[0] == 0.25
 
     def test_rsqrt_of_a_negative_input_is_nan_and_cannot_be_quantized(self):
         with pytest.raises(EmulatorError, match="NaN"):
             _activate(_QUANTIZE.format("rsqrt"), [-1.0], ds_half=ds(1))
-        state = _activate(_QUANTIZE.format("rsqrt"), [-1.0], ds_half=ds(1), fmt=ElementFormat.FP32)
-        assert math.isnan(_stored_fp32(state)[0])  # FP32 mode does not quantize
 
-    def test_exp2_of_a_positive_input_is_an_emulator_error(self):
-        with pytest.raises(EmulatorError, match="exp2 of a positive input"):
-            _activate(_QUANTIZE.format("exp2"), [0.5], ds_half=ds(1))
-
-    def test_generic_computes_the_declared_function(self):
+    @pytest.mark.parametrize(
+        ("x", "bits"),
+        [
+            (1.0, 0x3F578000),  # entry 144 = gelu(1.0) to 17 bits
+            (1.03, 0x3F578000),  # entry 144 still: no interpolation toward entry 145
+            (1.06, 0x3F690000),  # nearer entry 145 = gelu(1.0625)
+            (-0.5, 0xBE1E0000),  # entry 119 = gelu(-0.5)
+            (100.0, 0x42C80000),  # above the range: x itself (pos_mode 0)
+            (-9.0, 0),  # below the range: neg_c = 0 (neg_mode 1)
+        ],
+    )
+    def test_generic_evaluates_the_loaded_gelu_table(self, x, bits):
         state = _activate(
             _QUANTIZE.format("generic"),
-            [3.0],
+            [x],
             ds_half=ds(1),
-            aaq=AaqOptions(generic=lambda x: x * x),
+            fmt=ElementFormat.FP32,
+            lut=default_image("gelu"),
         )
-        assert _stored_nx8(state)[0] == 9.0
+        assert _stored_bits(state)[0] == bits
 
-    def test_generic_without_a_declared_function_is_an_error(self):
-        with pytest.raises(EmulatorError, match="generic"):
-            _activate(_QUANTIZE.format("generic"), [3.0], ds_half=ds(1))
+    def test_generic_with_range_mode_3_is_an_error(self):
+        rows = image_rows([0] * 256, range_mode=3)
+        with pytest.raises(EmulatorError, match="range_mode 3"):
+            _activate(_QUANTIZE.format("generic"), [3.0], ds_half=ds(1), lut=rows)
 
     def test_inactive_lanes_are_zero_and_out_of_the_scale(self):
         """Only the DS's active lanes are quantized; the others are written 0 (OQ-36)."""

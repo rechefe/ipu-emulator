@@ -418,3 +418,88 @@ BYPASS;;      // send the multiply result to the AaQ stage
 | `ACC.STRIDE` row size | `ds` supplies `num_partitions`: `1`, `2`, `4` or `8` rows. | The `elements_in_row` immediate: `16`, `32` or `64` elements. No row of 128 elements. |
 | `ACC.STRIDE` `offset` | An immediate: `0`, `16`, `32`, `48`, `64`, `80`, `96` or `112`. | `LR0`-`LR15`. The first written element is `(LR value % 4) x 32`: `0`, `32`, `64` or `96`. |
 | `ACC.RESHAPE` copied elements | `number_idx`: elements `k = 0..number_idx - 1`. | `reshape_mask`: elements `k = reshape_mask..7`. For example, `6` copies `k = 6, 7` and `0` copies all 8 elements. |
+
+---
+
+## Prototype amendment: FP32 arithmetic and the AGG trees
+
+!!! note "Prototype"
+    This section holds for the FPGA prototype
+    ([ADR 0008](https://github.com/rechefe/ipu-emulator/blob/fpga/u55c-proto/docs/adr/0008-fpga-prototype-defaults.md)).
+    Where it differs from sections 4.2 and 4.4, it wins, and the emulator
+    mirrors it. Only the `AGG.SUM` evaluation order and precision are new;
+    everything else states what the emulator already does.
+
+### FP32 operations
+
+Every FP32 addition, subtraction and multiplication in MULT, ACC and `AGG`
+is one IEEE 754 binary32 operation (the AaQ LUT evaluator has none: it scales
+a table entry by a power of two):
+
+- Round to nearest, ties to even.
+- Subnormal inputs and results are kept. Nothing flushes to zero.
+- NaN rule, for `add(a, b)`, `sub(a, b)` and `mul(a, b)`:
+
+| Case | Result |
+|---|---|
+| `a` is NaN | `a` with its quiet bit (bit 22) set |
+| `a` is not NaN, `b` is NaN | `b` with its quiet bit set |
+| Invalid: `inf + -inf`, `inf - inf`, `0 × inf` | `0xFFC00000` |
+| Otherwise | The rounded IEEE result; an overflow is an infinity |
+
+The rule is the emulator's x86 behaviour: float64 arithmetic of float32
+values rounded once to float32, with the first operand's NaN kept
+(`ipu_emu/numerics/codecs.py`, `_first_nan_wins`). `ACC.ADD` is
+`add(R_ACC[i], MULT_RES[i])` and `ACC.SUB` is `sub(R_ACC[i], MULT_RES[i])`.
+
+`ACC.MAX` writes `MULT_RES[i]` only when `MULT_RES[i] > R_ACC[i]`: a NaN in
+`R_ACC[i]` stays, a NaN in `MULT_RES[i]` is ignored, and of `+0.0` and `-0.0`
+the `R_ACC` value stays. This replaces the NaN row of the section 4.2
+special cases.
+
+### `AGG.SUM` and `AGG.SUM.FIRST`: the pairwise tree
+
+`n = min(valid_elements, 128)` from the DS half, as in section 4.4.
+Partitions, `valid_partitions` and `mask_type` play no part.
+
+1. **Leaves.** `L0[i] = MULT_RES[i]` for `i < n`, and `+0.0` for `i ≥ n`.
+   A lane below `n` enters as it is, whatever MULT masking wrote into it.
+2. **Levels.** For `k = 1 .. 7` and `j = 0 .. 2^(7-k) - 1`:
+   `Lk[j] = add(L(k-1)[2j], L(k-1)[2j+1])`. The lower-indexed half is always
+   the first operand. `T = L7[0]`.
+3. **Sign of zero.** `S = +0.0` when `T` is `-0.0`, else `S = T`. This equals
+   `add(+0.0, T)` and keeps the emulator's `+0.0` seed.
+4. **Result.** `AGG.SUM.FIRST`: `R_ACC[dest] = S`.
+   `AGG.SUM`: `R_ACC[dest] = add(S, R_ACC[dest])`, with `R_ACC[dest]` at
+   cycle start.
+
+```text
+level 1: (0,1) (2,3) ... (126,127)        64 adds
+level 2: (01,23) (45,67) ...              32 adds
+...
+level 7: (0..63, 64..127)                  1 add
+```
+
+**Events.** `ACC_OVERFLOW` is set when any of the 127 tree adds, or the final
+`AGG.SUM` add, has two finite operands and an infinite result. `NAN_RESULT`
+is set when the stored value is NaN. Both are sticky, as in
+[Faults](../requirements/faults.md#arithmetic-events).
+
+**Python.** The emulator builds the leaves as a 128-element float32 array and
+applies the seven levels with float32 vector adds, then fixes the NaN lanes
+of each level by the NaN rule above. It must not use `math.fsum`, `sum` or
+`numpy.sum`, whose order is not this one.
+
+### `AGG.MAX` and `AGG.MAX.FIRST`: unchanged, in tree form
+
+The result stays the emulator's fold: the first lane, in lane order, with the
+largest value among lanes `0 .. n-1`, NaN lanes skipped; the seed
+(`R_ACC[dest]` for `AGG.MAX`, `-inf` for `AGG.MAX.FIRST`) comes first and a
+NaN seed stays (`ipu_emu/slots/acc.py`, `_fold_max`). This tree computes the
+same value:
+
+1. Leaves carry a valid bit: `valid = (i < n) and not isnan(MULT_RES[i])`.
+2. `node(a, b) = b` if `not a.valid`, or if `b.valid and b.value > a.value`;
+   else `a`. The lower-indexed half is `a`, so the leftmost of equal values wins.
+3. Result: `T.value` if `T.valid`, `seed` is not NaN and `T.value > seed`;
+   else `seed`.

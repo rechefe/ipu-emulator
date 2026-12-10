@@ -12,7 +12,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, Literal
 
-from ipu_emu.activations import AaqOptions, ActivationParams
+from ipu_emu.activations import ActivationParams
 from ipu_emu.errors import ConfigurationError
 from ipu_emu.fault_control import FaultControl
 from ipu_emu.inst_mem import InstMem
@@ -80,7 +80,6 @@ class IpuState:
                          through ``inst_mem[pc] = word`` (see ``InstMem``).
         fmt:             The element format (read-only; see :meth:`reset`).
         activation:      The activation parameters ``ACTIVATE`` reads (emulator-only).
-        aaq:             The AAQ stage's emulator-only options.
         prototyping:     Whether the opt-in fast paths are active (emulator-only).
         quit_requested:  The debugger quit the last run before it finished.
         halt:            Set when a HALT word retires or a word faults; ``None``
@@ -99,7 +98,6 @@ class IpuState:
         *,
         fmt: ElementFormat = ElementFormat.NX8,
         activation: ActivationParams | None = None,
-        aaq: AaqOptions | None = None,
         prototyping: bool | None = None,
         alias_profile=None,
     ) -> None:
@@ -111,7 +109,6 @@ class IpuState:
                 element and row bytes and the vector registers; it is fixed for
                 the state's life, except through :meth:`reset`.
             activation: The activation parameters; the module defaults if omitted.
-            aaq: The AAQ stage's options; :class:`AaqOptions` defaults if omitted.
             prototyping: Select the opt-in fast paths (see ``ipu_emu.prototyping``).
             alias_profile: An alias profile to record into, or ``None``.
 
@@ -157,8 +154,6 @@ class IpuState:
         self.activation: ActivationParams = (
             activation if activation is not None else ActivationParams()
         )
-        # --- AAQ options (emulator-only; the AaQ placeholder, Q35) --------------
-        self.aaq: AaqOptions = aaq if aaq is not None else AaqOptions()
 
     # -- element format --------------------------------------------------------
 
