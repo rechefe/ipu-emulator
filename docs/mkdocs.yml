@@ -142,6 +142,8 @@ nav:
               - World models: kernels/physical-ai/models/world-models.md
               - Perception: kernels/physical-ai/models/perception.md
               - 3-D and driving: kernels/physical-ai/models/3d-driving.md
+              - "Guide: DP3 on the kernels": kernels/physical-ai/guides/dp3.md
+              - "Guide: SmolVLA on the kernels": kernels/physical-ai/guides/smolvla.md
               - Open items: kernels/physical-ai/open-items.md
       - Code conventions: reference/code-conventions.md
       - Code review: reference/code-review.md

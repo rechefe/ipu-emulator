@@ -72,7 +72,12 @@ def _vlm(m: Model) -> None:
     )
     m.at("Expert cross K/V (hoisted)")
     for c in "KV":
-        m.gemm(f"k_proj 320->320 over 241 prefix tokens, {c}^T", (P, 320, 320), 8, cm_out=True)
+        m.gemm(
+            f"{c.lower()}_proj 320->320 over 241 prefix tokens, {c}^T",
+            (P, 320, 320),
+            8,
+            cm_out=True,
+        )
 
 
 def _expert(m: Model) -> None:

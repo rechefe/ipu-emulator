@@ -10,12 +10,12 @@ is on [Open items](../open-items.md).
 
 ## DP3
 
-- **DP3**: 71.3 M cycles a run, 98.9 (real-tap)% of SOL. Rate: 14 inf/s. Fits 512 MiB: not costed.
+- **DP3**: 71.3 M cycles a run, 98.8 (real-tap)% of SOL. Rate: 14 inf/s. Fits 512 MiB: not costed.
 
 DP3 runs at batch 1 (two observation frames in the encoder) with `T` = 4 to 16
 steps in the UNet and 512 to 2048 channels.
 
-**One run is** one inference: the point encoder once and 10 UNet denoising steps. SOL is 92.1 M (the standard MAC count); our cycles are 129.1% of that and **98.9%** of the real-tap SOL.
+**One run is** one inference: the point encoder once and 10 UNet denoising steps. SOL is 92.1 M (the standard MAC count); our cycles are 129.1% of that and **98.8%** of the real-tap SOL.
 
 DP3 exceeds 100 percent of its standard SOL because DP3's convolutions are
 counted over the zero-padded input, and the time-major kernels clip the
@@ -34,6 +34,9 @@ comparison is against the MACs that touch real data, the "real-tap SOL".
 | **One UNet step** | 1,174 M | 9,175,424 | 7,096,336 | 129.3% | 98.9% |
 | Obs encoder (once) | 42.2 M | 329,560 | 351,589 | 93.7% | |
 | **Inference (10 steps + encoder)** | 11,787 M | 92,083,800 | 71,314,949 | 129.1% | 98.9% |
+
+The table is from the earlier mapping script. `python -m pai_mapping dp3` gives
+71,342,339 cycles (98.8% real-tap): `conv1d_tm`'s current formula is 27 k cycles higher.
 
 The GroupNorm + Mish (+ FiLM) cost is 10,401 cycles a step, 0.15 percent of
 the step. The only shapes it takes from an estimate are `(512, 8)` and
@@ -84,6 +87,8 @@ embedding.
 - Kernel limits (time-major kernels are LOAD-bound with no weight reuse, small input widths, GroupNorm variance precision) are in [Open items](../open-items.md#kernel-limits).
 
 Per-layer breakdown: `python -m pai_mapping dp3` (tools/pai_mapping)
+
+Guide: [how DP3 maps onto the kernels](../guides/dp3.md), layer by layer, with the formulas and how to add a model.
 
 ## Diffusion Policy
 

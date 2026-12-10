@@ -9,6 +9,8 @@ OpenVLA, pi0), diffusion and recurrent policies, world models, perception and
 - [Kernel catalogue](kernels.md): one row a kernel, by family, then the design notes.
 - [Model pages](#model-pages): per model, the run, the total, the layer-to-kernel mapping and its open items.
 - [Open items](open-items.md): kernel gaps, host-side contracts, ISA proposals and the decisions taken.
+- Guides: [DP3 on the kernels](guides/dp3.md), one model as a list of kernel calls.
+- Guides: [SmolVLA on the kernels](guides/smolvla.md), one VLA as a list of kernel calls.
 
 ## Method
 
@@ -29,7 +31,7 @@ variants), and `tools/pai_mapping/test_totals.py` pins each figure.
 DP3 exceeds 100 percent of its standard SOL (129.1% of 92.1 M) because DP3's
 convolutions are counted over the zero-padded input, and the time-major kernels clip
 the padding taps instead of multiplying them (no wasted MULT). The honest
-comparison is against the MACs that touch real data, the "real-tap SOL", where DP3 is 98.9%.
+comparison is against the MACs that touch real data, the "real-tap SOL", where DP3 is 98.8%.
 
 ## All models
 
@@ -46,7 +48,7 @@ mapping, are on the model pages.
 | GR00T N1.5 (1 camera) | 2,241 M | 98.6 | 0.45 inf/s, 7.1 actions/s | not costed (3B parameters, streamed) | [GR00T N1.5](models/vla.md#gr00t-n15) |
 | ACT (4 cameras 480x640, chunk 100) | 585.0 M (was 619.1 M) | 95.3 | 1.71 inf/s, 171 actions/s | not costed | [ACT](models/policies.md#act) |
 | Diffusion Policy (robomimic, 2 cameras) | 716.6 M (100 DDPM); 77.8 M (10 DDIM) | 98.8; 98.0 | 1.40; 12.9 inf/s | no, weights streamed | [Diffusion Policy](models/policies.md#diffusion-policy) |
-| DP3 | 71.3 M | 98.9 (real-tap) | 14 inf/s | not costed | [DP3](models/policies.md#dp3) |
+| DP3 | 71.3 M | 98.8 (real-tap) | 14 inf/s | not costed | [DP3](models/policies.md#dp3) |
 | Octo-Base (B / cached C) | 518.1 M / 272.5 M | 97.2 | 7.7 / 14.7 actions/s against about 5 Hz **[M]** | yes, 496 of 537 MB; T5-base runs on the host | [Octo-Base](models/vla.md#octo-base) |
 | RT-1 (6 images; cached) | 137.2 M; 29.7 M (was 180.9 M; 37.0 M) | 73.3; 77.4 | 7.3 / 33.7 steps/s against 3 Hz **[M]** | yes, 163 MiB | [RT-1](models/policies.md#rt-1) |
 | TD-MPC2 5M / 19M / 48M (one MPPI step) | 192.7 M / 632.4 M / 1,505.9 M | 96.8 / 97.9 / 98.4 | 5.2 / 1.6 / 0.66 Hz against 50 Hz (DMControl): 9.6x / 32x / 76x short | yes, 35 / 96 / 226 MiB | [TD-MPC2](models/world-models.md#td-mpc2) |

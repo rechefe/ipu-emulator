@@ -19,6 +19,8 @@ hidden 768, 12 heads, 1024 tokens a camera, LayerNorm and GELU-tanh).
 
 **One run is** one action chunk: 3 SigLIP images, the connector, the 16-layer VLM prefix (241 tokens), the 16-layer action expert over 10 flow steps (50 tokens).
 
+Guide: [SmolVLA on the kernels](../guides/smolvla.md) walks one layer from model to kernel calls to cycles.
+
 There are two mappings. The **token-major** one (features in the lanes) maps
 the whole model and is what the stage table below measures. The **channel-major** one
 (tokens in the lanes, the older kernels) is kept as the alternative; see
@@ -113,8 +115,8 @@ Per-layer map:
   token-major path (4,761,659 cycles a projection, from the pinned formula; a
   full-size run exceeds the harness's 1,000,000-cycle case limit).
 - **The cross-attention K / V projections are hoisted** out of the 10-step
-  loop: they depend only on the prefix, so the host computes them once per
-  chunk. That is a host scheduling decision, and it saves 28 M cycles.
+  loop: they depend only on the prefix, so they run once per chunk instead
+  of once a step (3.7 M cycles a run), which saves about 34 M cycles.
 - **Host-side steps are not counted**: the embedding gathers, SigLIP's patch
   im2col, the connector's pixel shuffle and the sinusoidal timestep
   embedding. The expert's self-attention K / V are appended to the KV cache by
