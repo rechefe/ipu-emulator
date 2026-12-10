@@ -89,6 +89,13 @@ def _test_deps(family_package):
         requirement("torch"),
     ]
 
+def _used_files(family, used):
+    """The :<kernel>_files of a kernel `uses` names: `<kernel>` of this family,
+    or `<family>/<kernel>` of another (only that kernel's own files, not its
+    family's, so FAMILY_DEPS stays acyclic)."""
+    other, _, kernel = used.rpartition("/")
+    return "//kernels/%s/%s:%s_files" % (other or family.rpartition("/")[2], kernel, kernel)
+
 def ipu_kernel(name = None, extra_deps = [], size = "large", shard_count = None, uses = []):
     """Declare kernel `name` from its folder.
 
@@ -99,9 +106,11 @@ def ipu_kernel(name = None, extra_deps = [], size = "large", shard_count = None,
         shard_count: shards of :<name> and :<name>_nightly; set it for a kernel
             with more than about 60 case x format runs, so a shard keeps inside
             the CI budget (Starlark cannot read kernel.toml to count them).
-        uses: kernels of the same family whose programs this one's stages
-            hook runs (E06-14: `ctx.run_stage("../<kernel>/<any>.asm")`), by
-            folder name; their files become this kernel's data.
+        uses: kernels whose files this one reads: a stages hook that runs their
+            programs (E06-14: `ctx.run_stage("../<kernel>/<any>.asm")`), a pack
+            or test module it loads by path. By folder name for the same
+            family, `<family>/<name>` for another family's kernel; their files
+            become this kernel's data.
     """
     name = name or native.package_name().rpartition("/")[2]
     files = native.glob(
@@ -118,7 +127,7 @@ def ipu_kernel(name = None, extra_deps = [], size = "large", shard_count = None,
     # same-family kernel's files (E06-14 stages).
     family = native.package_name().rpartition("/")[0]
     data = files + ["//" + family + ":files"] + [
-        "//" + family + "/" + used + ":" + used + "_files"
+        _used_files(family, used)
         for used in uses
     ]
     # The folder's Python (reference.py, test_*.py), in //kernels:lint; a

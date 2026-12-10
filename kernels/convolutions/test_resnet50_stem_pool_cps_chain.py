@@ -23,7 +23,8 @@ from ipu_isa.formats import ElementFormat
 
 FP32 = ElementFormat.FP32
 HERE = Path(__file__).parent
-CONV = HERE.parent / "convolutions"
+CONV = HERE
+POOLING = HERE.parent / "pooling"
 
 
 def _load(path):
@@ -33,9 +34,9 @@ def _load(path):
     return module
 
 
-POOL = _load(HERE / "maxpool2d_cm_cps" / "pack.py")
-POOL_T = _load(HERE / "maxpool2d_cm_cps" / "test_maxpool2d_cm_cps.py")
-MP_TM = _load(HERE / "maxpool2d_tm" / "test_maxpool2d_tm.py")
+POOL = _load(POOLING / "maxpool2d_cm_cps" / "pack.py")
+POOL_T = _load(POOLING / "maxpool2d_cm_cps" / "test_maxpool2d_cm_cps.py")
+MP_TM = _load(POOLING / "maxpool2d_tm" / "test_maxpool2d_tm.py")
 PW = _load(CONV / "pwconv2d_cm" / "test_pwconv2d_cm.py")
 BF = _load(CONV / "cm_tm_convert_bf" / "walk.py")
 CPS = _load(CONV / "conv2d_cm_cps" / "test_conv2d_cm_cps.py")
@@ -76,7 +77,7 @@ def test_stem_pool_and_the_cps_3x3_stay_cm():
     assert stem.result.cycles == PW.expected_cycles(dims)
     pdims = {"c": 64, "h": h, "w": w}
     pool = chain.run(
-        load_manifest(HERE / "maxpool2d_cm_cps"), pdims, {"x": stem.resident["y"]}, check=True
+        load_manifest(POOLING / "maxpool2d_cm_cps"), pdims, {"x": stem.resident["y"]}, check=True
     )
     assert pool.result.passed, pool.result.describe()
     assert pool.result.cycles == POOL_T.expected_cycles(pdims)
