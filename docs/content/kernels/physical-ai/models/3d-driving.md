@@ -70,7 +70,7 @@ Per-layer breakdown: `bazel run //tools/pai_mapping:pai_mapping_bin -- rvt2` (to
 
 ## 3D Diffuser Actor
 
-- **3D Diffuser Actor (4 cameras, 100 DDPM steps; config **[M]**)**: 134.6 M (C = 192, 8 heads of 24, FFN 768 as in the official PerAct / GNFactor scripts; ResNet-50 trunk 67%) cycles a run, 89.1% of SOL. Rate: 7.4 Hz (keyframe); CALVIN uses 25 diffusion steps, not 100. Fits 512 MiB: yes, 18 MiB.
+- **3D Diffuser Actor (4 cameras, 100 DDPM steps; config **[M]**)**: 134.6 M (C = 192, 8 heads of 24, FFN 768 as in the official PerAct / GNFactor scripts; ResNet-50 trunk 67%) cycles a run, 89.1% of SOL. Rate: 7.4 Hz (keyframe); CALVIN uses 25 diffusion steps, not 100. Fits 512 MiB: yes, about 31 MiB (trunk 1.45 M, FPN 0.43 M and 12 attention + FFN layers 5.31 M parameters at C = 192, FP32).
 
 **Layer to kernel:**
 

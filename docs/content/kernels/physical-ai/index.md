@@ -65,14 +65,14 @@ mapping, are on the model pages.
 | VQ-BeT (one 84 px ResNet-18, GPT d512 x 8 x 17 tokens; config **[M]**) | 5.63 M | 93.7 | 177 inf/s against about 10 Hz **[M]** | yes, 45 MiB | [VQ-BeT](models/policies.md#vq-bet) |
 | RDT-1B (3 cameras x 2 frames, SigLIP so400m, 28-layer DiT, 5 steps) | 15,592 M | 98.1 | 0.064 inf/s, 4.1 actions/s against about 6 Hz | no: 6.1 GiB of weights | [RDT-1B](models/vla.md#rdt-1b) |
 | Depth Anything V2-S (518 px; 266 px) | 478.2 M | 94.0; 93.9 | 2.1 / 10.2 fps (perception, 10 to 30 Hz) | yes, about 95 MiB weights + up to 300 MiB activations | [Depth Anything V2-S](models/perception.md#depth-anything-v2-s) |
-| 3D Diffuser Actor (4 cameras, 100 DDPM steps; C = 192, 25 steps on CALVIN; trunk **[M]**) | 134.6 M (C = 192, FFN 768; ResNet-50 trunk 67%) | 89.1 | 7.4 Hz (keyframe) | yes, 18 MiB | [3D Diffuser Actor](models/3d-driving.md#3d-diffuser-actor) |
+| 3D Diffuser Actor (4 cameras, 100 DDPM steps; C = 192, 25 steps on CALVIN; trunk **[M]**) | 134.6 M (C = 192, FFN 768; ResNet-50 trunk 67%) | 89.1 | 7.4 Hz (keyframe) | yes, about 31 MiB | [3D Diffuser Actor](models/3d-driving.md#3d-diffuser-actor) |
 | V-JEPA 2-AC (one planned action: CEM 800 samples x 10 iterations; config **[M]**) | 5.35 T | 96.9 | 5,348 s an action (the GPU reference is about 16 s **[M]**) | no: 3.8 GiB encoder + 1.1 GiB predictor | [V-JEPA 2-AC](models/world-models.md#v-jepa-2-ac) |
 | SAM 2 Hiera-T video tracking (1024^2, 7 memory frames; **[M]**) | 2,959 M **[M]** | 93.5 | 0.34 fps against 10 to 30 | yes, 149 MiB weights, peak about 444 MiB untiled | [SAM 2 (Hiera-T video tracking)](models/perception.md#sam-2-hiera-t-video-tracking) |
 | YOLOv8n (640^2; **[M]**) | 38.6 M | 87.4 | 25.9 fps against 30 | yes, 12 MiB | [YOLOv8n](models/perception.md#yolov8n) |
 | RT-DETR-R18 (640^2; **[M]**) | 363.4 M **[E]** | 90.0 | 2.8 fps against 30 | yes, about 76 MiB | [RT-DETR-R18](models/perception.md#rt-detr-r18) |
 | BEVFormer-tiny (6 cameras 480x800, ResNet-50, BEV 50x50, 3 + 6 layers; **[M]**) | 1,835 M **[E]** | 86.4 | 0.55 fps against 12 | yes, about 123 MiB weights, peak about 404 MiB | [BEVFormer-tiny](models/3d-driving.md#bevformer-tiny) |
 | PointPillars (KITTI, 12,000 pillars x 32 points, 496x432 BEV; **[M]**) | 289 M | 92.0 (the PFN fold drops MACs the count includes) | 3.5 fps against 10 | yes, 18 MiB weights, peak about 200 MiB (PFN input streamed) | [PointPillars](models/3d-driving.md#pointpillars) |
-| Cosmos Tokenizer CV8x8x8 encoder (17 frames 256^2; **[M]**) | 1,470 M a clip (factorized encoder) **[E]** **[M]** | 99.0 | 11.6 frames/s against 30 | yes, about 349 MiB weights, peak about 421 MiB | [Cosmos Tokenizer CV8x8x8](models/world-models.md#cosmos-tokenizer-cv8x8x8) |
+| Cosmos Tokenizer CV8x8x8 encoder (17 frames 256^2; **[M]**) | 1,470 M a clip (factorized encoder) **[E]** **[M]** | 99.0 | 11.6 frames/s against 30 | yes, about 162 MiB weights, peak about 234 MiB | [Cosmos Tokenizer CV8x8x8](models/world-models.md#cosmos-tokenizer-cv8x8x8) |
 | BAKU (2 cameras 128^2; **[M]**) | 9.88 M (ResNet-18 encoders 88%) | 92.6 | 101 Hz against 20 Hz | yes, about 115 MiB | [BAKU](models/policies.md#baku) |
 
 ### Table notes
