@@ -2,7 +2,8 @@
 # a pixel-major [H * W, C] map (one pixel a row, channels in the lanes: the
 # 1x1 conv's gemm_tm output, or conv2d_tm's): per channel, the softmax over
 # the pixels, then its expected x and y, as [2, C] (E[x] rows, then E[y]
-# rows). One binary for every shape: tiles and N are CR halves.
+# rows). N = H * W pixels, 2 <= N <= 128 (refused otherwise: px / py sit one
+# a lane in R0 / R1). One binary for every shape: tiles and N are CR halves.
 [kernel]
 op = "spatial_softmax_tm"
 formats = ["fp32"]                       # exp2 / reciprocal ACTIVATE.EXACT
@@ -10,8 +11,8 @@ tables = "tables.py:tables"
 
 [params]
 channels = { type = "int", min = 1, max = 4096 }   # C (keypoints), 128 a tile
-H        = { type = "int", min = 1, max = 128 }
-W        = { type = "int", min = 1, max = 128 }
+H        = { type = "int", min = 1, max = 128 }     # 2 <= H * W <= 128: px, py of every pixel
+W        = { type = "int", min = 1, max = 128 }     # fill R0 / R1 (n_ok refuses the rest)
 l2e      = { type = "float", default = 1.4426950216293335 }   # fp32(log2(e)) / temperature (robomimic: temperature 1)
 spread   = { type = "float", default = 3.0 }       # generator only: x ~ N(0, spread)
 

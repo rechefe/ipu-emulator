@@ -20,6 +20,9 @@
       buf  row 0 l2e max, 1 1 / den, 2 numx, 3 numy, 4 .. 3 + N e[p].
     R0 = px, R1 = py (Ra lane p = px[p], 128 + p = py[p]): MULT.RC.VE's LR
     scalar select reads them by pixel index.
+    LIMITS: 2 <= N = H * W <= 128 (kernel.toml's n_ok refuses the rest): a
+    pixel's px / py are one lane of R0 / R1, and the passes need a first and
+    a last pixel word.
 
     PASSES per tile j (k is the pixel; one MULT a word, at its floor):
       max   l2e * x[k] (MULT.RC.VE by the CR constant), ACC.MAX; N words + 1.

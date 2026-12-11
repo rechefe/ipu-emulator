@@ -27,7 +27,7 @@ import torch
 
 from ipu_harness.assembly import AssemblyCache, assemble
 from ipu_harness.cases import inputs_for
-from ipu_harness.params import plan_case
+from ipu_harness.params import PlanError, plan_case
 from ipu_isa.formats import ElementFormat
 
 FP32 = ElementFormat.FP32
@@ -53,10 +53,11 @@ def expected_cycles(rows: int, features: int, group: int) -> int:
 def _run(kernel, cases, run_case, name):
     (case,) = [c for c in cases if c.name == name]
     plan = plan_case(kernel, case.values, FP32, case=case.decl)
-    x = np.asarray(inputs_for(case, plan).tensors["x"], np.float64)
+    xn, yn = ("xt", "yt") if plan.params["tile_packed"] else ("x", "y")
+    x = np.asarray(inputs_for(case, plan).tensors[xn], np.float64)
     result = run_case(case, FP32)
     assert result.passed, result.describe()
-    return np.asarray(result.outputs["y"], np.float64), x, plan.params
+    return np.asarray(result.outputs[yn], np.float64), x, plan.params
 
 
 def test_dreamer_categorical_with_unimix(kernel, cases, run_case):
@@ -95,30 +96,50 @@ def test_groups_not_dividing_128(kernel, cases, run_case, name):
     model formula holds, and it is not a softmax over the wrong grouping."""
     y, x, p = _run(kernel, cases, run_case, name)
     g, rows, f = p["group"], p["rows"], p["features"]
-    ref = _ref()
-    yu, xu = ref.unpack(y, g, f), ref.unpack(x, g, f)
     keep, floor = p["mix_keep"], p["mix_floor"]
-    probs = torch.softmax(torch.from_numpy(xu).view(rows, -1, g), -1).view(rows, -1).numpy()
-    np.testing.assert_allclose(yu, probs / keep + floor, rtol=1e-4, atol=1e-6)
-    np.testing.assert_allclose(yu.reshape(rows, -1, g).sum(-1), 1 / keep + g * floor, rtol=1e-5)
-    assert yu.max() > 0.5, "not peaked"
+    probs = torch.softmax(torch.from_numpy(x).view(rows, -1, g), -1).view(rows, -1).numpy()
+    np.testing.assert_allclose(y, probs / keep + floor, rtol=1e-4, atol=1e-6)
+    np.testing.assert_allclose(y.reshape(rows, -1, g).sum(-1), 1 / keep + g * floor, rtol=1e-5)
+    assert y.max() > 0.5, "not peaked"
     other = g + 1 if f % (g + 1) == 0 else g * 2
     if f % other == 0:
-        wrong = torch.softmax(torch.from_numpy(xu).view(rows, -1, other), -1).view(rows, -1)
-        assert not np.allclose(yu, wrong.numpy(), atol=1e-3), f"softmax over groups of {other}"
-    contiguous = (
-        torch.softmax(torch.from_numpy(x[:, :f]).view(rows, -1, g), -1).view(rows, -1).numpy()
-    )
-    assert not np.allclose(yu, contiguous, atol=1e-3), "groups straddling the tiles"
+        wrong = torch.softmax(torch.from_numpy(x).view(rows, -1, other), -1).view(rows, -1)
+        assert not np.allclose(y, wrong.numpy(), atol=1e-3), f"softmax over groups of {other}"
 
 
-def _ref():
+def _pack():
     spec = importlib.util.spec_from_file_location(
-        "softmax_groups_tm_ref", Path(__file__).with_name("reference.py")
+        "softmax_groups_tm_pack", Path(__file__).with_name("pack.py")
     )
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    return module
+    return module.group_tiles
+
+
+class _Plan:
+    def __init__(self, group):
+        self.params = {"group": group}
+
+
+@pytest.mark.parametrize(("group", "features"), [(9, 576), (40, 720), (5, 720), (32, 96)])
+def test_the_layout_puts_whole_groups_in_a_tile(group, features):
+    """Tile t holds groups n t .. n t + n - 1 in lanes 0 .. n G - 1, zero past
+    them (no group straddles a tile); from_rows reads back the features only:
+    the padding lanes, whatever the kernel leaves in them, are dropped."""
+    pack, plan = _pack(), _Plan(group)
+    used = (128 // group) * group
+    x = np.arange(1, 2 * features + 1, dtype=np.float64).reshape(2, features)
+    r = pack.to_rows(x, plan)
+    ct = -(-features // used)
+    assert r.shape == (2 * ct, 128)
+    assert pack.rows(x.shape, plan) == 2 * ct
+    for t in range(ct):
+        lanes = min(used, features - t * used)
+        np.testing.assert_array_equal(r[t, :lanes], x[0, t * used : t * used + lanes])
+        assert not r[t, lanes:].any()
+    noisy = r.copy()
+    noisy[noisy == 0] = 7.0
+    np.testing.assert_array_equal(pack.from_rows(noisy, plan, x.shape), x)
 
 
 def test_cycles_follow_the_formula(kernel, cases, run_case):
@@ -150,3 +171,12 @@ def test_model_shape_table():
     for name, cyc in table.items():
         print(f"{name}: {cyc}")
     assert table["TD-MPC2 SimNorm 563 x 512 / 8"] < 23 * 563 * 4
+
+
+@pytest.mark.parametrize(("group", "packed"), [(9, False), (48, False), (32, True), (2, True)])
+def test_a_layout_that_does_not_match_g_is_refused(kernel, group, packed):
+    """tile_packed must be true exactly when G does not divide 128."""
+    params = {"rows": 1, "features": 4 * group * (128 // group), "group": group}
+    with pytest.raises(PlanError):
+        plan_case(kernel, {**params, "tile_packed": packed}, FP32)
+    plan_case(kernel, {**params, "tile_packed": not packed}, FP32)

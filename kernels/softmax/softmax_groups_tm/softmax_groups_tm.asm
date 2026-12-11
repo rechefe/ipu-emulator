@@ -4,12 +4,14 @@
     DreamerV3's categorical latents (32 groups x 32 classes, unimix u =
     0.01), TD-MPC2's SimNorm (softmax over groups of 8 of the 512-d latent),
     any grouped / segmented softmax (any G, see ANY G below). Rows
-    are token-major (samples in rows, features in the lanes, gemm_tm's y
-    layout): x ["rows", "features"], row r * ct + t holds features 128 t
-    .. (ct = ceil(features / 128)), features a multiple of G. A group never
-    straddles a 128-lane tile, so the kernel walks TILES = rows * ct tiles,
-    each 128 / G = n whole groups; padding lanes (0) form whole groups,
-    whose (uniform) output is cropped.
+    are token-major (samples in rows, features in the lanes): x ["rows",
+    "features"], features a multiple of G: row r * ct + t holds n = 128 //
+    G whole groups, groups n t .. n t + n - 1 in lanes 0 .. n G - 1 (ct =
+    ceil(features / (n G))). G dividing 128: features 128 t .., gemm_tm's y
+    layout (x / y); other G: tile_packed, x / y bound as xt / yt (pack.py;
+    the same CRs, the same program). A group never straddles a 128-lane tile,
+    so the kernel walks TILES = rows * ct tiles of n groups each; the lanes
+    past the last group (0) are padding whose output pack.py drops.
         e = 2^(c x - c max_g),  y = e * keep / SUM_g e + floor
     c = exp2_scale (log2(e) for a plain softmax, a temperature folds in),
     keep = 1 - u passed as mix_keep = 1 / (1 - u) (it scales the sums, so
@@ -23,8 +25,9 @@
     cheaper per G, both a pass a step over a batch of tiles (every word one
     load ahead, no store -> reload bubble inside a pass), every word a MULT
     word (MULT-bound):
-    AGG path (G >= 32, n = 128 / G <= 4 groups a tile), batches of G tiles
-      (one R_ACC lane per (tile, group)), words a tile:
+    AGG path (G >= 17, n = 128 // G <= 7 groups a tile), batches of
+      cap = 128 // n tiles (G when G divides 128; one R_ACC lane per (tile,
+      group)), words a tile:
         max   n: x * c from lane g G (rc_idx), AGG.MAX.FIRST -> lane f
         exp   1 + n: x * c (FIRST), then per group c max_g broadcast through
               mask slot g (MULT.EE, pad 0), ACC.SUB; exp2 -> e (y's rows)
@@ -53,7 +56,7 @@
 
     ANY G (2 .. 128). G not dividing 128: rows are tile-packed, tile t
       lanes 0 .. n G - 1 = groups n t .. (n = 128 // G, ct = ceil(features
-      / (n G))), the lanes past n G pinned by the reference. G >= 17 runs
+      / (n G))), the lanes past n G padding (pack.py). G >= 17 runs
       the AGG path (n <= 7 mask slots; rc set per group, batches of 128 // n
       tiles). Other G <= 15 run SEG (L = ceil(log2 G)): masks "i +- s in
       i's group" (masks.py) make the XOR level a bidirectional group max
@@ -79,7 +82,7 @@
 {%- set DS = "CR15.L" %}
 {%- set QF = "CR0.L" %}
 {%- set M = DS ~ " " ~ QF %}
-{%- set X = cr.x %}{%- set Y = cr.y %}{%- set LV = cr.lv %}{%- set STAT = cr.stat %}
+{%- set X = cr.xt if tile_packed else cr.x %}{%- set Y = cr.yt if tile_packed else cr.y %}{%- set LV = cr.lv %}{%- set STAT = cr.stat %}
 {%- set C = cr.exp2_scale %}{%- set KEEP = cr.mix_keep %}{%- set FLOOR = cr.mix_floor %}
 {%- set CAP = cr.cap %}
 {%- set GH = cr.gsel ~ ".L" %}{%- set NH = cr.gsel ~ ".H" %}

@@ -11,9 +11,10 @@ broken kernel could not produce.
 from __future__ import annotations
 
 import numpy as np
+import pytest
 
 from ipu_harness.assembly import AssemblyCache, assemble
-from ipu_harness.params import plan_case
+from ipu_harness.params import PlanError, plan_case
 from ipu_isa.formats import ElementFormat
 
 FP32 = ElementFormat.FP32
@@ -55,3 +56,16 @@ def test_large_logits_pick_the_peak(cases, run_case):
     grid = np.array([-1.0, -1 / 3, 1 / 3, 1.0])
     assert np.all(np.isfinite(y))
     assert np.median(np.min(np.abs(y[..., None] - grid), axis=-1)) < 1e-3
+
+
+@pytest.mark.parametrize(("h", "w"), [(1, 1), (9, 15), (12, 12), (128, 128)])
+def test_maps_outside_2_to_128_pixels_are_refused(kernel, h, w):
+    """N = H * W must be 2 .. 128 (px / py one a lane of R0 / R1)."""
+    with pytest.raises(PlanError) as error:
+        plan_case(kernel, {"channels": 4, "H": h, "W": w}, FP32)
+    assert error.value.key == "derived.n_ok"
+
+
+@pytest.mark.parametrize(("h", "w"), [(1, 2), (8, 16)])
+def test_maps_of_2_and_128_pixels_plan(kernel, h, w):
+    plan_case(kernel, {"channels": 4, "H": h, "W": w}, FP32)

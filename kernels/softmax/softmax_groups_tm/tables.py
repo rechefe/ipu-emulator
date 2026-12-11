@@ -10,9 +10,10 @@ are small working buffers rewritten and reread throughout the run."""
 def tables(plan):
     p, d = plan.params, plan.derived
     batches = -(-d["tiles"] // d["cap"])
+    x, y = ("xt", "yt") if p["tile_packed"] else ("x", "y")
     out = {
-        "x": {"repetitions": 1 + batches, "overhead_rows": 1},
-        "y": {"repetitions": 1 + 2 * batches, "jump_back": 1, "overhead_rows": 1},
+        x: {"repetitions": 1 + batches, "overhead_rows": 1},
+        y: {"repetitions": 1 + 2 * batches, "jump_back": 1, "overhead_rows": 1},
         "masks": {"whole_run": True},
         "ones": {},
     }
