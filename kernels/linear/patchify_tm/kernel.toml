@@ -1,0 +1,94 @@
+# patchify_tm: ViT patch rows (on-chip im2col, stride = patch) from a
+# pixel-major image, FP32: patches[t, (ky, kx, c)] = img[py P + ky, px P + kx, c].
+# gemm_tm then embeds them (in_features = P P C, torch's Conv2d weight
+# permuted to (out, ky, kx, c)). One binary for every shape (patchify_tm.asm).
+[kernel]
+op = "patchify"
+formats = ["fp32"]
+tables = "tables.py:tables"              # the image is re-walked a token, the masks a token
+
+[params]
+patch    = { type = "int", min = 2, max = 32 }       # SigLIP / DINOv2 14, ViT 16 / 32
+height   = { type = "int", min = 2, max = 1024 }
+width    = { type = "int", min = 2, max = 1024 }
+channels = { type = "int", min = 1, max = 4, default = 3 }
+
+[derived]
+gh     = "height // patch"                   # patch rows (a remainder row is dropped, as Conv2d does)
+gw     = "width // patch"
+tokens = "gh * gw"
+seg    = "patch * channels"                  # S: a kernel row's contiguous run
+feat   = "patch * seg"                       # in_features of the patch GEMM
+rw     = "ceil(width * channels / 128)"      # img rows an image row
+ct     = "ceil(feat / 128)"                  # patches rows a token
+s_ok   = "1 / (1 + max(0, seg - 127))"       # refused unless S <= 127 (a segment's two rows in one slot pair)
+g_ok   = "1 / (1 + max(0, 1 - gh) + max(0, 1 - gw))"
+c_seg  = "halves(rw, seg)"
+c_rc   = "halves((seg - 128 + 65536) % 65536, 256 - seg)"
+c_rcs  = "halves(384 - seg, patch - 1)"
+c_thr  = "halves((128 - 2 * seg + 65536) % 65536, 256 - 2 * seg)"
+c_lane = "halves(128, 256)"
+c_tok  = "halves(gw, ct)"
+prw    = "patch * rw"
+kend   = "gh * patch * rw"
+c_m    = "halves(128 - seg, 0)"
+
+[inputs.img]
+shape = ["height", "width * channels"]   # HWC: row y rw + (x C + c) // 128
+
+[outputs.patches]
+shape = ["tokens", "feat"]               # gemm_tm's x: row t ct + j
+
+[scratch.masks]                          # one R_MASK image a kernel row (slot 0 A, 1 B, 2 none)
+shape = ["patch", 128]
+bytes = "pack.py:masks"
+
+[abi]
+img     = "CR2"
+patches = "CR3"
+masks   = "CR4"
+c_seg   = "CR5"
+c_rc    = "CR6"
+c_rcs   = "CR7"
+c_thr   = "CR8"
+c_lane  = "CR9"
+c_tok   = "CR10"
+prw     = "CR11"
+kend    = "CR12"
+c_m     = "CR13"
+
+[golden]
+reference = "reference.py:reference"     # a copy: EXACT
+
+[cases.default]                          # SigLIP's patch 14 on a 2 x 2 patch image
+patch = 14
+height = 28
+width = 28
+
+[cases.vit16]                            # patch 16: P P C = 768 ends on a row (the overhead row)
+patch = 16
+height = 48
+width = 32
+
+[cases.remainders]                       # rows / columns past the last patch dropped; 1, 3, 4 channels
+patch = 14
+height = 30
+width = 45
+channels = [1, 3, 4]
+
+[cases.patches]                          # S = 6 (many segments a row), 96 (crossings back to back)
+patch = [2, 7, 32]
+height = 32
+width = 32
+
+[cases.strip]                            # one patch row of a 224-wide image: 16 tokens, carries
+patch = 14
+height = 14
+width = 224
+
+[benchmark]
+per = "height"
+points = [
+    { patch = 14, height = 224, width = 224 },
+    { patch = 16, height = 224, width = 224 },
+]

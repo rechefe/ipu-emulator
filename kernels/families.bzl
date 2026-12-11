@@ -40,7 +40,7 @@ KERNELS = {
     ],
     "detect": ["channel_peak", "score_threshold"],
     "elementwise": ["residual_add", "residual_add_rows", "scale"],
-    "linear": ["fully_connected"],
+    "linear": ["fully_connected", "gather_rows", "gemm_tm", "gemv_act", "onehot_gather", "patchify_tm", "pfn_pillar", "pointnet_layer"],
     "matmul": [
         "matmul_small",
         "matmul_x128_2tg_c2",
@@ -98,4 +98,5 @@ KERNELS = {
 #: example attention uses softmax's layouts.
 FAMILY_DEPS = {
     "attention": ["softmax"],
+    "linear": ["pooling"],
 }
