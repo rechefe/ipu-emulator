@@ -13,7 +13,7 @@ import torch
 import torch.nn.functional as F
 
 from ipu_harness.assembly import AssemblyCache, assemble
-from ipu_harness.cases import inputs_for
+from ipu_harness.cases import at_values, inputs_for
 from ipu_harness.params import plan_case
 from ipu_isa.formats import ElementFormat
 
@@ -71,10 +71,25 @@ def test_cycles_are_the_header_formula(kernel, cases, run_case):
         assert result.cycles == expected_cycles(case.values), case.name
 
 
-def test_dreamer_full_size_cycles():
+def test_dreamer_full_size_formula_table():
+    """A formula evaluation only (it cannot fail unless the formula or the table
+    is edited): the header's counts at DreamerV3's full sizes. The emulator
+    runs at these sizes are the next test."""
     for (h, w, c), cycles in DREAMER.items():
         assert expected_cycles({"channels": c, "h_in": h, "w_in": w, "k": 2}) == cycles
     assert sum(DREAMER.values()) == 7236
+
+
+def test_dreamer_full_sizes_run_in_the_formula_cycles(kernel, cases, run_case):
+    """Every full-size pool (up to 64 x 64 x 96, about 1 s each) run on the
+    emulator: the measured cycles are the header's count and the output
+    matches the golden."""
+    default = next(case for case in cases if case.name == "default")
+    for (h, w, c), cycles in DREAMER.items():
+        values = {"channels": c, "h_in": h, "w_in": w, "k": 2}
+        result = run_case(at_values(default, f"dreamer_{h}x{w}x{c}", values), FP32)
+        assert result.passed, result.describe()
+        assert result.cycles == cycles, (h, w, c)
 
 
 def test_every_case_renders_one_program(kernel, cases):

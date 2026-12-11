@@ -25,7 +25,7 @@ clm    = "channels - 129"
 ds_qf  = "halves(ds(128), case_qf)"
 
 [inputs.x]
-shape = ["channels", "lanes"]            # row c * tiles + t; lanes past a frame's points: any value
+shape = ["channels", "lanes"]            # row c * tiles + t; lanes past a frame's points: any FINITE value (Inf / NaN would reach R_ACC's zeroing, x * 0)
 
 [outputs.y]
 shape = ["frames", "channels"]           # row f * ceil(channels / 128) + c // 128

@@ -14,7 +14,10 @@
           frame starts on a tile) are never read: they may hold anything.
       y   frames x ceil(channels / 128) rows, row (f, cb), channel c in lane
           c % 128 of row (f, c // 128) -- the [batch, features] input of a
-          features-in-lanes linear (gemv_act). Lanes past channels are 0.
+          features-in-lanes linear (gemv_act). Lanes past channels are 0 on
+          one condition: x is finite everywhere, the padding lanes included.
+          R_ACC is zeroed by a loaded row x 0.0, and Inf * 0 or NaN * 0 is
+          NaN, so an Inf or NaN anywhere in that row leaves NaN in R_ACC.
 
     METHOD: each (c, f) tile goes once through the MULT (x 1.0) into AGG.MAX,
     which reduces its first valid_elements lanes into lane c of R_ACC: the

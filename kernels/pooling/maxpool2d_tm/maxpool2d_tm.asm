@@ -3,7 +3,8 @@
     x[2 oh - 1 + dh, 2 ow - 1 + dw, c] (dh, dw < 3): torch MaxPool2d(3, 2, 1)
     on a pixel-major image, FP32
 
-    The ResNet-18 stem pool (Diffusion Policy's and RT-1's vision encoders),
+    The ResNet-18 stem pool (Diffusion Policy's vision encoder; RT-1's
+    EfficientNet-B3 has no such pool),
     between the stem (gemm_tm on im2col patches: one pixel a row, 64
     channels in lanes 0-63) and layer1 (conv2d_tm_c64, which reads P64).
     LAYOUT: x ["h_in", "w_in", "channels"], row h * w_in + w, zero past

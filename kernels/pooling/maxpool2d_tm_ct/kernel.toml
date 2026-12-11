@@ -83,7 +83,7 @@ h_in = [1, 2, 5]
 w_in = [1, 2, 7]
 k = 3
 
-[cases.dreamer]                          # DreamerV3 encoder pools, scaled down (full size: the formula)
+[cases.dreamer]                          # DreamerV3 encoder pools, scaled down (full size: test_dreamer_full_sizes_run_in_the_formula_cycles)
 channels = [96, 144, 192]
 h_in = 8
 w_in = 8

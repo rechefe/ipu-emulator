@@ -54,6 +54,16 @@ def test_the_output_is_each_frames_max(kernel, cases, run_case, name):
     assert result.cycles == cycle_model(p["channels"], p["frames"], p["points"])
 
 
+def test_every_case_runs_in_the_modelled_cycles(kernel, cases, run_case):
+    """All cases, not three: the max(3, ftiles) branch (points <= 256), channels
+    1 / 128 / 129 and frames 1 / 3 each meet the emulator's count."""
+    for case in cases:
+        result = run_case(case, FP32)
+        assert result.passed, result.describe()
+        p = case.values
+        assert result.cycles == cycle_model(p["channels"], p["frames"], p["points"]), case.name
+
+
 def test_the_guard_fails_on_the_padding_and_the_wrong_frame():
     rng = np.random.default_rng(3)
     x = rng.uniform(-1, 1, (5, 2 * 384)).astype(np.float32)
