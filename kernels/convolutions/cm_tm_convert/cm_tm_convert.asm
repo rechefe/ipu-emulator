@@ -151,8 +151,8 @@ fin:
     {{SEED}} ; B fin ;;
 nextc:
     INC {{c}} 1 ; INC {{lc}} 1 ;;
-    BGE.S {{c}} CR9.L halt ;;
+    BGE.S {{c}} CR9.L done ;;
     BLT.S {{lc}} {{c128}} chan ;;
     SET {{lc}} CR0 ; INC {{toff}} 1 ; B chan ;;
-halt:
+done:
     HALT ;;
