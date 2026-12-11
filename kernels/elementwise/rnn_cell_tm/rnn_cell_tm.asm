@@ -60,6 +60,9 @@
     start, so every operand is loaded at least one word ahead; a load in the
     word that reads the register is fine (it lands after the read).
 ========================================================================== -#}
+{%- if lstm and dreamer %}
+    lstm_and_dreamer_are_exclusive ;;   {#- refused: the cells are one or the other -#}
+{%- endif %}
 {%- set DS = "CR15.L" %}
 {%- set QF = "CR0.L" %}
 {%- set GATES = "CR2" %}                {#- gates | gates3 -#}

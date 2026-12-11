@@ -9,7 +9,9 @@ across calls against torch.
   token 0 costs 3 ct (+ ct (N + 2) storing h(0)) instead of a block
   (expected_cycles); every block is at 4N + 5 words, LOAD-bound.
 - Sequence: a 3-token prefill from h = 0 then two 1-token decodes, the state
-  handed over in XMEM, match one float64 scan over the 5 tokens.
+  handed over in XMEM, match one float64 scan over the 5 tokens, written
+  here in mamba_ssm's selective_scan_ref form (A [C, N] = -exp(A_log),
+  natural exp, state [C, N]), not the kernel's reference.py.
 """
 
 from __future__ import annotations
@@ -130,6 +132,21 @@ def test_every_case_renders_one_program(kernel, cases):
     assert cache.assembled == 1, f"{cache.assembled} distinct programs over {len(cases)} cases"
 
 
+def selective_scan_mamba(u, delta, a, b, c, d):
+    """mamba_ssm's selective_scan_ref (delta_softplus=True, no z, no delta bias)
+    for one sequence, written independently of reference.py: u, delta [L, C],
+    A [C, N], B, C [L, N], D [C]. Returns y [L, C] and the last state [C, N]."""
+    delta = torch.log1p(torch.exp(delta))  # softplus
+    delta_a = torch.exp(torch.einsum("lc,cn->lcn", delta, a))
+    delta_b_u = torch.einsum("lc,ln,lc->lcn", delta, b, u)
+    x = torch.zeros_like(a)
+    ys = []
+    for i in range(u.shape[0]):
+        x = delta_a[i] * x + delta_b_u[i]
+        ys.append(torch.einsum("cn,n->c", x, c[i]))
+    return torch.stack(ys) + u * d, x
+
+
 def test_prefill_then_decode_matches_torch(kernel):
     rng = np.random.default_rng(11)
     channels, n, lane, total = 200, 16, 13, 5
@@ -148,17 +165,16 @@ def test_prefill_then_decode_matches_torch(kernel):
         assert step.result.passed, step.result.describe()
         ys.append(np.asarray(step.result.outputs["y"], np.float64))
         state = {"h": step.resident["h_out"]}
-    t = {k: torch.from_numpy(v) for k, v in {"x": x, "dt": dt, "bc": bc, "a2": a2, "d": d}.items()}
-    y_ref, h_ref = REF.scan(
-        t["x"],
-        t["dt"],
-        t["bc"][:, lane : lane + n],
-        t["bc"][:, lane + n :],
-        t["a2"],
-        t["d"],
-        torch.zeros(n, channels, dtype=torch.float64),
+    a = torch.from_numpy(a2.T * np.log(2.0))  # A [C, N]: a2 = A^T log2(e)
+    y_ref, h_ref = selective_scan_mamba(
+        torch.from_numpy(x),
+        torch.from_numpy(dt),
+        a,
+        torch.from_numpy(bc[:, lane : lane + n]),
+        torch.from_numpy(bc[:, lane + n : lane + 2 * n]),
+        torch.from_numpy(d),
     )
     np.testing.assert_allclose(np.vstack(ys), y_ref.numpy(), rtol=1e-4, atol=1e-5)
-    h_last = np.asarray(step.result.outputs["h_out"], np.float64)
-    np.testing.assert_allclose(h_last, h_ref.numpy(), rtol=1e-4, atol=1e-5)
+    h_last = np.asarray(step.result.outputs["h_out"], np.float64)  # [N, C]
+    np.testing.assert_allclose(h_last, h_ref.numpy().T, rtol=1e-4, atol=1e-5)
     assert np.abs(h_ref.numpy()).max() > 0.05, "the state barely moved"

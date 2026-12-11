@@ -12,7 +12,10 @@ DreamerV3's 2023 GRU (``nets.py`` RSSM._gru at c64680b: Linear with
 norm='layer', no bias, LayerNorm eps 1e-3 over all 3 deter units) puts
 kernels/normalize/layernorm_rows between the GEMM and the cell (gamma / beta
 permuted the same way; LayerNorm is permutation-invariant); the cell adds
-the update gate's -1.
+the update gate's -1. The permutation argument needs deter % 128 == 0:
+otherwise gate_rows pads each gate's last tile, the padding lanes sit
+between real features, and LayerNorm over the first 3 deter lanes would
+count padding and miss real units. The test asserts it.
 
 Cross-family use: linear (gemm_tm) and normalize (layernorm_rows), declared
 in kernels/families.bzl FAMILY_DEPS["elementwise"].
@@ -96,7 +99,7 @@ def test_gemm_then_cell_matches_torch(cell, batch, inp, hid, steps):
 
     chain = Chain(FP32)
     h_in, state = h0, ({"c": c0} if cell == "lstm" else {})
-    cycles, held_now = [], []
+    held_now = []
     for t in range(steps):
         hw = _step_gemm(chain, batch, h_in, w_h, b=b_h)
         gates = _step_gemm(chain, batch, xs[t], w_x, r=hw.resident["y"])
@@ -107,7 +110,6 @@ def test_gemm_then_cell_matches_torch(cell, batch, inp, hid, steps):
             CELL, {"batch": batch, "hidden": hid, "lstm": cell == "lstm"}, ins, check=True
         )
         assert out.result.passed, out.result.describe()
-        cycles.append((hw.result.cycles, gates.result.cycles, out.result.cycles))
         for held in held_now:
             chain.release(held)
         h_in = chain.hold(out.resident["h_out"])
@@ -127,15 +129,12 @@ def test_gemm_then_cell_matches_torch(cell, batch, inp, hid, steps):
                 h = mod(x, h)
     np.testing.assert_allclose(h_ipu, h.numpy(), rtol=1e-4, atol=2e-5)
     assert np.abs(h.numpy() - h0).max() > 0.05
-    gemm, cellc = sum(a + b for a, b, _ in cycles), sum(c for *_, c in cycles)
-    print(
-        f"{cell} {batch}x{inp}->{hid}: per step {cycles[0]}, GEMM share {gemm / (gemm + cellc):.1%}"
-    )
 
 
 def test_dreamer_2023_gemm_layernorm_cell():
     """GRU with LayerNorm (DreamerV3 2023): gemm_tm x2 -> layernorm_rows -> cell."""
     batch, inp, deter, steps, eps = 2, 32, 256, 2, 1e-3
+    assert deter % 128 == 0, "LayerNorm over gate_rows' layout needs whole tiles"
     rng = np.random.default_rng(5)
     k = 1 / np.sqrt(deter + inp)
     w = rng.uniform(-k, k, (3 * deter, deter + inp))  # on [deter, x], no bias (norm='layer')

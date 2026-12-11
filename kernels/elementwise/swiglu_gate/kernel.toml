@@ -1,7 +1,8 @@
 # swiglu_gate: y = silu(g) * u elementwise, channel-major ["channels", "tokens"]
 # (the SwiGLU gate between gate/up and down of a Llama-style MLP: SmolVLA,
 # OpenVLA, pi0). One binary for every shape: the program walks
-# rows = channels * ceil(tokens / 128) whole rows (CR6).
+# rows = channels * ceil(tokens / 128) whole rows (CR6). Cycles: 3 rows + 2;
+# test_swiglu_gate.py pins it and the one binary on every case.
 [kernel]
 op = "swiglu_gate"
 formats = ["fp32"]                  # ACTIVATE.EXACT silu: FP32 only

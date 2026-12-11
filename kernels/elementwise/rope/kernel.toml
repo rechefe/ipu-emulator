@@ -1,5 +1,7 @@
 # rope: half-split rotary position embedding on channel-major x, FP32 (Physical-AI K3).
 # cos/sin are precomputed and gathered on the host for this call's positions.
+# Cycles: 4 heads J + 5, J = head_dim / 2 * ceil(tokens / 128); one binary for
+# every shape. test_rope.py pins both on every case.
 [kernel]
 op = "rope"
 formats = ["fp32"]

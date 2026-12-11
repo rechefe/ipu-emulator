@@ -2,6 +2,15 @@
 # the lanes), FP32, rotate_half as an R_CYCLIC lane shift. Rotates a run of
 # row(s) of each token's row group: q, k, or q and k in place inside a fused
 # [q | k | v] GEMM output. cos / sin precomputed and gathered on the host.
+# The kernel rotates WHOLE rows: lanes start .. start + 128 rows - 1, so a
+# run that ends inside a row also rotates the rest of that row. Inside a
+# row group that would reach the next part (q's run into k's first head), and
+# a second call rotating that part would rotate it twice, so a run that does
+# not end on a row boundary must end the row group (whole_rows refuses the
+# rest; test_rope_tm.py). Hence, in place inside a fused [q | k | v] group
+# whose q width is not a multiple of 128 (SmolVLA: 960), rotate q and k in
+# one call (fused_qk), or split at a row boundary: q's first heads up to it
+# (features 896) and then the rest of q with k (k_slice).
 [kernel]
 op = "rope_tm"                          # x [tokens, width]; rope takes channel-major [heads * head_dim, tokens]
 formats = ["fp32"]
@@ -26,6 +35,7 @@ yfirsts   = "halves(65535, (0 - rows) % 65536)"  # y's first row - 1 | - ystride
 rm1       = "rows - 1"
 tm1       = "tokens - 1"
 ds_qf     = "halves(ds(128), case_qf)"
+whole_rows = "1 / (1 + min(1, (start + features) % 128) * min(1, max(0, width - start - features)))"   # refused: a run ending mid-row before the row group's end
 
 [inputs.x]
 shape = ["tokens", "width"]             # row t * xstride + j, zero past width
@@ -81,7 +91,7 @@ width = 1600
 features = 1280
 generator = "gen.py:positions_from_241"
 
-[cases.k_slice]                         # k alone inside the fused group: rows 7.. hold k from lane 64
+[cases.k_slice]                         # rows 7..9 of the fused group: q's last head (lanes 0..63 of row 7) and k
 tokens = 3
 width = 1600
 start = 896

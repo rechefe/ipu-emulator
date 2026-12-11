@@ -195,3 +195,12 @@ def test_recurrence_matches_torch(kernel, cell, batch, inp, hid, steps):
                 h = REF.dreamer_cell(*g.split(hid, 1), h)
     np.testing.assert_allclose(h_host, h.numpy(), rtol=1e-4, atol=1e-5)
     assert np.abs(h.numpy() - h0).max() > 0.05, "the state barely moved"
+
+
+def test_lstm_and_dreamer_together_are_refused(kernel):
+    """The program renders no binary for both cells (the asm would otherwise
+    take the dreamer branch silently)."""
+    plan = plan_case(kernel, {"batch": 2, "hidden": 128, "lstm": True, "dreamer": True}, FP32)
+    with pytest.raises(Exception) as refused:  # noqa: B017 -- the assembler's parse error, by its text below
+        assemble(plan)
+    assert "lstm_and_dreamer_are_exclusive" in str(refused.value), refused.value

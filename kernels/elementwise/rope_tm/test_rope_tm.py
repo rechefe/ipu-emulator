@@ -9,8 +9,10 @@ row group.
   [tokens, 128] by gen.rope_tables, give the y of an independent
   ``apply_rope`` (``x * cos + rotate_half(x) * sin`` on [tokens, heads, D]).
 - In place: with y's CR bound to x's table, ystride = the row group and
-  yfirst = 0, q and k of a fused [q | k | v] buffer are rotated where they
+  yfirst = 0, q and k of a fused [q | k | v] region are rotated where they
   are and v is left alone.
+- Whole rows: a run ending mid-row before the row group's end (it would
+  rotate the next part's lanes too) is refused.
 """
 
 from __future__ import annotations
@@ -24,7 +26,7 @@ import pytest
 from ipu_harness.assembly import AssemblyCache, assemble
 from ipu_harness.cases import inputs_for
 from ipu_harness.chain import Chain
-from ipu_harness.params import plan_case
+from ipu_harness.params import PlanError, plan_case
 from ipu_harness.runner import RunOptions, run_kernel
 from ipu_isa.formats import ElementFormat
 
@@ -142,7 +144,7 @@ def test_every_case_renders_one_program(kernel, cases):
     assert cache.assembled == 1, f"{cache.assembled} distinct programs over {len(cases)} cases"
 
 
-def test_q_and_k_rotate_in_place_inside_the_fused_qkv_buffer(kernel, cases):
+def test_q_and_k_rotate_in_place_inside_the_fused_qkv_region(kernel, cases):
     """Rebind y to x's table (ystride = 13 rows a token, yfirst = 0) and run:
     rows 0..9 of each token (q | k) become RoPE'd, rows 10..12 (v) and the
     padding stay as they were."""
@@ -174,3 +176,34 @@ def test_q_and_k_rotate_in_place_inside_the_fused_qkv_buffer(kernel, cases):
     np.testing.assert_array_equal(out["x"][:, 1280:], x[:, 1280:].astype(np.float32))
     np.testing.assert_allclose(out["x"], want, rtol=1e-5, atol=2e-6)
     assert not np.allclose(out["x"][:, :1280], x[:, :1280], atol=1e-2)
+
+
+def _fused(start, features, width=1600):
+    return {"tokens": 3, "width": width, "start": start, "features": features}
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        _fused(0, 960),  # q alone: row 7 also holds k's first head (lanes 960..1023)
+        _fused(0, 1000),
+        _fused(128, 100),
+    ],
+)
+def test_a_run_ending_mid_row_inside_the_row_group_is_refused(kernel, bad):
+    with pytest.raises(PlanError, match="whole_rows"):
+        plan_case(kernel, bad, FP32)
+
+
+@pytest.mark.parametrize(
+    "good",
+    [
+        _fused(0, 1280),  # q and k in one call
+        _fused(0, 896),  # q's first 14 heads, then ...
+        _fused(896, 384),  # ... q's last head and k (k_slice): every lane once
+        _fused(0, 960, width=960),  # q alone in its own tensor: the run ends the row group
+        _fused(1280, 320),  # a mid-row end at the row group's end
+    ],
+)
+def test_a_run_ending_on_a_row_or_the_row_group_is_accepted(kernel, good):
+    plan_case(kernel, good, FP32)

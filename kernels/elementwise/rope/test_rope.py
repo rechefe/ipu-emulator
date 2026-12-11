@@ -1,4 +1,5 @@
-"""RoPE outputs a broken kernel could not produce, and the host contract.
+"""RoPE outputs a broken kernel could not produce, the host contract, its
+cycles and the one-binary rule.
 
 - The default case's output is a rotation: per (head, pair, token) the 2-vector
   (y1, y2) has the norm of (x1, x2) (cos^2 + sin^2 = 1 on real tables) and is
@@ -7,6 +8,9 @@
   laid out [head_dim/2, tokens], give the same y as an independent
   ``apply_rope`` (``x * cos + rotate_half(x) * sin`` on ``[tokens, heads, D]``,
   the SmolVLA formula) - in either head_dim the kernel serves.
+- Cycles: 4 heads J + 5 on every case (J = head_dim / 2 * tiles), the
+  formula tools/pai_mapping prices models with; every case renders one
+  program.
 """
 
 from __future__ import annotations
@@ -17,6 +21,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from ipu_harness.assembly import AssemblyCache, assemble
 from ipu_harness.cases import inputs_for
 from ipu_harness.chain import Chain
 from ipu_harness.params import plan_case
@@ -90,3 +95,26 @@ def test_host_tables_from_positions_match_apply_rope(kernel, heads, head_dim):
     expected = expected.transpose(1, 2, 0).reshape(heads * head_dim, tokens)
     # cos/sin were rounded to fp32 on the host: ~6e-8 relative per table entry.
     np.testing.assert_allclose(y, expected, rtol=1e-5, atol=1e-6)
+
+
+def expected_cycles(heads, head_dim, tokens):
+    """rope.asm's count: 4 words a head a step j (every one a MULT), J =
+    head_dim / 2 * tiles steps, 4 prologue words and HALT."""
+    steps = head_dim // 2 * -(-tokens // 128)
+    return 4 * heads * steps + 5
+
+
+def test_cycles_follow_the_header_formula(cases, run_case):
+    for case in cases:
+        result = run_case(case, FP32)
+        assert result.passed, result.describe()
+        v = case.values
+        want = expected_cycles(v["heads"], v["head_dim"], v["tokens"])
+        assert result.cycles == want, (case.name, result.cycles, want)
+
+
+def test_every_case_renders_one_program(kernel, cases):
+    cache = AssemblyCache()
+    for case in cases:
+        assemble(plan_case(kernel, case.values, FP32, case=case.decl), cache)
+    assert cache.assembled == 1, f"{cache.assembled} distinct programs over {len(cases)} cases"

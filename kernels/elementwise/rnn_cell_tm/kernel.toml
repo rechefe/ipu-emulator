@@ -2,8 +2,11 @@
 # (samples in rows, hidden units in the lanes), FP32. One binary for every
 # shape and all three cells (run-time branch): PyTorch nn.LSTMCell
 # (lstm = true), PyTorch nn.GRUCell (default) and DreamerV3's RSSM GRU
-# (dreamer = true). The gates come from ONE kernels/linear/gemm_tm call on
-# [x | h], its weight rows permuted tile-interleaved (reference.gate_rows).
+# (dreamer = true). lstm and dreamer together are refused: the program
+# renders no binary for them (rnn_cell_tm.asm; test_rnn_cell_tm.py). The
+# gates come from kernels/linear/gemm_tm, its weight rows permuted
+# tile-interleaved (reference.gate_rows): test_rnn_chain.py uses two calls a
+# step, h W_hh^T (+ bias) and then x W_ih^T with it as the residual seed.
 [kernel]
 op = "rnn_cell_tm"
 formats = ["fp32"]                        # ACTIVATE.EXACT sigmoid / tanh
@@ -13,7 +16,7 @@ tables = "tables.py:tables"               # the gate walk order and the act rows
 batch       = { type = "int", min = 1, max = 16384 }    # samples (envs, MPPI trajectories)
 hidden      = { type = "int", min = 1, max = 16384 }    # H: 256 / 512 locomotion, DreamerV3 deter 512 .. 8192
 lstm        = { type = "bool", default = false }        # LSTM (gates i f g o, state c); else GRU
-dreamer     = { type = "bool", default = false }        # DreamerV3 GRU (gates reset cand update); not with lstm
+dreamer     = { type = "bool", default = false }        # DreamerV3 GRU (gates reset cand update); with lstm: refused
 update_bias = { type = "float", default = -1.0 }        # dreamer: u = sigmoid(update + update_bias)
 
 [derived]
