@@ -25,6 +25,7 @@ import torch
 
 from ipu_harness.chain import Chain
 from ipu_harness.manifest import load_manifest
+from ipu_harness.params import check_params
 from ipu_isa.formats import ElementFormat
 
 FP32 = ElementFormat.FP32
@@ -42,6 +43,7 @@ def _load(path, name):
 GEN = _load(HERE / "attn_scores_win" / "gen.py", "gen")
 HD = _load(HERE / "attn_scores_hd" / "gen.py", "hdgen")
 GEMM = _load(HERE.parent / "linear" / "gemm_tm" / "test_gemm_tm.py", "gemm")
+GEMM_TM = load_manifest(HERE.parent / "linear" / "gemm_tm")
 SH = _load(HERE / "attn_scores_hd" / "test_attn_scores_hd.py", "sh")
 SM = _load(HERE / "attn_softmax_tm" / "test_attn_softmax_tm.py", "sm")
 VH = _load(HERE / "attn_v_hd" / "test_attn_v_hd.py", "vh")
@@ -204,7 +206,8 @@ def test_one_real_pooled_window_both_paths(block):
 
 
 def _gemm(**kw):
-    return GEMM._params(has_bias=True, **kw)
+    """gemm_tm's complete parameters (its kernel.toml defaults), with a bias."""
+    return dict(check_params(GEMM_TM, {"has_bias": True, **kw}).params)
 
 
 def old_cycles(heads, d, n, nw, q_stride=1, dim_in=None):  # noqa: PLR0913 -- one argument per shape parameter

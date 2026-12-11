@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import pytest
+
 from ipu_harness.assembly import AssemblyCache, assemble
-from ipu_harness.params import plan_case
+from ipu_harness.params import PlanError, check_params, plan_case
 from ipu_isa.formats import ElementFormat
 
 FP32 = ElementFormat.FP32
@@ -32,3 +34,11 @@ def test_every_case_renders_one_program(kernel, cases):
     cache = AssemblyCache()
     words = {assemble(plan_case(kernel, c.values, FP32, case=c.decl), cache).words for c in cases}
     assert len(words) == 1
+
+
+def test_pixels_are_whole_rows_of_32(kernel):
+    """pixels must be a multiple of 32 (a score row is 32 pixels): 40 would
+    run 8 rows into a 5-row output; the largest accepted is 8160."""
+    with pytest.raises(PlanError, match="is not a multiple of 32"):
+        check_params(kernel, {"frames": 4, "pixels": 40})
+    check_params(kernel, {"frames": 4, "pixels": 8160})

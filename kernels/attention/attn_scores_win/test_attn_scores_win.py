@@ -4,10 +4,11 @@ could not produce, one program for every case."""
 from __future__ import annotations
 
 import numpy as np
+import pytest
 
 from ipu_harness.assembly import AssemblyCache, assemble
 from ipu_harness.chain import Chain
-from ipu_harness.params import plan_case
+from ipu_harness.params import PlanError, check_params, plan_case
 from ipu_isa.formats import ElementFormat
 
 FP32 = ElementFormat.FP32
@@ -93,3 +94,11 @@ def test_every_case_renders_one_program(kernel, cases):
     cache = AssemblyCache()
     words = {assemble(plan_case(kernel, c.values, FP32, case=c.decl), cache).words for c in cases}
     assert len(words) == 1
+
+
+def test_pooled_windows_are_multiples_of_4(kernel):
+    """Pooled queries (q_stride 2) need win % 4 == 0: nq = win / 4 is refused
+    unless whole."""
+    with pytest.raises(PlanError, match="not a whole number"):
+        check_params(kernel, {"heads": 1, "win": 6, "windows": 2, "q_stride": 2})
+    check_params(kernel, {"heads": 1, "win": 8, "windows": 2, "q_stride": 2})

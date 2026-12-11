@@ -17,7 +17,7 @@ windows  = { type = "int", min = 1, max = 2048 }         # lk = windows win <= 4
 q_stride = { type = "int", choices = [1, 2], default = 1 }  # 2: queries max-pooled 2x2 (Hiera q_pool), nq = win / 4
 
 [derived]
-nq     = "win // (q_stride * q_stride)"   # queries a window
+nq     = "win / (q_stride * q_stride)"    # queries a window: refused unless whole (q_stride 2: win % 4 == 0)
 lq     = "windows * nq"
 lk     = "windows * win"
 np     = "ceil(lq / 2)"

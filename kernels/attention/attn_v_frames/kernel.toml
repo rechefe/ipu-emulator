@@ -12,7 +12,7 @@ tables = "tables.py:tables"
 [params]
 head_dim = { type = "int", choices = [512], default = 512 }
 frames   = { type = "int", min = 2, max = 4 }
-pixels   = { type = "int", min = 32, max = 8191 }         # a multiple of 32
+pixels   = { type = "int", min = 32, max = 8160, multiple_of = 32 }
 causal   = { type = "int", choices = [0, 1], default = 1 }
 
 [derived]

@@ -22,6 +22,7 @@ import torch
 
 from ipu_harness.chain import Chain
 from ipu_harness.manifest import load_manifest
+from ipu_harness.params import check_params
 from ipu_isa.formats import ElementFormat
 
 FP32 = ElementFormat.FP32
@@ -210,12 +211,18 @@ def test_sam2_memory_v_fold_cycles_on_the_real_shapes():
     )
     g = importlib.util.module_from_spec(gmod)
     gmod.loader.exec_module(g)
+    gemm_tm = load_manifest(KERNELS / "linear" / "gemm_tm")
 
     def gemm(tokens, i, o, **kw):
         parts = [4096] * (tokens // 4096) + ([tokens % 4096] if tokens % 4096 else [])
         return sum(
             g.expected_cycles(
-                g._params(tokens=t, in_features=i, out_features=o, has_bias=True, **kw)
+                dict(
+                    check_params(
+                        gemm_tm,
+                        {"tokens": t, "in_features": i, "out_features": o, "has_bias": True, **kw},
+                    ).params
+                )
             )
             for t in parts
         )

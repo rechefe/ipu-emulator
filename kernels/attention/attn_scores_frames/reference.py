@@ -12,6 +12,6 @@ def reference(q: torch.Tensor, k: torch.Tensor, **p) -> dict[str, torch.Tensor]:
     s = torch.full((n, pix, 4), float(torch.tensor(NEG, dtype=torch.float32)), dtype=q.dtype)
     for t in range(n):
         for j in range(n):
-            if j < n and (j <= t or not p["causal"]):
+            if j <= t or not p["causal"]:
                 s[t, :, j] = (qf[t] * kf[j]).sum(-1)
     return {"s": s.reshape(-1, 128)}

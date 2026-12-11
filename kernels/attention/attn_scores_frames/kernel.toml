@@ -14,7 +14,7 @@ tables = "tables.py:tables"
 [params]
 head_dim = { type = "int", choices = [512], default = 512 }
 frames   = { type = "int", min = 2, max = 4 }             # T: keys a pixel (group 4 lanes)
-pixels   = { type = "int", min = 32, max = 8191 }         # P a frame, a multiple of 32 (pad the token rows)
+pixels   = { type = "int", min = 32, max = 8160, multiple_of = 32 }   # P a frame (pad the token rows)
 causal   = { type = "int", choices = [0, 1], default = 1 }     # 1: frame t sees frames <= t
 
 [derived]
