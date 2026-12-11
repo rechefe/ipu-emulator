@@ -188,7 +188,7 @@ def apply_activation(
     if k == ACTIVATION_MISH:
         return x * math.tanh(_softplus(x))
     if k == ACTIVATION_GELU_TANH:
-        # torch F.gelu(approximate="tanh"); x*x*x saturates to inf instead of raising.
+        # torch F.gelu(approximate="tanh"); an FP32 input cubed (< 4e115) fits in a double, so no overflow.
         return 0.5 * x * (1.0 + math.tanh(_GELU_TANH_C * (x + 0.044715 * (x * x * x))))
     return x
 

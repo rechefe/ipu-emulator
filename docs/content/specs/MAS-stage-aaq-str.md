@@ -226,8 +226,6 @@ Examples of functions run through `generic` (encoding 4), each loaded into and c
 | `elu` | `f(x) = x` if `x ≥ 0`, else `α · (e^x - 1)` (`α = 1.0`) |
 | `silu` | `f(x) = x · sigmoid(x) = x / (1 + e^-x)` |
 | `window` | `f(x) = 1` if `a ≤ x < b`, else `0` (rectangular window over `[a, b)`) |
-| `mish` | `f(x) = x · tanh(softplus(x)) = x · tanh(ln(1 + e^x))` |
-| `gelu_tanh` | `f(x) = 0.5 · x · (1 + tanh(√(2/π) · (x + 0.044715 · x³)))` |
 
 ### 5.1 Quantization Algorithm
 
