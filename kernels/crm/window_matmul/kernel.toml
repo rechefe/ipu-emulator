@@ -1,0 +1,65 @@
+# window_matmul: y[i * tiles + t] = a[i, :k] @ w[t * stride : t * stride + k],
+# in NX8 (E4) and FP32, FP32 accumulation, each row stored by
+# ACTIVATE.QUANTIZE (quantized to the case's QF in NX8). The
+# template of the crm registry entries (registry.toml), the Cache Unit's
+# golden vectors for tables larger than XMEM (issue #327); run by itself it is
+# a small shape that fits in one bank. The .asm header has the design notes.
+[kernel]
+op = "crm_window_matmul"
+formats = ["e4", "fp32"]
+
+[params]
+m      = { type = "int", min = 1, unit = "rows" }               # rows of a: traversals of w
+k      = { type = "int", min = 1, max = 128 }                   # window: elements of a row of a
+stride = { type = "int", min = 1, unit = "rows" }               # rows from one window to the next
+tiles  = { type = "int", min = 1 }                              # windows per row of a
+
+[derived]
+rows_w    = "(tiles - 1) * stride + k"                          # w's rows
+k_last    = "k - 1"                                             # the element loop's exit (BNE)
+minus_one = "-1"                                                # LR5's and LR8's start
+qf        = "case_qf"                                           # the MULT's and the store's QF half
+
+[inputs.a]
+shape = ["m", "k"]
+range = { nx8 = [-4, 4] }
+
+[inputs.w]
+shape = ["(tiles - 1) * stride + k", 128]
+range = { nx8 = [-4, 4] }
+
+[outputs.y]
+shape = ["m * tiles", 128]
+
+[abi]
+a         = "CR2"
+w         = "CR3"
+y         = "CR4"
+m         = "CR5"
+k_last    = "CR6"
+tiles     = "CR7"
+stride    = "CR8"
+minus_one = "CR9"
+qf        = "CR14"                                              # read as CR14.L
+
+# a is read once, row by row; y written once, in order. w is walked once per
+# row of a, window by window: overlapping windows reach back k - stride rows
+# below the highest row reached, and the last window's prefetch reads the row
+# past w.
+[tables]
+a = {}
+w = { repetitions = "m", jump_back = "max(k - stride, 0)", overhead_rows = 1 }
+y = {}
+
+[golden]
+# Integer data (../gen.py): every product and sum is exact in FP32, so the
+# reference's order does not matter and the stored rows match it bit for bit.
+reference = "reference.py:reference"
+tolerance = { nx8 = "EXACT", fp32 = "EXACT" }
+
+[cases.default]
+m = 2
+k = 128
+stride = 96
+tiles = 4
+generator = "../gen.py:small_integers"
