@@ -259,28 +259,96 @@ SMOLVLA = [
 #: per layer and flow step (16 x 10), its self K / V appended to the prefix
 #: cache at keys 241 .. 290 (8 x 10 self layers), the action MLPs per step.
 SMOLVLA_CHUNK = [
-    ("SigLIP patch embed +b +pos", 3, _params(tokens=1024, in_features=768, out_features=768, has_bias=True, has_residual=True)),  # noqa: E501
-    ("SigLIP q_proj +b", 36, _params(tokens=1024, in_features=768, out_features=768, has_bias=True)),  # noqa: E501
-    ("SigLIP k_proj, v_proj K^T / V^T", 72, _params(tokens=1024, in_features=768, out_features=768, cm_out=True)),  # noqa: E501
-    ("SigLIP out_proj +b +res", 36, _params(tokens=1024, in_features=768, out_features=768, has_bias=True, has_residual=True)),  # noqa: E501
-    ("SigLIP fc1 +b gelu_tanh", 36, _params(tokens=1024, in_features=768, out_features=3072, has_bias=True, act_out=2)),  # noqa: E501
-    ("SigLIP fc2 +b +res", 36, _params(tokens=1024, in_features=3072, out_features=768, has_bias=True, has_residual=True)),  # noqa: E501
+    (
+        "SigLIP patch embed +b +pos",
+        3,
+        _params(tokens=1024, in_features=768, out_features=768, has_bias=True, has_residual=True),
+    ),
+    (
+        "SigLIP q_proj +b",
+        36,
+        _params(tokens=1024, in_features=768, out_features=768, has_bias=True),
+    ),
+    (
+        "SigLIP k_proj, v_proj K^T / V^T",
+        72,
+        _params(tokens=1024, in_features=768, out_features=768, cm_out=True),
+    ),
+    (
+        "SigLIP out_proj +b +res",
+        36,
+        _params(tokens=1024, in_features=768, out_features=768, has_bias=True, has_residual=True),
+    ),
+    (
+        "SigLIP fc1 +b gelu_tanh",
+        36,
+        _params(tokens=1024, in_features=768, out_features=3072, has_bias=True, act_out=2),
+    ),
+    (
+        "SigLIP fc2 +b +res",
+        36,
+        _params(tokens=1024, in_features=3072, out_features=768, has_bias=True, has_residual=True),
+    ),
     ("connector", 3, _params(tokens=64, in_features=12288, out_features=960)),
     ("VLM q_proj", 16, _params(tokens=241, in_features=960, out_features=960)),
-    ("VLM k_proj, v_proj K^T / V^T", 32, _params(tokens=241, in_features=960, out_features=320, cm_out=True)),  # noqa: E501
-    ("VLM o_proj +res", 16, _params(tokens=241, in_features=960, out_features=960, has_residual=True)),  # noqa: E501
+    (
+        "VLM k_proj, v_proj K^T / V^T",
+        32,
+        _params(tokens=241, in_features=960, out_features=320, cm_out=True),
+    ),
+    (
+        "VLM o_proj +res",
+        16,
+        _params(tokens=241, in_features=960, out_features=960, has_residual=True),
+    ),
     ("VLM gate|up", 16, _params(tokens=241, in_features=960, out_features=5120)),
-    ("VLM down gated +res", 16, _params(tokens=241, in_features=2560, out_features=960, gated=True, has_residual=True)),  # noqa: E501
-    ("expert cross k, v K^T / V^T", 16, _params(tokens=241, in_features=320, out_features=320, cm_out=True)),  # noqa: E501
+    (
+        "VLM down gated +res",
+        16,
+        _params(tokens=241, in_features=2560, out_features=960, gated=True, has_residual=True),
+    ),
+    (
+        "expert cross k, v K^T / V^T",
+        16,
+        _params(tokens=241, in_features=320, out_features=320, cm_out=True),
+    ),
     ("expert q_proj", 160, _params(tokens=50, in_features=720, out_features=960)),
-    ("expert self k, v into the cache", 160, _params(tokens=50, in_features=720, out_features=320, cm_out=True, cache_write=True, cache_keys=291, key_offset=241)),  # noqa: E501
-    ("expert o_proj +res", 160, _params(tokens=50, in_features=960, out_features=720, has_residual=True)),  # noqa: E501
+    (
+        "expert self k, v into the cache",
+        160,
+        _params(
+            tokens=50,
+            in_features=720,
+            out_features=320,
+            cm_out=True,
+            cache_write=True,
+            cache_keys=291,
+            key_offset=241,
+        ),
+    ),
+    (
+        "expert o_proj +res",
+        160,
+        _params(tokens=50, in_features=960, out_features=720, has_residual=True),
+    ),
     ("expert gate|up", 160, _params(tokens=50, in_features=720, out_features=4096)),
-    ("expert down gated +res", 160, _params(tokens=50, in_features=2048, out_features=720, gated=True, has_residual=True)),  # noqa: E501
-    ("action_in_proj +b", 10, _params(tokens=50, in_features=32, out_features=720, has_bias=True)),  # noqa: E501
-    ("action_time_mlp_in +b silu", 10, _params(tokens=50, in_features=1440, out_features=720, has_bias=True, act_out=1)),  # noqa: E501
-    ("action_time_mlp_out +b", 10, _params(tokens=50, in_features=720, out_features=720, has_bias=True)),  # noqa: E501
-    ("action_out_proj +b", 10, _params(tokens=50, in_features=720, out_features=32, has_bias=True)),  # noqa: E501
+    (
+        "expert down gated +res",
+        160,
+        _params(tokens=50, in_features=2048, out_features=720, gated=True, has_residual=True),
+    ),
+    ("action_in_proj +b", 10, _params(tokens=50, in_features=32, out_features=720, has_bias=True)),
+    (
+        "action_time_mlp_in +b silu",
+        10,
+        _params(tokens=50, in_features=1440, out_features=720, has_bias=True, act_out=1),
+    ),
+    (
+        "action_time_mlp_out +b",
+        10,
+        _params(tokens=50, in_features=720, out_features=720, has_bias=True),
+    ),
+    ("action_out_proj +b", 10, _params(tokens=50, in_features=720, out_features=32, has_bias=True)),
 ]
 
 
