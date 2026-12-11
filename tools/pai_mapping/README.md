@@ -32,7 +32,7 @@ per-stage shares. `--list` prints the ids and their variants.
 | `pai_mapping/registry.py` | the ids |
 | `test_totals.py` | every model and variant pinned exactly (a regression pin of the tool's own output) |
 | `test_docs_totals.py` | every total the docs print equals the computed total, rounded as displayed |
-| `test_mirrored_formulas.py` | the hand-mirrored header formulas of kernels without a loadable `expected_cycles`, run against the emulator |
+| `test_mirrored_formulas.py` | the hand-mirrored header formulas (rope_tm, gated_residual_rows) of kernels without a loadable `expected_cycles`, run against the emulator |
 
 ## Add a model
 

@@ -57,7 +57,7 @@ def cycles_of(family: str, name: str):
 
 
 # --- mirrored header formulas ------------------------------------------------
-# TODO: these four kernels' test files check their cycles inline and expose no
+# TODO: these two kernels' test files check their cycles inline and expose no
 # ``expected_cycles``. Load them like the others once each kernel pins one; until then
 # ``test_mirrored_formulas.py`` runs the kernel and compares.
 
@@ -75,14 +75,13 @@ def rope_tm_cycles(tokens: int, features: int, head_dim: int) -> int:
 
 
 def rmsnorm_cm_cycles(channels: int, tokens: int) -> int:
-    """rmsnorm (channel-major, tokens in the lanes): the header's count."""
-    blocks, tiles = cdiv(channels, LANES), cdiv(tokens, LANES)
-    return 4 + tiles * (3 * channels + 7 + 2 * (blocks - 1) + (blocks > 1))
+    """rmsnorm (channel-major, tokens in the lanes): the kernel's pinned formula."""
+    return cycles_of("normalize", "rmsnorm")(channels, tokens)
 
 
 def rope_cm_cycles(heads: int, head_dim: int, tiles: int) -> int:
-    """rope (channel-major, tokens in the lanes): 2 cycles an output row + 5, ``tiles`` 128-token tiles."""
-    return 2 * heads * head_dim * tiles + 5
+    """rope (channel-major, tokens in the lanes), ``tiles`` 128-token tiles: the kernel's pinned formula."""
+    return cycles_of("elementwise", "rope")(heads, head_dim, tiles * LANES)
 
 
 # --- cost formulas read from the kernels' own tests -------------------------------

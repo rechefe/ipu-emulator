@@ -1,6 +1,6 @@
-"""The four mirrored header formulas of ``core.py`` against the kernels they stand for.
+"""The two mirrored header formulas of ``core.py`` against the kernels they stand for.
 
-``rope_tm``, ``rope``, ``rmsnorm`` and ``gated_residual_rows`` check their cycles inline in
+``rope_tm`` and ``gated_residual_rows`` check their cycles inline in
 their own tests and expose no ``expected_cycles`` for the mapping to load, so ``core.py`` mirrors
 each header formula. This test runs every default-tier case of each kernel on the emulator and
 holds the mirror to the measured cycles: a kernel whose program changes breaks it here, not
@@ -12,10 +12,7 @@ from __future__ import annotations
 import pytest
 from pai_mapping.core import (
     KERNELS,
-    cdiv,
     gated_residual_cycles,
-    rmsnorm_cm_cycles,
-    rope_cm_cycles,
     rope_tm_cycles,
 )
 
@@ -26,8 +23,6 @@ from ipu_isa.formats import ElementFormat
 
 MIRRORS = {
     "elementwise/rope_tm": lambda v: rope_tm_cycles(v["tokens"], v["features"], v["head_dim"]),
-    "elementwise/rope": lambda v: rope_cm_cycles(v["heads"], v["head_dim"], cdiv(v["tokens"], 128)),
-    "normalize/rmsnorm": lambda v: rmsnorm_cm_cycles(v["channels"], v["tokens"]),
     "elementwise/gated_residual_rows": lambda v: gated_residual_cycles(v["tokens"], v["features"]),
 }
 
