@@ -33,9 +33,9 @@ def reference(
     w: torch.Tensor, *, in_features: int, act_out: int, cm_out: bool, **rest: object
 ) -> dict[str, torch.Tensor]:
     """``y = act_out(r + a @ w.T + b)``, torch's Linear on token rows, ``w``
-    ``[out, in]`` as torch holds it; ``a = x``, or ``silu(g) * u`` from ``gu``
-    (gated); ``b`` / ``r`` only when the case has them (``rest`` also holds
-    the other parameters). ``cm_out`` returns ``yc [out, lk]`` = ``y.T`` in
+    ``[out, in]`` as torch holds it; ``a = x``, or ``gate(g) * u`` from ``gu``
+    (gated, gate_act: silu / gelu_tanh / gelu / relu); ``b`` / ``r`` only
+    when the case has them (``rest`` also holds the other parameters). ``cm_out`` returns ``yc [out, lk]`` = ``y.T`` in
     keys ``key_offset .. + tokens - 1``, 0 elsewhere (a fresh region; with
     ``cache_write`` those keys are the region's earlier contents)."""
     gu, b = rest.get("gu"), rest.get("b")

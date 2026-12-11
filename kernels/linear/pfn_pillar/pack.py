@@ -1,4 +1,5 @@
-"""pfn_pillar's weight layout, loaded by path (``pack = "pfn_weights"``).
+"""pfn_pillar's weight and pillar-stats layouts, loaded by path (``pack =
+"pfn_weights"``, ``pack = "pfn_stats"``).
 
 ``wb`` = ``[W | b]`` (``(cout, 10)``: torch's Linear weight over the 9
 PointPillars features x y z r xc yc zc xp yp, BN folded, and the bias as the
@@ -24,6 +25,10 @@ import numpy as np
 LANES = 128
 SEG = 64
 Array = Any
+
+
+BIG = 1e30
+ST = 16  # elements of a stats row
 
 
 class PfnWeights:
@@ -77,3 +82,41 @@ def _dims(shape: tuple[int, ...]) -> int:
 
 
 pfn_weights = PfnWeights()
+
+
+class PfnStats:
+    """``st`` ``(pillars, 6)``, per pillar what the host's voxelization has:
+    the centre (cx, cy), the mean of its points (mx, my, mz) and its point
+    count n. One row a pillar, the 16 elements phase A reads: s = (cx, cx -
+    mx, cy, cy - my, mz), 1, -s, -BIG if the pillar is full (n >= max_points:
+    no zero padding enters the max) else 0, n, then zeros."""
+
+    def rows(self, shape: tuple[int, ...], plan: object = None) -> int:
+        return _pillars(shape)
+
+    def to_rows(self, a: Array, plan: object) -> Array:
+        pillars = _pillars(a.shape)
+        max_points = plan.params["max_points"]  # type: ignore[attr-defined]
+        st = np.asarray(a, dtype=np.float64)
+        cx, cy, mx, my, mz, n = st.T
+        s = np.stack([cx, cx - mx, cy, cy - my, mz], axis=1)
+        out = np.zeros((pillars, LANES), dtype=np.float64)
+        out[:, 0:5], out[:, 5], out[:, 6:11] = s, 1.0, -s
+        out[:, 11] = np.where(n >= max_points, -BIG, 0.0)
+        out[:, 12] = n
+        return out
+
+    def from_rows(self, r: Array, plan: object, shape: tuple[int, ...]) -> Array:
+        pillars = _pillars(shape)
+        r = np.asarray(r, dtype=np.float64).reshape(pillars, LANES)
+        cx, cy = r[:, 0], r[:, 2]
+        return np.stack([cx, cy, cx - r[:, 1], cy - r[:, 3], r[:, 4], r[:, 12]], axis=1)
+
+
+def _pillars(shape: tuple[int, ...]) -> int:
+    if len(shape) != 2 or shape[1] != 6:
+        raise ValueError(f"pfn_stats lays out (pillars, 6), not {tuple(shape)}")
+    return int(shape[0])
+
+
+pfn_stats = PfnStats()

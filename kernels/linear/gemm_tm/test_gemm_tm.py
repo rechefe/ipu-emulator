@@ -252,6 +252,38 @@ SMOLVLA = [
 ]
 
 
+#: One SmolVLA action chunk's projections as the model mapping routes them
+#: (tools/pai_mapping smolvla.py): one entry a projection, no alternatives.
+#: SigLIP and the connector per camera (3), the prefix per layer (16), the
+#: cross K / V over the prefix once a cross layer (8, hoisted), the expert
+#: per layer and flow step (16 x 10), its self K / V appended to the prefix
+#: cache at keys 241 .. 290 (8 x 10 self layers), the action MLPs per step.
+SMOLVLA_CHUNK = [
+    ("SigLIP patch embed +b +pos", 3, _params(tokens=1024, in_features=768, out_features=768, has_bias=True, has_residual=True)),  # noqa: E501
+    ("SigLIP q_proj +b", 36, _params(tokens=1024, in_features=768, out_features=768, has_bias=True)),  # noqa: E501
+    ("SigLIP k_proj, v_proj K^T / V^T", 72, _params(tokens=1024, in_features=768, out_features=768, cm_out=True)),  # noqa: E501
+    ("SigLIP out_proj +b +res", 36, _params(tokens=1024, in_features=768, out_features=768, has_bias=True, has_residual=True)),  # noqa: E501
+    ("SigLIP fc1 +b gelu_tanh", 36, _params(tokens=1024, in_features=768, out_features=3072, has_bias=True, act_out=2)),  # noqa: E501
+    ("SigLIP fc2 +b +res", 36, _params(tokens=1024, in_features=3072, out_features=768, has_bias=True, has_residual=True)),  # noqa: E501
+    ("connector", 3, _params(tokens=64, in_features=12288, out_features=960)),
+    ("VLM q_proj", 16, _params(tokens=241, in_features=960, out_features=960)),
+    ("VLM k_proj, v_proj K^T / V^T", 32, _params(tokens=241, in_features=960, out_features=320, cm_out=True)),  # noqa: E501
+    ("VLM o_proj +res", 16, _params(tokens=241, in_features=960, out_features=960, has_residual=True)),  # noqa: E501
+    ("VLM gate|up", 16, _params(tokens=241, in_features=960, out_features=5120)),
+    ("VLM down gated +res", 16, _params(tokens=241, in_features=2560, out_features=960, gated=True, has_residual=True)),  # noqa: E501
+    ("expert cross k, v K^T / V^T", 16, _params(tokens=241, in_features=320, out_features=320, cm_out=True)),  # noqa: E501
+    ("expert q_proj", 160, _params(tokens=50, in_features=720, out_features=960)),
+    ("expert self k, v into the cache", 160, _params(tokens=50, in_features=720, out_features=320, cm_out=True, cache_write=True, cache_keys=291, key_offset=241)),  # noqa: E501
+    ("expert o_proj +res", 160, _params(tokens=50, in_features=960, out_features=720, has_residual=True)),  # noqa: E501
+    ("expert gate|up", 160, _params(tokens=50, in_features=720, out_features=4096)),
+    ("expert down gated +res", 160, _params(tokens=50, in_features=2048, out_features=720, gated=True, has_residual=True)),  # noqa: E501
+    ("action_in_proj +b", 10, _params(tokens=50, in_features=32, out_features=720, has_bias=True)),  # noqa: E501
+    ("action_time_mlp_in +b silu", 10, _params(tokens=50, in_features=1440, out_features=720, has_bias=True, act_out=1)),  # noqa: E501
+    ("action_time_mlp_out +b", 10, _params(tokens=50, in_features=720, out_features=720, has_bias=True)),  # noqa: E501
+    ("action_out_proj +b", 10, _params(tokens=50, in_features=720, out_features=32, has_bias=True)),  # noqa: E501
+]
+
+
 #: Gemma-2B (pi0 / pi0.5 / PaliGemma, GeGLU hidden 2048, intermediate 16384)
 #: past the old 16384-out bound, one call each, at the prefix (816) and the
 #: expert-suffix (51) token counts, and OpenVLA's Llama-2-7B gate|up:
@@ -371,6 +403,25 @@ def test_every_smolvla_linear_runs_near_the_speed_of_light():
     for name, cycles, floor, util in smolvla_table():
         need = next((v for k, v in floors.items() if k in name), 0.97)
         assert util >= need, (name, cycles, floor, util)
+
+
+def test_siglip_kv_cm_out_is_past_the_run_limit():
+    """SigLIP's k / v 768 -> 768 + bias into K^T / V^T at 1024 tokens: too
+    long for the harness's 1M-cycle run limit, so no case runs it; the cases
+    cm and cm_bias hold the cm_out formula to the emulator at 1 .. 300 tokens."""
+    p = _params(tokens=1024, in_features=768, out_features=768, has_bias=True, cm_out=True)
+    assert expected_cycles(p) == 4_767_804
+    assert expected_cycles(p) > 1_000_000
+    assert floor_cycles(p) / expected_cycles(p) > 0.98
+
+
+def test_a_smolvla_chunks_projections_total():
+    """SMOLVLA_CHUNK, by the pinned formula: 2.783 G cycles against 2.753 G
+    of MACs / 128, 98.9%."""
+    cycles = sum(calls * expected_cycles(p) for _, calls, p in SMOLVLA_CHUNK)
+    floor = sum(calls * floor_cycles(p) for _, calls, p in SMOLVLA_CHUNK)
+    assert (cycles, floor) == (2_783_068_872, 2_753_042_840), (cycles, floor)
+    assert 0.989 < floor / cycles < 0.990
 
 
 def test_gemma_widths_plan_in_one_call_at_the_pinned_cycles(kernel):

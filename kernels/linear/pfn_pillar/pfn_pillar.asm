@@ -19,7 +19,8 @@
     LAYOUT (rows)
       x    4 rows a pillar, row 4 P + k = u, v, z, r of its points, one a
            lane (all 128 lanes real or copies)
-      st   1 row a pillar: s0..s4, 1, -s0..-s4, -BIG (1 - pad), n (gen.py)
+      st   1 row a pillar: s0..s4, 1, -s0..-s4, -BIG (full) or 0, n
+           (pack.py pfn_stats, from the host's cx, cy, point mean, n)
       wb   6 rows (pack.py): rows 0, 1 = W' (element 4 o + k), rows 2..5 =
            the 64-element segments Wc0..Wc4, b, ones, 0
       cf   scratch, row 2 P = c, 2 P + 1 = f (phase A)
@@ -43,8 +44,10 @@
     mapping's floor (AGG needs z' in MULT_RES, so a word apart from the
     MACs); the +2 a pillar are the seed and + c words.
       cycles = 11 + 12 pillars + (5 cout + 2) pillars
-      PointPillars (12,000 pillars, cout 64): 4,008,011 vs gemm_tm over
-      1.2 M points + the ACC.MAX rows (26,450,930), 6.6x.
+      PointPillars (12,000 pillars, cout 64): 4,008,011 vs gemm_tm (in 9,
+      out 64, bias, relu) over the 1.2 M points by its pinned formula
+      (16,803,516) + at least one ACC.MAX word a point row and 4 a pillar
+      (1,248,000): 18,051,516, 4.5x (test_pfn_pillar).
 
     ABI: CR2 x  CR3 st  CR4 wb  CR5 y  CR6 cf  CR7 z  CR8 pillars
       CR9 cout + 124  CR10 cout + 126  CR11 ds_out (.L ds(cout))  CR12 pillars - 1

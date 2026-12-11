@@ -8,11 +8,11 @@ def reference(
     of its n points (x y z r, minus the point mean, minus the pillar centre),
     zero for the points n .. max_points - 1, then relu(Linear) and the max over
     the max_points points. ``x [4 pillars, 128]`` (u, v, z, r rows, the first
-    n lanes real), ``st [pillars, 16]`` (cx in 0, cy in 2, n in 12), ``wb =
+    n lanes real), ``st [pillars, 6]`` (cx, cy, the point mean, n), ``wb =
     [W | b]`` -> ``y [pillars, cout]``."""
     pillars = st.shape[0]
     pts = x.reshape(pillars, 4, -1)
-    cx, cy, n = st[:, 0:1], st[:, 2:3], st[:, 12].round().long()
+    cx, cy, n = st[:, 0:1], st[:, 1:2], st[:, 5].round().long()
     lane = torch.arange(max_points)
     real = (lane[None, :] < n[:, None]).to(x.dtype)  # [pillars, max_points]
     u, v, z, r = (pts[:, k, :max_points] for k in range(4))

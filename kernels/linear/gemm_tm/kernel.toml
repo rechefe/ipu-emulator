@@ -1,6 +1,7 @@
 # gemm_tm: token-major linear for SmolVLA, FP32.
 # y[t, o] = act_out(seed[t, o] + SUM_i W[o, i] * a[t, i]); seed = none / bias /
-# residual / bias + residual; a = x or (gated) silu(g) * u; act_out in
+# residual / bias + residual; a = x or (gated) gate(g) * u, gate = gate_act's
+# silu / gelu_tanh / gelu / relu; act_out in
 # {0 none, 1 silu, 2 gelu_tanh, 3 relu, 4 gelu, 5 relu6, 6 elu, 7 tanh}; cm_out writes y channel-major (K/V).
 # One binary for every shape, seed, activation and layout (gemm_tm.asm).
 [kernel]
@@ -113,7 +114,7 @@ shape = ["out_features", "lk"]           # row o * T + kt, keys in lanes (attn_s
 when = "cm_out"
 
 [scratch.ax]
-shape = ["ax_rows", 128]                 # silu(g) * u in x's layout, then the silu(g) row
+shape = ["ax_rows", 128]                 # gate(g) * u in x's layout, then the gate(g) row
 when = "gated"
 
 # Placeholders: the one binary names CR4 / CR5 / CR7 in every case, so a case
@@ -466,8 +467,9 @@ cm_out = true
 generator = "gen.py:fan_in"
 tier = "nightly"
 
-# SigLIP k / v 768 -> 768 + bias cm_out at 1024 tokens is ~4.77M cycles, past
-# the harness's 1M-cycle run limit: test_gemm_tm's pinned formula gives it.
+# SigLIP k / v 768 -> 768 + bias cm_out at 1024 tokens is 4,767,804 cycles,
+# past the harness's 1M-cycle run limit: test_gemm_tm's
+# test_siglip_kv_cm_out_is_past_the_run_limit computes it from the pinned formula.
 
 [benchmark]
 per = "tokens"

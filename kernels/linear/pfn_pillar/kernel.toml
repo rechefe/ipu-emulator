@@ -26,7 +26,8 @@ c34    = "halves(384, 126)"              # slot 3; z' row base - 1
 shape = ["4 * pillars", 128]             # row 4 P + k: u = x - cx, v = y - cy, z, r; lane = point, past n a copy of a real point
 
 [inputs.st]
-shape = ["pillars", 16]                  # per pillar: s0..s4, 1, -s0..-s4, -BIG (1 - pad), n, 0.. (pack.py)
+shape = ["pillars", 6]                   # per pillar: cx, cy, the point mean mx, my, mz, n
+pack = "pfn_stats"                       # pack.py: s0..s4, 1, -s0..-s4, -BIG (full) or 0, n, 0.. a row
 
 [inputs.wb]
 shape = ["cout", 10]                     # [W | b]: torch's Linear weight (BN folded), the bias as last column

@@ -10,6 +10,9 @@ formula, so a pipeline bubble fails even when the values are right.
 
 from __future__ import annotations
 
+import importlib.util
+from pathlib import Path
+
 import numpy as np
 import pytest
 
@@ -20,11 +23,35 @@ from ipu_isa.formats import ElementFormat
 
 FP32 = ElementFormat.FP32
 
-# PointPillars' PFN today (docs mapping): gemm_tm (in 9, out 64) over the
-# 1.2 M points, 293 calls of 4096 tokens, then the ACC.MAX rows (1 cycle a
-# 2-point row + 4 a pillar).
-OLD_PFN = 25_202_930 + 1_248_000
+# gemm_tm's pinned cycle formula (its test module, loaded by path: BUILD `uses`).
+_spec = importlib.util.spec_from_file_location(
+    "pfn_pillar_gemm_tm", Path(__file__).parent.parent / "gemm_tm" / "test_gemm_tm.py"
+)
+GEMM_TM = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(GEMM_TM)
+
 KITTI_PILLARS = 12_000
+KITTI_POINTS = KITTI_PILLARS * 100  # 100 points a pillar, zero padding included
+MAX_TOKENS = 4096  # gemm_tm's tokens bound: the points go in calls of at most 4096
+
+
+def unfused_cycles(pillars, points, cout):
+    """The path pfn_pillar replaces. gemm_tm (in 9, out cout, + bias, relu) over
+    every point, by its pinned formula, in calls of at most 4096 tokens; then the
+    max over each pillar's points. gemm_tm's y holds one point a row (cout <= 128
+    lanes, one tile), so the max reads every y row once: at least 1 ACC.MAX word
+    a row, plus 4 a pillar (seed, store, loop). No kernel runs that max step;
+    this is its floor, so the ratio below is a lower bound."""
+    calls = [MAX_TOKENS] * (points // MAX_TOKENS) + [points % MAX_TOKENS] * bool(
+        points % MAX_TOKENS
+    )
+    linear = sum(
+        GEMM_TM.expected_cycles(
+            GEMM_TM._params(tokens=t, in_features=9, out_features=cout, has_bias=True, act_out=3)
+        )
+        for t in calls
+    )
+    return linear + points + 4 * pillars
 
 
 def cycle_model(pillars, cout):
@@ -38,8 +65,8 @@ def pfn(x, st, w, b, max_points, floor):
     pts = x.reshape(p, 4, -1).astype(np.float64)
     out = []
     for i in range(p):
-        n = int(st[i, 12])
-        cx, cy = float(st[i, 0]), float(st[i, 2])
+        n = int(st[i, 5])
+        cx, cy = float(st[i, 0]), float(st[i, 1])
         u, v, z, r = pts[i, :, :n]
         xa, ya = u + cx, v + cy
         f = np.stack([xa, ya, z, r, xa - xa.mean(), ya - ya.mean(), z - z.mean(), u, v], axis=1)
@@ -75,8 +102,10 @@ def test_the_output_is_each_pillars_max(kernel, cases, run_case, name):
 
 def test_it_beats_gemm_tm_plus_the_max_rows_on_pointpillars():
     new = cycle_model(KITTI_PILLARS, 64)
+    old = unfused_cycles(KITTI_PILLARS, KITTI_POINTS, 64)
     assert new == 4_008_011
-    assert new * 6 < OLD_PFN
+    assert old == 18_051_516  # gemm_tm 16,803,516 + the max rows 1,248,000
+    assert 4.5 < old / new < 4.51
 
 
 def test_every_case_renders_one_program(kernel, cases):
