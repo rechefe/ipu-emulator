@@ -1,0 +1,118 @@
+# pointnet_layer: y = relu(LayerNorm over the outputs (W x + b)) per point,
+# channel-major, FP32 (DP3 PointNetEncoderXYZ's point MLP: 3 -> 64 -> 128 ->
+# 256). One binary for every shape: every count is a CR (pointnet_layer.asm).
+[kernel]
+op = "linear_layernorm_relu"
+formats = ["fp32"]                       # FP32 intermediates (c, q) between passes
+tables = "tables.py:tables"            # y's walks depend on cout and tiles both
+
+[params]
+cin    = { type = "int", min = 1, max = 255 }    # input channels, one row a tile; cin + 1 <= 256 (R0, R1)
+cout   = { type = "int", min = 1, max = 4096 }   # output channels = the LayerNorm axis
+points = { type = "int", min = 1, max = 65536 }  # lanes, 128 a tile (DP3: 2 frames x 512)
+eps    = { type = "float", min = 1e-12, default = 1e-5 }
+
+[derived]
+tiles  = "ceil(points / 128)"
+back   = "1 - cin * tiles"               # x pointer: row (cin, t) -> row (0, t + 1)
+cin_m1 = "cin - 1"                       # the MAC loop's bound (on the weight index)
+crows  = "cout * tiles"                  # rows of y
+bend0  = "min(65, cout)"                 # pass 3's first block bound (counter units)
+ds_qf  = "halves(ds(128), case_qf)"      # LOW: every lane; HIGH: QF (FP32 ignores it)
+
+[inputs.x]
+shape = ["cin", "points"]                # row i * tiles + t, zero past points
+
+[inputs.wb]
+shape = ["cout", "cin + 1"]              # [W | b]: torch's Linear weight, the bias as last column
+pack = "ln_centred_weights"              # pack.py: 2 rows per output, centred over the outputs
+
+[inputs.gb]
+shape = [2, "cout"]                      # [gamma; beta] of the LayerNorm
+pack = "gamma_beta_pairs"                # pack.py: one row per 64 channels
+
+[outputs.y]
+shape = ["cout", "points"]               # row o * tiles + t (holds c between passes)
+
+[scratch.tmp]
+shape = [1, 128]                         # running sum of squares, then r, then q
+
+[scratch.inv_c]
+shape = [1, 128]
+fill = "1 / cout"
+
+[scratch.eps_c]
+shape = [1, 128]
+fill = "eps * cout"
+
+[abi]
+x      = "CR2"
+wb     = "CR3"
+gb     = "CR4"
+y      = "CR5"
+tmp    = "CR6"
+inv_c  = "CR7"
+eps_c  = "CR8"
+tiles  = "CR9"
+back   = "CR10"
+cin_m1 = "CR11"
+crows  = "CR12"
+cout   = "CR13"
+bend0  = "CR14"
+ds_qf  = "CR15"
+
+[golden]
+reference = "reference.py:reference"
+tolerance = { fp32 = "FP32_LONG" }       # up to 256-term fp32 sums, then rsqrt
+
+[cases.default]                          # DP3 layer 2: 64 -> 128 over 2 x 512 points
+cin = 64
+cout = 128
+points = 1024
+generator = "gen.py:fan_in"
+
+[cases.layer1]                           # 3 -> 64 (xyz in)
+cin = 3
+cout = 64
+points = 1024
+generator = "gen.py:fan_in"
+
+[cases.layer3]                           # 128 -> 256
+cin = 128
+cout = 256
+points = 1024
+generator = "gen.py:fan_in"
+tier = "nightly"
+
+[cases.points]                           # one lane, a straddled tile, 300 points
+cin = 3
+cout = 64
+points = [1, 129, 300]
+generator = "gen.py:fan_in"
+
+[cases.couts]                            # one output (LayerNorm of one value: beta),
+cin = 20                                 # a block straddle, the block-opening tail
+cout = [1, 2, 63, 64, 65, 66, 129]
+points = 130
+generator = "gen.py:fan_in"
+
+[cases.cins]                             # one input, R0 full, R1 in use, the largest
+cin = [1, 126, 127, 128, 255]
+cout = 70
+points = 40
+generator = "gen.py:fan_in"
+
+[cases.large_eps]                        # eps comparable to the variance
+cin = 16
+cout = 32
+points = 256
+eps = 0.5
+generator = "gen.py:fan_in"
+
+[benchmark]
+per = "cout"
+points = [
+    { cin = 3,   cout = 64,  points = 1024 },
+    { cin = 64,  cout = 128, points = 1024 },
+    { cin = 128, cout = 256, points = 1024 },
+]

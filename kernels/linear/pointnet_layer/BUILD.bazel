@@ -1,0 +1,6 @@
+load("//kernels:defs.bzl", "ipu_kernel")
+
+# layer3 (128 -> 256 x 1024 points) is a nightly case; sharded so the
+# generated cases spread out. The encoder chain test is the family test
+# kernels/linear/test_pointnet_chain.py.
+ipu_kernel(shard_count = 4)

@@ -1,0 +1,193 @@
+# gather_rows: y[i] = table[idx[i]] for host-known row indices (token ids),
+# or the scatter out[idx[i]] = x[i] (accumulate: +=, duplicates in order),
+# token-major rows of D features, FP32. Up to 15 indices a call, in CR
+# halves; the host loops calls. One binary for every shape and mode
+# (gather_rows.asm).
+[kernel]
+op = "gather_rows"
+formats = ["fp32"]
+tables = "tables.py:tables"              # the indexed region is walked in index order
+
+[params]
+vocab      = { type = "int", min = 1, max = 65536 }     # table rows (SmolVLA 49,280, OpenVLA 32,064)
+dim        = { type = "int", min = 1, max = 65536 }     # D: SmolVLA 960, OpenVLA 4096
+count      = { type = "int", min = 1, max = 15 }        # indices this call
+scatter    = { type = "bool", default = false }         # out[idx[i]] = x[i]
+accumulate = { type = "bool", default = false }         # scatter: out[idx[i]] += x[i]
+i0  = { type = "int", min = 0, max = 65535, default = 0 }
+i1  = { type = "int", min = 0, max = 65535, default = 0 }
+i2  = { type = "int", min = 0, max = 65535, default = 0 }
+i3  = { type = "int", min = 0, max = 65535, default = 0 }
+i4  = { type = "int", min = 0, max = 65535, default = 0 }
+i5  = { type = "int", min = 0, max = 65535, default = 0 }
+i6  = { type = "int", min = 0, max = 65535, default = 0 }
+i7  = { type = "int", min = 0, max = 65535, default = 0 }
+i8  = { type = "int", min = 0, max = 65535, default = 0 }
+i9  = { type = "int", min = 0, max = 65535, default = 0 }
+i10 = { type = "int", min = 0, max = 65535, default = 0 }
+i11 = { type = "int", min = 0, max = 65535, default = 0 }
+i12 = { type = "int", min = 0, max = 65535, default = 0 }
+i13 = { type = "int", min = 0, max = 65535, default = 0 }
+i14 = { type = "int", min = 0, max = 65535, default = 0 }
+
+[derived]
+ct      = "ceil(dim / 128)"                    # XMEM rows a table row
+base    = "32768 * ct"                         # the halves' bias, in rows
+rows_ok = "1 / (1 + max(0, vocab * ct - 1048576))"     # refused past the 20-bit row offset
+idx_ok  = "1 / (1 + max(0, max(i0, i1, i2, i3, i4, i5, i6, i7, i8, i9, i10, i11, i12, i13, i14) + 1 - vocab))"
+nb0     = "(i0 - 32768) * ct"
+h12 = "halves((i1 + 32768) % 65536, (i2 + 32768) % 65536)"
+h34 = "halves((i3 + 32768) % 65536, (i4 + 32768) % 65536)"
+h56 = "halves((i5 + 32768) % 65536, (i6 + 32768) % 65536)"
+h78 = "halves((i7 + 32768) % 65536, (i8 + 32768) % 65536)"
+h910 = "halves((i9 + 32768) % 65536, (i10 + 32768) % 65536)"
+h1112 = "halves((i11 + 32768) % 65536, (i12 + 32768) % 65536)"
+h1314 = "halves((i13 + 32768) % 65536, (i14 + 32768) % 65536)"
+g_bias  = "base"                               # gather: the first table row
+s_bias  = "base - 1"                           # scatter: one before the first out row
+g_endb  = "base + ct - 2"
+s_endb  = "base + ct - 3"
+a_endb  = "base + ct - 1"
+g_lim   = "halves((count * ct + 65534) % 65536, (ct + 65534) % 65536)"
+s_lim   = "halves(count * ct - 1, (ct + 65534) % 65536)"
+a_lim   = "halves(count * ct, 0)"
+mode_g  = "halves(ds(128), 0)"
+mode_s  = "halves(ds(128), 1)"
+mode_a  = "halves(ds(128), 2)"
+
+[inputs.table]
+shape = ["vocab", "dim"]                 # row v ct + j
+when = "not scatter"
+
+[inputs.x]
+shape = ["count", "dim"]                 # row i ct + j
+when = "scatter"
+
+[outputs.y]
+shape = ["count", "dim"]
+when = "not scatter"
+
+[outputs.out]
+shape = ["vocab", "dim"]                 # a fresh (zero) region here; a resident table in a chain
+when = "scatter"
+
+[abi]
+table  = "CR2"
+x      = "CR2"
+y      = "CR3"
+out    = "CR3"
+g_bias = { register = "CR4", when = "not scatter" }
+s_bias = { register = "CR4", when = "scatter" }
+g_endb = { register = "CR5", when = "not scatter" }
+s_endb = { register = "CR5", when = "scatter and not accumulate" }
+a_endb = { register = "CR5", when = "scatter and accumulate" }
+g_lim  = { register = "CR6", when = "not scatter" }
+s_lim  = { register = "CR6", when = "scatter and not accumulate" }
+a_lim  = { register = "CR6", when = "scatter and accumulate" }
+nb0    = "CR7"
+h12    = "CR8"
+h34    = "CR9"
+h56    = "CR10"
+h78    = "CR11"
+h910   = "CR12"
+h1112  = "CR13"
+h1314  = "CR14"
+mode_g = { register = "CR15", when = "not scatter" }
+mode_s = { register = "CR15", when = "scatter and not accumulate" }
+mode_a = { register = "CR15", when = "scatter and accumulate" }
+
+[golden]
+reference = "reference.py:reference"     # copies (and FP32 sums in order): EXACT
+
+[cases.default]                          # 5 ids, one repeated, D 200 (ct 2)
+vocab = 40
+dim = 200
+count = 5
+i0 = 7
+i1 = 0
+i2 = 39
+i3 = 7
+i4 = 21
+
+[cases.widths]                           # ct 1 (the loop skipped), 1, 2, 3
+vocab = 20
+dim = [64, 128, 129, 384]
+count = 3
+i0 = 19
+i1 = 0
+i2 = 5
+
+[cases.full]                             # every half: 15 ids, duplicates
+vocab = 64
+dim = 300
+count = 15
+i0 = 63
+i1 = 1
+i2 = 2
+i3 = 3
+i4 = 1
+i5 = 40
+i6 = 41
+i7 = 0
+i8 = 62
+i9 = 63
+i10 = 17
+i11 = 9
+i12 = 9
+i13 = 30
+i14 = 5
+
+[cases.wide_ids]                         # ids past 32767 (the halves' sign extension)
+vocab = 40000
+dim = 16
+count = 3
+i0 = 39999
+i1 = 32768
+i2 = 32767
+
+[cases.scatter]                          # duplicates: the last write wins
+scatter = true
+vocab = 20
+dim = [100, 200, 384]
+count = 6
+i0 = 3
+i1 = 19
+i2 = 3
+i3 = 0
+i4 = 11
+i5 = 12
+
+[cases.scatter_add]                      # duplicates summed in order (3 x row 3)
+scatter = true
+accumulate = true
+vocab = 20
+dim = [100, 200, 384]
+count = 6
+i0 = 3
+i1 = 19
+i2 = 3
+i3 = 0
+i4 = 3
+i5 = 12
+
+[cases.scatter_full]
+scatter = true
+accumulate = [false, true]
+vocab = 64
+dim = 129
+count = 15
+i0 = 63
+i1 = 1
+i2 = 2
+i3 = 3
+i4 = 1
+i5 = 40
+i6 = 41
+i7 = 0
+i8 = 62
+i9 = 63
+i10 = 17
+i11 = 9
+i12 = 9
+i13 = 30
+i14 = 5
