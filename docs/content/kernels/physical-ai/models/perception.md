@@ -41,8 +41,8 @@ Per-layer breakdown: `python -m pai_mapping sam2` (tools/pai_mapping)
 
 **Layer to kernel:**
 
-- Stem and stride-2 convs 3 -> 16 -> 32 -> 64: `conv2d_cm_s2` + `cm_phase_split` (7.41 M to 2.76 M), SiLU in `conv2d_tm_c3` / `conv2d_tm_c64b`.
-- Detect head: `conv2d_tm_agg` for cin 128 / 256 (-2.31 M), `conv2d_cm_s1` + `pwconv2d_cm` for cls @80 and cls @40, box @80 (94.5% MAC use); box @40 / @20 and cls @20 stay on `conv2d_tm_agg`.
+- Stem and stride-2 convs 3 -> 16 -> 32 -> 64: `conv2d_cm_s2` + `cm_phase_split` (504,224 / 998,830 / 1,001,805 cycles), SiLU in `conv2d_tm_c3` / `conv2d_tm_c64b`.
+- Detect head: `conv2d_tm_agg` for cin 128 / 256 (-2.31 M), `conv2d_cm_s1` + `pwconv2d_cm` for cls @80 and cls @40, box @80 (94.5% MAC use on the cls @80 64 -> 80 3x3); box @40 / @20 and cls @20 stay on `conv2d_tm_agg`.
 
 **Open items:**
 
