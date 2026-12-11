@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import re
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -15,6 +16,7 @@ from ipu_harness.params import PlanError, plan_case
 from ipu_harness.placement import default_rows, place
 from ipu_harness.variants import variant
 from ipu_isa.formats import ElementFormat as F
+from ipu_kernels.pack.cm_plane import cm_plane, geometry, mask_bits, pixel_index
 
 KERNELS = Path(__file__).resolve().parents[1] / "src" / "ipu_kernels"
 HARNESS = Path(__file__).resolve().parents[2] / "ipu-harness" / "src" / "ipu_harness"
@@ -322,6 +324,27 @@ def test_projection_packing_is_byte_identical_to_the_loaders(tmp_path, name):
     placement = place(plan, {name: stored_rows(t, plan) for name, t in m.tensors.items()})
     got = tuple(placement.region(t).base_row for t in ("data", "weights", "out"))
     assert got == bases
+
+
+def test_cm_plane_by_hand():
+    """A 2 x 3 image at pad 1: pitch 4, pixel (i, j) at element 4 (i + 1) + 1 + j,
+    one row a channel ((2 + 2) 4 + 1 = 17 elements); R_MASK bits on those lanes."""
+    params = {"h": 2, "w": 3, "pad": 1}
+    plan = SimpleNamespace(params=params)
+    assert geometry(params) == {"pad": 1, "pitch": 4, "nb": 1}
+    assert pixel_index(params).tolist() == [[5, 6, 7], [9, 10, 11]]
+    image = np.arange(1.0, 7.0).reshape(1, 2, 3)
+    rows = cm_plane.to_rows(image, plan)
+    expected = np.zeros((1, 128))
+    expected[0, [5, 6, 7, 9, 10, 11]] = [1, 2, 3, 4, 5, 6]
+    assert cm_plane.rows((1, 2, 3), plan) == 1
+    assert np.array_equal(rows, expected)
+    assert np.array_equal(cm_plane.from_rows(rows, plan, (1, 2, 3)), image)
+    # Lanes 5-7 are byte 0's bits 5-7, lanes 9-11 byte 1's bits 1-3; row nb = row 0.
+    row = bytes([0xE0, 0x0E]) + bytes(510)
+    assert mask_bits(plan) == row + row
+    # Taller: (40 + 2) 4 + 1 = 169 elements, two rows a channel.
+    assert geometry({"h": 40, "w": 3, "pad": 1})["nb"] == 2
 
 
 # --- what the acceptance criteria forbid ----------------------------------------------------

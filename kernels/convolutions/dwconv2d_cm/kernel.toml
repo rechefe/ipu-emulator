@@ -1,0 +1,109 @@
+# dwconv2d_cm: channel-major (pixels in the lanes) depthwise Conv2d, stride
+# 1, k 3 / 5 'same', FP32, on pwconv2d_cm's cm plane (pad ring kept zero).
+# One binary for every shape, k and act (dwconv2d_cm.asm).
+[kernel]
+op = "dwconv2d_cm"
+formats = ["fp32"]                       # ACTIVATE.EXACT silu
+tables = "tables.py:tables"
+
+[params]
+channels = { type = "int", min = 1, max = 4096 }
+h     = { type = "int", min = 1, max = 1024 }
+w     = { type = "int", min = 1, max = 1024 }
+k     = { type = "int", choices = [3, 5] }
+pad   = { type = "int", min = 1, max = 3, default = 1 }   # the plane's ring, >= (k - 1) / 2
+act   = { type = "int", choices = [0, 1, 2, 3], default = 0 }   # identity, silu, relu, relu6
+
+[derived]
+pitch  = "w + pad"
+nb     = "ceil(((h + 2 * pad) * (w + pad) + pad) / 128)"
+kk     = "k * k"
+dd     = "(k - 1) // 2 * (w + pad) + (k - 1) // 2"           # D: the window's reach
+hi     = "(127 + (k - 1) // 2 * (w + pad) + (k - 1) // 2) // 128"
+hm2    = "(127 + (k - 1) // 2 * (w + pad) + (k - 1) // 2) // 128 - 2"
+rcinit = "384 + (k - 1) // 2 * (w + pad) + (k - 1) // 2"
+back   = "128 - 2 * ((k - 1) // 2 * (w + pad) + (k - 1) // 2)"
+step   = "w + pad - k + 1"
+nbm1   = "nb - 1"
+ylast  = "channels * nb - 1"
+mode   = "act + 2 * (k - 3)"
+# kp <= pad; the window spans <= 5 rows, and with 5 the dh = 1 taps miss the first
+geometry_ok = "1 / (1 + max(0, (k - 1) // 2 - pad) + max(0, (127 + dd) // 128 + ceil(dd / 128) - 4) + max(0, (127 + dd) // 128 + ceil(dd / 128) - 3) * max(0, ((k - 1) // 2 - 1) * (w + pad) + (k - 1) // 2 - 128 * (ceil(dd / 128) - 1)))"
+
+[inputs.x]
+shape = ["channels", "h", "w"]
+pack = "cm_plane"                        # pack.py: nb rows a channel, pad ring zero
+
+[inputs.wb]
+shape = ["channels", "k * k + 1"]        # torch's [C, 1, k, k] flattened, then the bias
+pack = "dw_cm_weights"                   # pack.py: one row a channel + one zero row
+
+[outputs.y]
+shape = ["channels", "h", "w"]
+pack = "cm_plane"                        # the pad ring is stored zero (test_dwconv2d_cm)
+
+[scratch.m]                              # R_MASK slot 0 of each block; row nb = row 0
+shape = ["nb + 1", 128]
+bytes = "pack.py:mask_bits"
+
+[abi]
+x      = "CR2"
+wb     = "CR3"
+y      = "CR4"
+m      = "CR5"
+kk     = "CR6"
+nbm1   = "CR7"
+ylast  = "CR8"
+hm2    = "CR9"
+rcinit = "CR10"
+back   = "CR11"
+step   = "CR12"
+mode   = "CR13"
+
+[golden]
+reference = "reference.py:reference"
+tolerance = { fp32 = "FP32_LONG" }       # k k + 1 fp32 ACC.ADD terms a lane
+
+[cases.default]                          # k 3 silu, a few blocks a channel
+channels = 4
+h = 9
+w = 14
+k = 3
+act = 1
+generator = "gen.py:fan_in"
+
+[cases.k5]                               # k 5, pad 2, relu6; 4 window rows
+channels = 3
+h = 7
+w = 20
+k = 5
+pad = 2
+act = 3
+generator = "gen.py:fan_in"
+
+[cases.wide]                             # pitch > 128: 5 window rows (RT-1 at 150 is this case)
+channels = 2
+h = 3
+w = 150
+k = 3
+act = 2
+generator = "gen.py:fan_in"
+
+[cases.small]                            # one block a channel, k 3 on a pad-3 ring; one channel; 1 x 1
+channels = [1, 6]
+h = [1, 5]
+w = 4
+k = 3
+pad = 3
+generator = "gen.py:fan_in"
+
+[benchmark]
+per = "h"
+points = [
+    { channels = 32, h = 48, w = 48, k = 3 },                 # NoMaD s1 dw
+    { channels = 144, h = 24, w = 24, k = 3 },                # NoMaD s2b2 dw
+    { channels = 240, h = 12, w = 12, k = 5, pad = 2 },       # NoMaD s3b2 dw
+    { channels = 40, h = 150, w = 150, k = 3, act = 1 },      # RT-1 s1 dw
+    { channels = 192, h = 75, w = 75, k = 3, act = 1 },       # RT-1 s2 dw
+    { channels = 288, h = 38, w = 38, k = 5, pad = 2, act = 1 },   # RT-1 s3 dw
+]
