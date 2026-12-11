@@ -17,32 +17,35 @@ of 128 a channel), so the stem writes x directly.
 
 ``y [2 c, h, w]`` (``cm_plane``): conv2d_cm_cps's x, the column-phase split
 of the pooled image [c, h, 2 w] at pad 1. ``m``: its R_MASK rows
-(``mask_bits``, row nb = row 0).
+(``mask_bits``, row nb = row 0). ``cm_plane``, ``geometry``, ``pixel_index``
+and ``mask_bits`` are :mod:`ipu_kernels.pack.cm_plane`'s, shared with the
+channel-major convolutions.
 """
 
 from __future__ import annotations
 
-import importlib.util
-from pathlib import Path
 from typing import Any
 
 import numpy as np
 
+from ipu_kernels.pack.cm_plane import cm_plane as _cm_plane
+from ipu_kernels.pack.cm_plane import geometry, mask_bits, pixel_index
+
+__all__ = [
+    "cm_plane",
+    "from_sub",
+    "geometry",
+    "mask_bits",
+    "nbx",
+    "pixel_index",
+    "source_index",
+    "to_sub",
+]
+
 LANES = 128
 SUB = 8
 
-_spec = importlib.util.spec_from_file_location(
-    "maxpool2d_cm_cps_dw_pack",
-    Path(__file__).parent.parent.parent / "convolutions" / "dwconv2d_cm" / "pack.py",
-)
-_PACK = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(_PACK)
-
 Array = Any
-
-mask_bits = _PACK.mask_bits
-geometry = _PACK.geometry
-pixel_index = _PACK.pixel_index
 
 
 def nbx(p: Any) -> int:
@@ -96,17 +99,17 @@ class CmPlane:
     def rows(self, shape: tuple[int, ...], plan: Any) -> int:
         if self._flat(shape):
             return int(shape[0]) * int(shape[1])
-        return _PACK.cm_plane.rows(shape, plan)
+        return _cm_plane.rows(shape, plan)
 
     def to_rows(self, a: Array, plan: Any) -> Array:
         if self._flat(np.shape(a)):
             return np.asarray(a, dtype=np.float64).reshape(-1, LANES)
-        return _PACK.cm_plane.to_rows(a, plan)
+        return _cm_plane.to_rows(a, plan)
 
     def from_rows(self, r: Array, plan: Any, shape: tuple[int, ...]) -> Array:
         if self._flat(shape):
             return np.asarray(r).reshape(tuple(int(n) for n in shape))
-        return _PACK.cm_plane.from_rows(r, plan, shape)
+        return _cm_plane.from_rows(r, plan, shape)
 
 
 cm_plane = CmPlane()
