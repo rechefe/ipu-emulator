@@ -47,7 +47,7 @@ def _siglip(m: Model) -> None:
     m.gemm("fc2 3072->768 +b +residual", (t, 3072, w), n, **_BR)
     m.ln("post LayerNorm", 3, t, w)
     m.at("Connector")
-    m.gemm("modality projection 12288->960 (64 tokens)", (64, 12288, 960))
+    m.gemm("modality projection 12288->960 (64 tokens a camera)", (64, 12288, 960), 3)
     m.at("Text embedding gather")
     m.add("gather_rows, 48 tokens dim 960 (15 a call)", "gather_rows", 1, embedding_cycles(48, 960))
 

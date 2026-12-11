@@ -10,7 +10,7 @@ is on [Open items](../open-items.md).
 
 ## SmolVLA
 
-- **SmolVLA (action chunk of 50)**: 3,299 M cycles a run, 98.2% of SOL. Rate: 0.30 chunks/s, about 15 actions/s. Fits 512 MiB: no, weights streamed.
+- **SmolVLA (action chunk of 50)**: 3,311 M cycles a run, 98.2% of SOL. Rate: 0.30 chunks/s, about 15 actions/s. Fits 512 MiB: no, weights streamed.
 
 SmolVLA is a 15-query-head, 5-KV-head (group 3), `head_dim` 64 Llama-style
 stack: a VLM over a 241-token prefix and an action expert over 50 action
@@ -34,14 +34,14 @@ Cycles and SOL in millions; the rows are grouped by stage.
 |---|---|---|---|---|
 | SigLIP patch embed (`gemm_tm`) | 14.3 | 14.2 | 99.1% | 0.4% |
 | SigLIP LayerNorms, 2 a layer + post (`layernorm_rows`) | 3.5 | - | - | 0.1% |
-| SigLIP q (token-major) and k, v (`cm_out`, bias folded) | 514.3 | 509.6 | 99.1% | 15.6% |
-| SigLIP attention, 12 MHA of 1024 x 1024 | 468.1 | 453.0 | 96.8% | 14.2% |
+| SigLIP q (token-major) and k, v (`cm_out`, bias folded) | 514.3 | 509.6 | 99.1% | 15.5% |
+| SigLIP attention, 12 MHA of 1024 x 1024 | 468.1 | 453.0 | 96.8% | 14.1% |
 | SigLIP out_proj + residual | 171.7 | 169.9 | 98.9% | 5.2% |
-| SigLIP fc1 (`gelu_tanh`) + fc2 + residual | 1,371.0 | 1,359.0 | 99.1% | 41.6% |
-| Connector 12288 to 960 | 5.9 | 5.9 | 99.2% | 0.2% |
-| VLM q (token-major) and k, v (`cm_out`) | 48.1 | 46.3 | 96.3% | 1.4% |
+| SigLIP fc1 (`gelu_tanh`) + fc2 + residual | 1,371.0 | 1,359.0 | 99.1% | 41.4% |
+| Connector 12288 to 960, 3 cameras | 17.8 | 17.7 | 99.2% | 0.5% |
+| VLM q (token-major) and k, v (`cm_out`) | 48.1 | 46.3 | 96.3% | 1.5% |
 | VLM attention, 15 / 5 heads, 241 x 241 | 15.5 | 13.9 | 89.7% | 0.5% |
-| VLM o_proj + residual | 28.2 | 27.8 | 98.5% | 0.8% |
+| VLM o_proj + residual | 28.2 | 27.8 | 98.5% | 0.9% |
 | VLM gate / up + gated down + residual | 224.2 | 222.1 | 99.0% | 6.8% |
 | VLM RMSNorms (folded) and RoPE | 0.2 | - | - | 0.0% |
 | Expert cross-attention k / v, hoisted (`cm_out`) | 3.7 | 3.1 | 82.4% | 0.1% |
@@ -53,7 +53,7 @@ Cycles and SOL in millions; the rows are grouped by stage.
 | Expert gate / up + gated down + residual | 279.3 | 276.5 | 99.0% | 8.4% |
 | Expert RMSNorms (folded), final norm and RoPE | 0.4 | - | - | 0.0% |
 | Expert step I/O (action in / out, time MLP) | 6.4 | 6.3 | 97.9% | 0.2% |
-| **Total per action chunk** | **3,299.3** | **3,240.1** | **98.2%** | |
+| **Total per action chunk** | **3,311.0** | **3,251.9** | **98.2%** | |
 
 SigLIP is 77 percent of the cycles (three cameras of 1024 tokens), the
 action expert 13 percent, the VLM prefix 10 percent. Every projection runs at

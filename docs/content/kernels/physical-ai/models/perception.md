@@ -56,6 +56,6 @@ Per-layer breakdown: `bazel run //tools/pai_mapping:pai_mapping_bin -- yolov8n` 
 
 **Layer to kernel:**
 
-- Decoder sampling on `deform_attn_tm` (11.80 M to 7.68 M a layer, 86% MAC use); value_proj into V^T via `gemm_tm` `cm_out` is assumed **[E]**; the ResNet-18 backbone on the `conv2d_tm` family.
+- Decoder sampling on `deform_attn_tm` (7.68 M a layer: 300 queries, one measured at 25,616); value_proj into V^T via `gemm_tm` `cm_out` is assumed **[E]**; the ResNet-18 backbone on the `conv2d_tm` family.
 
 Per-layer breakdown: `bazel run //tools/pai_mapping:pai_mapping_bin -- rtdetr_r18` (tools/pai_mapping)

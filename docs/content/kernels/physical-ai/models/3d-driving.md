@@ -15,7 +15,7 @@ is on [Open items](../open-items.md).
 **Layer to kernel:**
 
 - ResNet-50 x 6 cameras (81%): layer1 on `conv2d_cm_cps` / `pwconv2d_cm` (44.72 M to 43.11 M a camera), the 7x7 stem as `pwconv2d_cm` over host patches, its pool on `maxpool2d_cm_cps` (1,095,780 to 281,287 a camera for stem to layer1).
-- TSA, SCA and the decoder on `deform_attn_tm` (levels 1..3, points 1..8, point references): TSA 42.5 M to 40.2 M, SCA 2.43x a camera, decoder 8.92 M to 7.26 M a layer, -82.8 M a frame.
+- TSA, SCA and the decoder on `deform_attn_tm` (levels 1..3, points 1..8, point references): TSA 40.2 M, decoder 7.26 M a layer (word-exact counts from `tables.py`, one query of each form measured on the emulator).
 
 **Open items:**
 
@@ -29,7 +29,7 @@ Per-layer breakdown: `bazel run //tools/pai_mapping:pai_mapping_bin -- bevformer
 
 **Layer to kernel:**
 
-- Pillar feature net on `pfn_pillar` (12,000 pillars x 64: 4,008,011 against 26,450,930 on `gemm_tm` + `ACC.MAX` rows, 6.6x).
+- Pillar feature net on `pfn_pillar` (12,000 pillars x 64: 4,008,011 against 18,051,516 on `gemm_tm` + an `ACC.MAX` word a row, 4.5x).
 - 2-D backbone (85%) on `conv2d_tm` / `conv2d_tm_agg` / `conv1x1_tm_c64`; the neck deconvs on `conv_transpose2d_tm` (128->128 k2 @124x108: 6,965,085; 256->128 k4 @62x54: 13,876,225; neck 24.70 M).
 
 **Open items:**
@@ -60,7 +60,7 @@ Per-layer breakdown: `bazel run //tools/pai_mapping:pai_mapping_bin -- peract` (
 
 **Layer to kernel:**
 
-- Convex upsample on `softmax_groups_tm` at `G` 9 (4096 px: 14,536 to 10,718); the transformer stages on `gemm_tm` and the `_hd` pair.
+- Convex upsample on `softmax_groups_tm` at `G` 9 (4096 px: 10,718); the transformer stages on `gemm_tm` and the `_hd` pair.
 
 **Open items:**
 

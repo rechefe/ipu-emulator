@@ -214,7 +214,7 @@ call group, then a total. A few real lines (`Util` is SOL over cycles):
 | SigLIP (3 cameras) | fc1 768->3072 +b, gelu_tanh | gemm_tm | 36 | 19,048,459 | 685,744,524 | 99% |
 | Expert, 10 steps x 16 la | scores self 15/5, 50x291, causal + prefix | attn_scores_tm | 80 | 146,769 | 11,741,520 | 74% |
 
-3,299,151,598 cycles = 3,299.2 M, 0.30 runs/s at 1 GHz, SOL 3,240,090,632 cycles, utilization 98.2% (414.73 GMAC)
+3,311,046,784 cycles = 3,311.0 M, 0.30 runs/s at 1 GHz, SOL 3,251,887,112 cycles, utilization 98.2% (416.24 GMAC)
 ```
 
 To add a model, copy the shape of `smolvla.py`: a module with `ID`, `TITLE`,
@@ -251,7 +251,7 @@ Everything else (norms, RoPE) is under 0.5 percent of a run.
 
 ## 6. What the emulator proves, and what it does not
 
-The 3,299 M total is a sum of formulas at full shape. No test runs 3.3 G
+The 3,311 M total is a sum of formulas at full shape. No test runs 3.3 G
 cycles of SmolVLA on the emulator. What runs on the emulator are small
 chains whose structure is SmolVLA's, with each step held to its kernel's
 formula and the end result held to torch in float64. Run one with

@@ -200,7 +200,7 @@ One line a decision: what was chosen, and why.
 - The DreamerV3 2x2 pool needed no kernel (`maxpool2d_tm_ct` covers C up to 2048): the mapping used a proxy, now fixed (15,732 to 7,236).
 - Block-diagonal packing for windowed attention was rejected (same MACs, still needs K^T / V^T); the dot orientation on token-major rows is used instead, with `q_stride = 2` for pooled-query blocks.
 - `conv_transpose2d_tm` is kept although it wins only on the PointPillars deconvs (-92.5 K and -61.5 K); there is no cost key because it is the sole kernel of its op.
-- `pfn_pillar` changes the host contract (4 feature rows + 1 stats row a pillar, padding lanes copy real points): accepted, since voxelization already computes means and centres; 6.6x on the PFN.
+- `pfn_pillar` changes the host contract (4 feature rows + 1 stats row a pillar, padding lanes copy real points): accepted, since voxelization already computes means and centres; 4.5x on the PFN.
 - The 4-level `deform_attn_tm` form is blocked by the CR budget and no cheaper exact form exists without a data -> LR move: both logged as ISA proposals.
 - Cosmos attention uses four new kernels and masks with -1e30 (the harness rejects -inf); the earlier `attn_v_hd` mapping was not exact (it needed `e` copied per head) and was replaced.
 - The SAM 2 cross-attention V is folded into out_proj (exact algebra, no kernel change) at the price of a channel-major memory bank (-748.6 M a frame).

@@ -101,7 +101,7 @@ Kernels under `kernels/linear/`.
 | `gemm_tm` (op ``linear_tm``) | every SmolVLA linear: `y = act_out(seed + W a)`; seed none / bias / residual / both; `act_out` none / silu / gelu_tanh / relu; `gated` reads `silu(g) * u`; `cm_out` writes K / V channel-major | [section](#gemm_tm-gate-activation-and-output-activations) | Used by SmolVLA |
 | `gemm_tm` `cm_row`, pitched output | `cm_row`: 1-token K / V cache append (switches in automatically where cheaper, cache <= 255 key tiles); pitched: `y` and `r` rows at `t P + ot` | `cm_row`: `15 + c0 + 3 G (R + 1) + ct_out (in + ct_in + 1)`; pitch adds none | OpenVLA decode k / v 270k to 140k (about 13% of a decode step); DreamerV3 block-GRU outputs into one tensor. `out_pitch > 0` with `pitched = false` is not refused |
 | `patchify_tm` | on-chip ViT patchify from a pixel-major image: no host im2col (`P C` <= 127) | `4 + tokens (3 P + 4) + gh (2 + cl)` | 224 px, patch 14: 11,828 cycles, +1.3% on SigLIP's patch GEMM |
-| `pfn_pillar` | PointPillars' pillar feature net fused: Linear 9 to cout + BN (folded) + ReLU + max over the pillar's points, one cout row a pillar; the 9 features are linear in (u, v, z, r) plus a per-pillar constant, so 4 MACs a point a channel; the host fills padding lanes with copies of real points and the zero padding's relu(b) is a floor; cout 2 to 64, <= 128 points | `11 + pillars (5 cout + 14)` | 12,000 pillars x 64: 4,008,011 against `gemm_tm` + ACC.MAX rows 26,450,930 (6.6x) |
+| `pfn_pillar` | PointPillars' pillar feature net fused: Linear 9 to cout + BN (folded) + ReLU + max over the pillar's points, one cout row a pillar; the 9 features are linear in (u, v, z, r) plus a per-pillar constant, so 4 MACs a point a channel; the host fills padding lanes with copies of real points and the zero padding's relu(b) is a floor; cout 2 to 64, <= 128 points | `11 + pillars (5 cout + 14)` | 12,000 pillars x 64: 4,008,011 against `gemm_tm`'s pinned formula + an `ACC.MAX` word a row 18,051,516 (4.5x) |
 | `gemm_tm` `act_out` ELU (6), tanh (7) | output activations; cost as the other `act_out` codes | formula unchanged | DreamerV3 and locomotion ELU MLPs |
 | `gather_rows` | row gather `y[i] = table[idx_i]`, scatter, scatter-add, for indices the **host** knows (tokenizer ids, fixed tables): 15 indices a call in CRs, each 0..65535 | `3 + count (ct + 1)`; scatter-add `4 + count (2 ct + 1)` | 50-token embedding: SmolVLA 462 cycles, OpenVLA 1,662 (4 calls) |
 | `onehot_gather` | exact one-hot from indices **computed on chip** (float index row), `relu(1 - (v - idx)^2)`, for `gemm_tm` to select rows of a small table (V <= 2048) | `5 + cv (3 tokens + 2)`, `cv = ceil(V / 128)` | DreamerV3 32 x 32 classes: 103; RT-1 action bins 11 x 256: 75 |
@@ -141,7 +141,7 @@ Kernels under `kernels/sampling/`.
 
 | Kernel | What it does | Cycles | Headline or used by |
 |---|---|---|---|
-| `deform_attn_tm` | exact multi-scale deformable attention (grid_sample, align_corners false, zero pad) without a gather: tent weights `relu(1 - |x + 0.5 - px|)` over the whole level (`ACC.MAX` of D and -D for the absolute value), rank-4 rows packed into key tiles, then a P.V at the MAC floor into token-major output; V^T channel-major (value_proj via `gemm_tm` `cm_out`); 8 heads x 32, 1 to 3 levels (16 <= W <= 128, H <= 128), 1 to 8 points (levels x points <= 15), 4-d reference boxes or (`ref_groups` g >= 1) point references `ref[l g + p % g] + off / (W_l, H_l)`; one program per (levels, points, ref_groups) | word-exact in `tables.py`; 25,611 a query at 80 / 40 / 20 | RT-DETR-R18 decoder sampling 11.80 M to 7.68 M a layer (86% MAC use); BEVFormer-tiny TSA 42.5 M to 40.2 M, SCA 2.43x a camera, decoder 8.92 M to 7.26 M a layer, -82.8 M a frame |
+| `deform_attn_tm` | exact multi-scale deformable attention (grid_sample, align_corners false, zero pad) without a gather: tent weights `relu(1 - |x + 0.5 - px|)` over the whole level (`ACC.MAX` of D and -D for the absolute value), rank-4 rows packed into key tiles, then a P.V at the MAC floor into token-major output; V^T channel-major (value_proj via `gemm_tm` `cm_out`); 8 heads x 32, 1 to 3 levels (16 <= W <= 128, H <= 128), 1 to 8 points (levels x points <= 15), 4-d reference boxes or (`ref_groups` g >= 1) point references `ref[l g + p % g] + off / (W_l, H_l)`; one program per (levels, points, ref_groups) | word-exact in `tables.py`; 25,611 a query at 80 / 40 / 20 | RT-DETR-R18 decoder sampling 7.68 M a layer (300 queries; one query measured at 25,616); BEVFormer-tiny TSA 40.2 M (one query 16,084), SCA one query 3,200 a camera, decoder 7.26 M a layer, -82.8 M a frame |
 | `resize_bilinear_tm` | `F.interpolate` bilinear to any size, `align_corners` 0 / 1, one pixel a row: a vertical pass then a horizontal pass with host-known weights, a counter steps the source column (no data-dependent address); `w_out` >= `w_in` | about `2 w_in ct + 2 w_out ct + ceil(w_out / 63) ct + 12` a output row (about 3 words a tile at x2); exact in `walk.py` | Depth Anything V2-S upsamples 1.21 M (estimate was 1.92 M) |
 
 ### Elementwise
@@ -166,7 +166,7 @@ Kernels under `kernels/softmax/`.
 |---|---|---|---|
 | `softmax_groups_tm` | softmax over contiguous groups of `G` lanes (2 to 128) with the DreamerV3 unimix | [section](#rnn_cell_tm-and-softmax_groups_tm) | DreamerV3 32 x 32 categoricals, TD-MPC2 SimNorm, RVT-2 convex upsample |
 | `spatial_softmax_tm` | robomimic's keypoint layer: per-channel softmax over the pixels, then E[x] and E[y] | [section](#resnet-and-vision-encoder-pieces) | Diffusion Policy encoder |
-| `softmax_groups_tm` any group 2..128 | a group that does not divide 128 packs `128 // G` whole groups a tile (`pack` / `unpack` in `reference.py`; the producer writes that layout); `G` >= 17 on the AGG path, smaller `G` on a segmented max and prefix sum; groups dividing 128 unchanged | `G` >= 17: `s_n + 9 B + floor(T / cap) + T (4 n + 2) + 1`; `G` <= 15: `s_L + (6 L + 7) B + floor(T / 64) + T (8 L + 4)` | RVT-2 convex upsample (`G` 9, 4096 px): 14,536 to 10,718 |
+| `softmax_groups_tm` any group 2..128 | a group that does not divide 128 packs `128 // G` whole groups a tile (`tile_packed = true` binds `xt` / `yt` through the `group_tiles` pack in `pack.py`, which drops the padding lanes on the way out); `G` >= 17 on the AGG path, smaller `G` on a segmented max and prefix sum; groups dividing 128 unchanged | `G` >= 17: `s_n + 9 B + floor(T / cap) + T (4 n + 2) + 1`; `G` <= 15: `s_L + (6 L + 7) B + floor(T / 64) + T (8 L + 4)` | RVT-2 convex upsample (`G` 9, 4096 px): 10,718 |
 
 Converting costs about 1 cycle an element, so a model switches layout only at
 stage boundaries (see the cm-kernel rows above and the RT-1 and NoMaD notes on the [policies page](models/policies.md#rt-1)).
@@ -701,8 +701,8 @@ Kernel notes:
   output tile (960, 720, 320 or 32 outputs) switches to an AGG dot-product
   tile (`agg_last`, chosen by cost) whose lanes are input features; that took
   the VLM k / v from 82.6 to 97.6 percent and a 720 to 32 projection from
-  24.8 to 89.5 percent. All SmolVLA projections for one chunk are 2.765 G
-  cycles against 2.739 G of MACs / 128, 99.0 percent. The cycle formulas
+  24.8 to 89.5 percent. All SmolVLA projections for one chunk are 2.783 G
+  cycles against 2.753 G of MACs / 128, 98.9 percent (`test_gemm_tm`). The cycle formulas
   (token-major and `cm_out`) are in the `.asm` header, pinned by `test_gemm_tm`.
 - `rmsnorm_rows` at 960 x 241 takes 5,816 cycles with the weight and 3,872
   folded (floors 5,804 and 3,860). `rope_tm` rotating q and k of the fused

@@ -41,7 +41,7 @@ mapping, are on the model pages.
 
 | Model | Cycles per inference | % of SOL | Rate (1 GHz) against the real control rate | Fits 512 MiB | Page |
 |---|--:|--:|---|---|---|
-| SmolVLA (action chunk of 50) | 3,299 M | 98.2 | 0.30 chunks/s, about 15 actions/s | no, weights streamed | [SmolVLA](models/vla.md#smolvla) |
+| SmolVLA (action chunk of 50) | 3,311 M | 98.2 | 0.30 chunks/s, about 15 actions/s | no, weights streamed | [SmolVLA](models/vla.md#smolvla) |
 | pi0 | 17,316 M | 98.8 | 0.058 inf/s, 2.9 actions/s | no, weights streamed | [pi0, pi0.5 and pi0-FAST](models/vla.md#pi0-pi05-and-pi0-fast) |
 | pi0.5 | 19,847 M | 98.9 | 0.05 inf/s, 2.5 actions/s | no, weights streamed | [pi0, pi0.5 and pi0-FAST](models/vla.md#pi0-pi05-and-pi0-fast) |
 | OpenVLA-7B | 16,613 M (OFT 1 image 19,145 M, 2 images 34,346 M) | 98.6 (OFT 98.9, 98.9) | 0.060 inf/s = 0.42 actions/s; OFT 2.9 / 1.6 actions/s | no, 27 GB of weights | [OpenVLA, OFT, MiniVLA and SpatialVLA](models/vla.md#openvla-oft-minivla-and-spatialvla) |
@@ -77,7 +77,7 @@ mapping, are on the model pages.
 
 ### Table notes
 
-- Explicit SOL cycles: SmolVLA 3,240.1 M (our 3,299.3 M); DP3 70.5 M, the real-tap MAC count (our 71.3 M).
+- Explicit SOL cycles: SmolVLA 3,251.9 M (our 3,311.0 M); DP3 70.5 M, the real-tap MAC count (our 71.3 M).
 - Octo's attention `kv_tiles` (-24.6%), Gato's and HPT's `act` GELU / mish on the norms and OpenVLA's decode `cm_row` (-13% of a step) are already in the cycles of the pinned formulas.
 - **Refresh of 2026-12-08** (pinned formulas, layers swapped in the mapping scripts): `conv2d_tm_c64b` (ACT, MDT, HPT, Gato's patch conv; odd sizes such as MDT's 21x21 gripper camera and Diffusion Policy's 19x19 / 21x21 came later and are not in these totals), `head_dim` 32 and `attn_decode_hd` (Gato), key-tile skipping (DINO-WM), any softmax group (RVT-2), `act_out` tanh / ELU (HPT, locomotion) and `gather_rows` embeddings (a few hundred to a few thousand cycles a model).
 
