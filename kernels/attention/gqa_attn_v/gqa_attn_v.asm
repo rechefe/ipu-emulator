@@ -49,8 +49,9 @@
     before its last read (slot 128 holds a packed row too, so the shifted read
     past lane 128 - m * lq stays finite; those lanes are stored as 0).
 
-    Cycles ~ blocks * head_dim * tiles * (lk + ktiles + 1) + 2 * blocks * tiles
-    + kv_heads + 5 [+ heads * (head_dim + 3) + 6 to unpack]. Slot floor: MULT
+    Cycles (pinned by test_gqa_attn_v.py) = blocks * head_dim * tiles * (lk +
+    ktiles + 1) + 2 * blocks * tiles + blocks + kv_heads + 5 [+ heads *
+    (head_dim + 2) + kv_heads + 4 to unpack]. Slot floor: MULT
     = lk MACs per output row; LOAD = lk P rows + ktiles V rows per output row
     (P cannot stay resident: lk rows), so the LOAD floor is lk + ktiles and the
     loop is one word above it. Packing divides the output rows by hpr (heads

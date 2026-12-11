@@ -1,4 +1,5 @@
-"""gqa_scores outputs a broken kernel could not produce.
+"""gqa_scores: the header's cycle count, one program for every case, and
+outputs a broken kernel could not produce.
 
 - Each query head reads its own KV group and lands in its own lane slot: with
   Q[h] = h + 1 and K[g] = g + 1, every score of head h is scale * head_dim *
@@ -15,12 +16,76 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
+from ipu_harness.assembly import AssemblyCache, assemble
 from ipu_harness.cases import inputs_for
 from ipu_harness.chain import Chain
 from ipu_harness.params import plan_case
 from ipu_isa.formats import ElementFormat
 
 FP32 = ElementFormat.FP32
+LANES = 128
+
+
+def shape_of(heads, kv_heads, lq, pack_heads=1):
+    """(hpr, units, hlast, blocks, tiles) as kernel.toml derives them."""
+    group = heads // kv_heads
+    hpr = max(1, min(group, LANES // lq)) if pack_heads else 1
+    units = -(-group // hpr)
+    hlast = group - (units - 1) * hpr
+    return hpr, units, hlast, kv_heads * units, -(-hpr * lq // LANES)
+
+
+def expected_cycles(heads, kv_heads, head_dim, lq, lk, masked=True, pack_heads=1):  # noqa: PLR0913 -- one argument per shape parameter
+    """Pass 2: per output row head_dim + masked MULT words (blocks lk tiles
+    rows), per (kv head, key, tile) 2, per (kv head, key) 1 masked / 2 plain,
+    per kv head 4, 10 to start, branch and stop. Pass 1 unpacked: one word a
+    q row (heads head_dim tiles). Packed (hpr > 1, tiles 1): head_dim words a
+    head, 3 a unit, 2 more a group whose last unit holds one head, 2 to
+    dispatch; masked, the packed mask: hpr words a key row + 2."""
+    hpr, _, hlast, blocks, tiles = shape_of(heads, kv_heads, lq, pack_heads)
+    m = int(masked)
+    cycles = blocks * lk * tiles * (head_dim + m) + 2 * kv_heads * lk * tiles
+    cycles += (2 - m) * kv_heads * lk + 4 * kv_heads + 10
+    if hpr == 1:
+        return cycles + heads * head_dim * tiles
+    pass1 = heads * head_dim + 3 * blocks + 2 + 2 * kv_heads * (hlast == 1)
+    return cycles + pass1 + m * (hpr * lk + 2)
+
+
+def floor_cycles(heads, kv_heads, head_dim, lq, lk, masked=True, pack_heads=1):  # noqa: PLR0913 -- one argument per shape parameter
+    """The MULT floor: head_dim MACs (+ the mask seed) an output row."""
+    _, _, _, blocks, tiles = shape_of(heads, kv_heads, lq, pack_heads)
+    return blocks * lk * tiles * (head_dim + int(masked))
+
+
+def _plan(kernel, case):
+    return plan_case(kernel, case.values, FP32, case=case.decl)
+
+
+def test_cycles_follow_the_header_formula(kernel, cases, run_case):
+    for case in cases:
+        result = run_case(case, FP32)
+        assert result.passed, result.describe()
+        p = _plan(kernel, case).params
+        want = expected_cycles(
+            p["heads"], p["kv_heads"], p["head_dim"], p["lq"], p["lk"], p["masked"], p["pack_heads"]
+        )
+        assert result.cycles == want, (case.name, result.cycles, want)
+
+
+def test_every_case_renders_one_program(kernel, cases):
+    cache = AssemblyCache()
+    words = {assemble(_plan(kernel, c), cache).words for c in cases}
+    assert len(words) == 1
+
+
+def test_smolvla_prefix_is_near_the_mult_floor():
+    """The SmolVLA prefix call (15 / 5 heads of 64, 241 x 241, masked):
+    98.3% of the MULT floor (pinned formula)."""
+    shape = (15, 5, 64, 241, 241)
+    cycles, floor = expected_cycles(*shape), floor_cycles(*shape)
+    assert cycles == 477_925  # the nightly smolvla_prefix case, run
+    assert round(floor / cycles, 3) == 0.983
 
 
 def unpack(s, heads, kv, lq, pack_heads=1):

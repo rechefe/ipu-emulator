@@ -59,9 +59,11 @@
     Per (s, tile) 2 words (rewind the q / out pointers, next mask row), per s
     1 (next K row; unmasked 2), per kv head 3.
 
-    Cycles ~ blocks * lk * tiles * (head_dim + 1) + 2 * kv_heads * lk * tiles
-    + kv_heads * lk + heads * head_dim * tiles (pass 1) [+ hpr * lk, the packed
-    mask]. Slot floor: MULT = head_dim MACs + 1 mask add per output row (no
+    Cycles (pinned by test_gqa_scores.py, m = masked) = blocks * lk * tiles
+    * (head_dim + m) + 2 * kv_heads * lk * tiles + (2 - m) * kv_heads * lk + 4
+    * kv_heads + 10 + pass 1: unpacked heads * head_dim * tiles; packed
+    heads * head_dim + 3 * blocks + 2 + 2 * kv_heads [hlast = 1] + m * (hpr *
+    lk + 2) (the packed mask). Slot floor: MULT = head_dim MACs + 1 mask add per output row (no
     three-term multiply-add, so the mask costs its MULT); LOAD = head_dim Q
     rows per output row (64 rows: Q cannot stay resident) + K / mask rows
     amortised. The row loop is at the MULT floor; packing divides the output
