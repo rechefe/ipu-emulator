@@ -6,7 +6,9 @@ strided False (stride-1 conv + 2x2 max-pool), units 768, RMS norm, SiLU, 255 sym
 bins, imagination 15 steps from 16 x 64 starts, 64x64 DMC images, action dim 6, proprio 24 (assumed).
 
 Variants: ``build()`` acting per env step (repo default), ``acting_strided`` (k5 s2 convs),
-``acting_2023`` (k4 s2 valid CNN, dense GRU + LayerNorm, 32 x 32 [M]), ``imagination`` (train-time
+``acting_2023`` (the paper's Table 3 100M size on the 2023 code: k4 s2 "same"-padded CNN
+64 -> 32 -> 16 -> 8 -> 4, embedding 4 x 4 x 384 = 6144, dense GRU + LayerNorm, deter 6144, units 768,
+CNN base 48, 32 x 48 latents), ``imagination`` (train-time
 forward only, 128-token chunks: the largest that fits 512 MiB beside 371 MiB of weights),
 ``decoder`` (per image), ``decoder_convt`` (strided ConvT, estimated).
 
@@ -195,7 +197,7 @@ def _encoder(m: Model, mode: str) -> tuple[int, int]:
             h = _conv(m, f"enc{i}", cin, c, (1, h, K, 2, 2))
             _norm_silu(m, f"enc{i}", 1, h * h, c)
         else:
-            h = _conv(m, f"enc{i}", cin, c, (1, h, 4, 2, 0))
+            h = _conv(m, f"enc{i}", cin, c, (1, h, 4, 2, 1))
             m.ln(f"enc{i} layernorm {c}", 1, h * h, c)
             m.add(f"enc{i} silu {c} [E]", "[E] silu", 1, h * h * tiles(c) * SILU_CPR, 0, " [E]")
         cin = c
@@ -244,9 +246,9 @@ def acting_2023() -> Model:
     m = Model(f"{TITLE} (2023 variant)")
     emb_pad, emb = _encoder(m, "2023")
     _enc_vec(m)
-    s23 = 32 * 32
+    s23 = S_REAL
     m.at("rssm")
-    _chain(m, "img_in [1024+A -> 768]", (1, 1, UN), [(s23 + 128, s23 + ACT)])
+    _chain(m, f"img_in [{s23}+A -> 768]", (1, 1, UN), [(s23 + 128, s23 + ACT)])
     m.ln("img_in layernorm 768", 1, 1, UN)
     m.add("img_in silu [E]", "[E] silu", 1, tiles(UN) * SILU_CPR, 0, " [E]")
     _chain(m, "gru Linear [768|6144 -> 18432]", (1, 1, 3 * D), [(UN, UN), (D, D)])
@@ -258,8 +260,8 @@ def acting_2023() -> Model:
         cycles_of("elementwise", "rnn_cell_tm")(1, D, False, True),
     )
     _lin_norm_silu(m, "obs0 [deter|emb|vec]", (1, 1, UN), [(D, D), (emb_pad, emb), (UN, UN)])
-    _chain(m, "obslogit 768->1024", (1, 1, s23), [(UN, UN)], bias=True)
-    m.softmax_groups("obs softmax_groups unimix G32", 1, 1, s23, 32)
+    _chain(m, f"obslogit 768->{s23}", (1, 1, s23), [(UN, UN)], bias=True)
+    m.softmax_groups("obs softmax_groups unimix G48", 1, 1, s23, CLS)
     m.at("actor")
     for i in range(3):
         parts = [(D, D), (s23, s23)] if i == 0 else [(UN, UN)]

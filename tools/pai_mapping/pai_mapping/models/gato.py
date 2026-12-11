@@ -1,7 +1,9 @@
 """Gato 79M (Reed et al. 2022), the steady control step, FP32, 1 GHz. [M].
 
-Config from memory (the paper PDF was unreadable to the fetch tool): 8 layers, d 768, FFN 3072
-(erf GELU), 24 heads x 32 (native head dim 32), pre-LN GPT, vocabulary 33024 (32000 + 1024 action
+Config from memory (the paper PDF was unreadable to the fetch tool; sizes cross-checked against arXiv 2205.06175 Table 5). Table 5 lists the FFN
+activation as GEGLU, but the 79M parameter count fits a plain 2-matrix FFN (8 x 7.1M + 25.4M
+embeddings = 82M; GEGLU would be about 100M), so the mapping keeps the 2-matrix GELU FFN: 8 layers, d 768, FFN 3072
+(erf GELU, a plain 2-matrix FFN), 24 heads x 32 (native head dim 32), pre-LN GPT, vocabulary 33024 (32000 + 1024 action
 bins), context 1024, tied logits. Assumed where the paper is silent: an observation is 36 image
 patches + 8 proprio tokens + 1 separator = 45 tokens; the per-patch ResNet-v2 block is
 GN - GELU - conv3x3 3 -> 64, 1x1 shortcut, GN - GELU - conv3x3 64 -> 64 + residual, 16x16 average

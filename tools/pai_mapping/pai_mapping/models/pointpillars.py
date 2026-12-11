@@ -1,7 +1,8 @@
-"""PointPillars (KITTI, OpenPCDet / mmdet3d), FP32, 1 GHz. [M]: recalled, not fetched.
+"""PointPillars (KITTI, OpenPCDet ``pointpillar.yaml``), FP32, 1 GHz. [M]: partly recalled.
 
 Range x 0..69.12, y -39.68..39.68 m, pillar 0.16 m -> BEV grid 496 x 432; at most
-12,000 non-empty pillars of 100 points, 9 features a point. PFN: Linear 9->64 +
+12,000 non-empty pillars of MAX_POINTS_PER_VOXEL = 32 points (OpenPCDet; the paper's N is 100),
+9 features a point. PFN: Linear 9->64 +
 BN + ReLU, max over the points. Backbone (SECOND): block1 4 x conv3x3 64 @248x216,
 block2 6 x 128 @124x108, block3 6 x 256 @62x54 (first of each stride 2); neck: ConvT
 64->128 k1, 128->128 k2, 256->128 k4 to 248x216, concat 384; SSD head 1x1 384->72.
@@ -18,9 +19,9 @@ from __future__ import annotations
 from pai_mapping.core import Conv, Model, cdiv, kernel_test
 
 ID = "pointpillars"
-TITLE = "PointPillars (KITTI, 12,000 pillars x 100 points, 496x432 BEV)"
+TITLE = "PointPillars (KITTI, 12,000 pillars x 32 points, 496x432 BEV)"
 
-PILLARS, H, W = 12000, 496, 432
+PILLARS, POINTS, H, W = 12000, 32, 496, 432
 PFN, SCATTER, BACKBONE, NECK, HEAD = (
     "Pillar feature net",
     "Scatter to BEV",
@@ -74,7 +75,7 @@ def _head(m: Model, h: int, w: int) -> None:
 
 def build() -> Model:
     m = Model(TITLE)
-    macs = PILLARS * 100 * 9 * 64  # the real 9 -> 64 MACs; the kernel's fold does fewer
+    macs = PILLARS * POINTS * 9 * 64  # the real 9 -> 64 MACs; the kernel's fold does fewer
     m.at(PFN).add(
         "PFN on 12,000 pillars (4 feature rows + stats row)",
         "pfn_pillar",

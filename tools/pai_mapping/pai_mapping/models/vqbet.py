@@ -1,8 +1,10 @@
-"""VQ-BeT (LeRobot defaults), one 84 px camera, GPT d512 x 8 layers x 11 tokens, FP32, 1 GHz. [M].
+"""VQ-BeT (LeRobot defaults), one 84 px camera, GPT d512 x 8 layers x 17 tokens, FP32, 1 GHz. [M].
 
-Recalled LeRobot ``VQBeTConfig`` defaults: ResNet-18 (BN / GN folded) + spatial softmax over 32
-keypoints, GPT d512, 8 heads (head dim 64), 8 layers, MLP x4 GELU, causal, 5 observation steps and
-7 action-prediction tokens (11 tokens), action chunk 5; residual VQ 2 groups x 16 codes (dim 256),
+LeRobot ``VQBeTConfig`` defaults (``configuration_vqbet.py`` / ``modeling_vqbet.py``): ResNet-18
+(BN / GN folded) + spatial softmax over 32 keypoints, GPT d512, 8 heads (head dim 64), 8 layers,
+MLP x4 GELU, causal, 5 observation steps and ``n_action_pred_token`` = 3 (the PushT / paper
+preset uses 7). With one camera each observation step is an rgb token, a state token and an
+action token, so the sequence is 5 x 3 + (n_action_pred_token - 1) = 17 tokens; action chunk 5; residual VQ 2 groups x 16 codes (dim 256),
 decoder MLP 256 -> 128 -> 128 -> 10; bin head 512 -> 1024 -> 32, offset head 512 -> 1024 -> 320.
 One new frame a step (the past frames' features are cached). Sampling the two codes is on the
 host; the nearest-code encode path (training) is not part of the deploy step.
@@ -23,15 +25,15 @@ from pai_mapping.core import (
 )
 
 ID = "vqbet"
-TITLE = "VQ-BeT (84 px ResNet-18 + GPT d512 x 8 x 11 tokens)"
+TITLE = "VQ-BeT (84 px ResNet-18 + GPT d512 x 8 x 17 tokens)"
 
 D, NH, HD, FF, NL = 512, 8, 64, 2048, 8
-TO, TQ = 5, 7
-T = TO + TQ - 1
+TO, TQ = 5, 3
+T = 3 * TO + TQ - 1
 H = 84
 VISION, GPT, EMBED, DECODE = (
     "ResNet-18 (1 new frame/step)",
-    "GPT 8 layers (T=11)",
+    "GPT 8 layers (T=17)",
     "Embed + heads",
     "RVQ decode + action decoder",
 )

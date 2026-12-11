@@ -1,10 +1,11 @@
 """MDT (Reuss 2024, intuitive-robots/mdt_policy), one inference of 10 DDIM steps, FP32, 1 GHz. [M].
 
-Config from the yaml: latent 512, 8 heads, 4 encoder + 6 decoder layers, adaLN conditioning, DDIM
+Config from the yaml and ``ConditionedBlock`` (``transformer_blocks.py``): 6 adaLN-Zero modulation
+vectors a decoder layer (shift / scale / gate for self-attention and for the MLP; the cross-attention
+has a plain LayerNorm and no gate). Latent 512, 8 heads, 4 encoder + 6 decoder layers, adaLN conditioning, DDIM
 10 steps, action window 10, two ResNet-18 cameras. Recalled, not in the fetched yaml: static
-200 px / gripper 84 px, ResNet feature-map tokens (no pooling), FFN ratio 4 GELU, pre-norm, 9
-adaLN modulations a decoder layer (self-attention with gate, cross, MLP), the encoder not
-sigma-conditioned (run once, the decoder's cross K / V cached), goal = one CLIP token (host).
+200 px / gripper 84 px, ResNet feature-map tokens (no pooling), FFN ratio 4 GELU, pre-norm, the
+encoder not sigma-conditioned (run once, the decoder's cross K / V cached), goal = one CLIP token (host).
 
 Route: ResNet stems and stages on the conv router (c64b at odd sizes included), attention on the
 head-dim pair, adaLN as layernorm_rows with gamma / beta rows, K / V channel-major.
@@ -19,7 +20,7 @@ TITLE = "MDT (2 cameras, 10 DDIM steps)"
 
 D, NH, HD, FF, NQ, STEPS, NE, ND = 512, 8, 64, 2048, 10, 10, 4, 6
 IMGS = (("static", 200), ("gripper", 84))
-ADIM, NMOD = 7, 9
+ADIM, NMOD = 7, 6
 V = "ResNet-18 x2 (static 200, gripper 84)"
 
 
@@ -76,14 +77,17 @@ def build() -> Model:
     m.at("Decoder step (6 layers x 10 DDIM steps)")
     m.gemm("sigma-emb MLP 512->512->512 (per step)", (1, D, D), 2 * STEPS, has_bias=True, act_out=4)
     m.gemm(f"adaLN mod 512->{NMOD * D} (1 token, per layer)", (1, D, NMOD * D), n, has_bias=True)
-    m.ln("LN + modulate (shift/scale as gamma/beta rows) x3", 3 * n, NQ, D)
+    m.ln("LN: modulate x2 (shift/scale as gamma/beta rows) + plain cross LN", 3 * n, NQ, D)
     m.gemm("self q", (NQ, D, D), n, has_bias=True)
     for c in "kv":
         m.gemm(f"self {c}", (NQ, D, D), n, has_bias=True, cm_out=True)
     m.attn(f"self {NQ}x{NQ}", Att(NH, HD, NQ, NQ), n)
     m.gemm("self out_proj +b", (NQ, D, D), n, has_bias=True)
     m.add(
-        "gate*y + res (adaLN-Zero) x3", "gated_residual_rows", 3 * n, gated_residual_cycles(NQ, D)
+        "gate*y + res (adaLN-Zero self, MLP) + plain cross add",
+        "gated_residual_rows",
+        3 * n,
+        gated_residual_cycles(NQ, D),
     )
     m.gemm("cross q +b", (NQ, D, D), n, has_bias=True)
     m.attn(f"cross {NQ}x{s}", Att(NH, HD, NQ, s), n)

@@ -1,4 +1,4 @@
-"""RT-DETR-R18 at 640x640 (ultralytics rtdetr-resnet18), FP32, 1 GHz. [M]: recalled.
+"""RT-DETR-R18 at 640x640 (lyuwenyu/RT-DETR ``rtdetr_pytorch/configs/rtdetr/rtdetr_r18vd_6x_coco.yml``), FP32, 1 GHz. [M].
 
 ResNet-vd 18 backbone (3x3 stem 32 / 32 / 64), AIFI (1 encoder layer, d 256, 8 heads, FFN
 1024) on the 400 S5 tokens, CCFM (1x1 projections to 256, 4 RepC3 with 3 RepConv 3x3 each),
