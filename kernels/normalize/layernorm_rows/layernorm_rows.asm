@@ -34,9 +34,9 @@
                layout, so it chains in place). y also holds G between DG(b)
                and Y(b); Y overwrites it with the result.
       gamma, beta  ["features"], T rows, lane = feature % 128, 0 past F.
-      buf      2 rows, filled 1/F: row 0 = 1/F (setup only), then the mu row
+      aux      2 rows, filled 1/F: row 0 = 1/F (setup only), then the mu row
                (lane 0 = SUM x); row 1 = sqrt(F) (setup only), then inv' (lane 0).
-      epsf     1 row, eps * F.  dbuf  T rows: D of the sample in flight.
+      epsf     1 row, eps * F.  drows T rows: D of the sample in flight.
       gsr      T rows: gs = gamma * sqrt(F).
     R_CYCLIC: slot 0 (LR0) streams x / D / beta / gs, slot 1 (128) holds D
     (DG) or G (Y), slot 2 (256) eps * F, slot 3 (384) 1/F, resident.
@@ -78,7 +78,7 @@
       V-less prologue, and the last sample's Y without an M before it.
 
     ABI (CR0 = 0, CR1 = 1 hardwired): CR2 x, CR3 y, CR4 gamma, CR5 beta,
-      CR6 buf, CR7 epsf, CR8 dbuf, CR9 gsr, CR10 tiles, CR11 tiles - 1, CR12
+      CR6 aux, CR7 epsf, CR8 drows, CR9 gsr, CR10 tiles, CR11 tiles - 1, CR12
       tiles - 2, CR13 batch - 1, CR14 = ds(tail) (.L) | act (.H), CR15 =
       ds(128) (.L) | QF (.H). Stores are ACTIVATE.QUANTIZE (identity, relu,
       rsqrt: the hardware list), FP32 rows in FP32 mode, except y under
@@ -116,7 +116,7 @@ ACTIVATE.EXACT {{fn}} {{DS}} {{cr.y}} {{yp}}
 {%- endmacro %}
 
 {#- ---- V(b) M(b + 1) Y(b): one copy per store function (act) --------------------
-    V: S' = eps * F + SUM D^2 -> lane 0, rsqrt -> inv' (buf[1]); its last
+    V: S' = eps * F + SUM D^2 -> lane 0, rsqrt -> inv' (aux[1]); its last
     word loads G_{b,0} into slot 1 for Y(b). M(b + 1): its seed loads x[b + 1,
     0], its last inv' into R0. Y(b): y_j = G_j * inv' + beta_j. -#}
 {%- macro vmy(fn, sfx) %}
@@ -125,13 +125,13 @@ v_seed{{sfx}}:
     MULT.RC.VE {{S256}} CR1 0 {{Z}} {{DS}} {{QF}} ; ACC.ADD.FIRST ;
     BEQ {{cr.tiles}} CR1 v_last{{sfx}} ;;
 v_body{{sfx}}:
-    INC {{t}} 1 ; LD.MULT.CYCLIC {{t}} {{cr.dbuf}} {{Z}} ;
+    INC {{t}} 1 ; LD.MULT.CYCLIC {{t}} {{cr.drows}} {{Z}} ;
     MULT.RC.VS {{Z}} 0 {{Z}} {{DS}} {{QF}} ; AGG.SUM {{Z}} {{DS}} ;
     BLT.S {{t}} {{cr.tm2}} v_body{{sfx}} ;;
 v_last{{sfx}}:
     INC {{gp}} 1 ; LD.MULT.CYCLIC {{gp}} {{cr.y}} {{S128}} ;
     MULT.RC.VS {{Z}} 0 {{Z}} {{DS}} {{QF}} ; AGG.SUM {{Z}} {{TAIL}} ;
-    ACTIVATE.QUANTIZE rsqrt {{DS}} {{QF}} {{cr.buf}} {{ONE}} ;
+    ACTIVATE.QUANTIZE rsqrt {{DS}} {{QF}} {{cr.aux}} {{ONE}} ;
     BGE.S {{kc}} {{cr.bm1}} stub{{sfx}} ;;
     INC {{pm}} 1 ; INC {{kc}} 1 ; SET {{c}} CR0 ;
     LD.MULT.CYCLIC {{pm}} {{cr.x}} {{Z}} ;
@@ -142,9 +142,9 @@ m_body{{sfx}}:
     MULT.RC.VE {{Z}} CR1 0 {{Z}} {{DS}} {{QF}} ; AGG.SUM {{Z}} {{DS}} ;
     BLT.S {{c}} {{cr.tm2}} m_body{{sfx}} ;;
 m_last{{sfx}}:
-    SET {{t}} CR0 ; LD.MULT R0 {{ONE}} {{cr.buf}} ;
+    SET {{t}} CR0 ; LD.MULT R0 {{ONE}} {{cr.aux}} ;
     MULT.RC.VE {{Z}} CR1 0 {{Z}} {{DS}} {{QF}} ; AGG.SUM {{Z}} {{DS}} ;
-    ACTIVATE.QUANTIZE identity {{DS}} {{QF}} {{cr.buf}} {{Z}} ;
+    ACTIVATE.QUANTIZE identity {{DS}} {{QF}} {{cr.aux}} {{Z}} ;
     BEQ {{cr.tiles}} CR1 y_last{{sfx}} ;;
 y_body{{sfx}}:
     INC {{yp}} 1 ; LD.MULT.CYCLIC {{t}} {{cr.beta}} {{Z}} ;
@@ -165,7 +165,7 @@ y_halt{{sfx}}:
     MULT.RC.VE {{Z}} CR1 0 {{Z}} {{DS}} {{QF}} ; ACC.ADD ;
     {{ ystore(fn) }} ; HALT ;;
 stub{{sfx}}:
-    INC {{kc}} 1 ; SET {{t}} CR0 ; LD.MULT R0 {{ONE}} {{cr.buf}} ;
+    INC {{kc}} 1 ; SET {{t}} CR0 ; LD.MULT R0 {{ONE}} {{cr.aux}} ;
     BEQ {{cr.tiles}} CR1 y_last{{sfx}} ;;
     B y_body{{sfx}} ;;
 {%- endmacro %}
@@ -176,12 +176,12 @@ stub{{sfx}}:
     ADD {{S256}} {{S128}} {{S128}} ; SET {{kc}} CR0 ; SET {{pd}} CR0 ;
     LD.MULT.CYCLIC {{Z}} {{cr.gamma}} {{Z}} ;;                {#- slot 0 = gamma[0] -#}
     ADD {{S384}} {{S256}} {{S128}} ; SUB {{gp}} {{Z}} CR1 ; SUB {{yp}} {{Z}} CR1 ;
-    LD.MULT.CYCLIC {{Z}} {{cr.buf}} {{S384}} ;;               {#- slot 3 = 1/F -#}
+    LD.MULT.CYCLIC {{Z}} {{cr.aux}} {{S384}} ;;               {#- slot 3 = 1/F -#}
     SUB {{ya}} {{Z}} CR1 ; SET {{c}} CR0 ; ADD {{TWO}} {{ONE}} {{ONE}} ;
     LD.MULT.CYCLIC {{Z}} {{cr.epsf}} {{S256}} ;
     MULT.RC.VE {{S384}} CR1 0 {{Z}} {{DS}} {{QF}} ; ACC.ADD.FIRST ;
-    ACTIVATE.QUANTIZE rsqrt {{DS}} {{QF}} {{cr.buf}} {{ONE}} ;;   {#- buf[1] = sqrt(F); slot 2 = eps * F -#}
-    ADD {{THREE}} {{TWO}} {{ONE}} ; LD.MULT R0 {{ONE}} {{cr.buf}} ; BEQ {{cr.tiles}} CR1 gs_last ;;
+    ACTIVATE.QUANTIZE rsqrt {{DS}} {{QF}} {{cr.aux}} {{ONE}} ;;   {#- aux[1] = sqrt(F); slot 2 = eps * F -#}
+    ADD {{THREE}} {{TWO}} {{ONE}} ; LD.MULT R0 {{ONE}} {{cr.aux}} ; BEQ {{cr.tiles}} CR1 gs_last ;;
 
 {#- ---- gs = gamma * sqrt(F), one word a tile ---------------------------------- -#}
 gs_body:
@@ -205,26 +205,26 @@ m0_body:
 m0_last:
     LD.MULT.CYCLIC {{pd}} {{cr.x}} {{Z}} ;                     {#- x[0, 0] for DG -#}
     MULT.RC.VE {{Z}} CR1 0 {{Z}} {{DS}} {{QF}} ; AGG.SUM {{Z}} {{DS}} ;
-    ACTIVATE.QUANTIZE identity {{DS}} {{QF}} {{cr.buf}} {{Z}} ;;
+    ACTIVATE.QUANTIZE identity {{DS}} {{QF}} {{cr.aux}} {{Z}} ;;
 
-{#- ---- DG(b): D_j = x_j - mu -> dbuf[j]; G_{j-1} = D_{j-1} * gs_{j-1} -> y ---
+{#- ---- DG(b): D_j = x_j - mu -> drows[j]; G_{j-1} = D_{j-1} * gs_{j-1} -> y ---
     Enter with slot 0 = x[b, 0], pd = its row, t = 0, ya = b * T - 1. -#}
 dg_a0:
-    LD.MULT R1 {{Z}} {{cr.buf}} ;                              {#- R1 = the mu row -#}
+    LD.MULT R1 {{Z}} {{cr.aux}} ;                              {#- R1 = the mu row -#}
     MULT.RC.VE {{Z}} CR1 0 {{Z}} {{DS}} {{QF}} ; ACC.ADD.FIRST ;
     BEQ {{cr.tiles}} CR1 dg1_b0 ;;
     INC {{pd}} 1 ; LD.MULT.CYCLIC {{pd}} {{cr.x}} {{Z}} ;
     MULT.RC.VE {{S384}} {{S128}} 0 {{Z}} {{DS}} {{QF}} ; ACC.SUB ;
-    ACTIVATE.QUANTIZE identity {{DS}} {{QF}} {{cr.dbuf}} {{Z}} ;;      {#- D_0 -#}
-    SUB {{t1}} {{Z}} CR1 ; LD.MULT.CYCLIC {{Z}} {{cr.dbuf}} {{S128}} ;   {#- slot 1 = D_0 -#}
+    ACTIVATE.QUANTIZE identity {{DS}} {{QF}} {{cr.drows}} {{Z}} ;;      {#- D_0 -#}
+    SUB {{t1}} {{Z}} CR1 ; LD.MULT.CYCLIC {{Z}} {{cr.drows}} {{S128}} ;   {#- slot 1 = D_0 -#}
     BEQ {{cr.tm2}} CR0 dg_last ;;
 dg_triple:
     INC {{pd}} 1 ; INC {{t}} 1 ; INC {{t1}} 1 ; LD.MULT.CYCLIC {{pd}} {{cr.x}} {{Z}} ;
     MULT.RC.VE {{Z}} CR1 0 {{Z}} {{DS}} {{QF}} ; ACC.ADD.FIRST ;;
     INC {{ya}} 1 ; LD.MULT R0 {{t1}} {{cr.gsr}} ;
     MULT.RC.VE {{S384}} {{S128}} 0 {{Z}} {{DS}} {{QF}} ; ACC.SUB ;
-    ACTIVATE.QUANTIZE identity {{DS}} {{QF}} {{cr.dbuf}} {{t}} ;;
-    LD.MULT.CYCLIC {{t}} {{cr.dbuf}} {{S128}} ;
+    ACTIVATE.QUANTIZE identity {{DS}} {{QF}} {{cr.drows}} {{t}} ;;
+    LD.MULT.CYCLIC {{t}} {{cr.drows}} {{S128}} ;
     MULT.RC.VV {{S128}} R0 0 {{Z}} {{DS}} {{QF}} ; ACC.ADD.FIRST ;
     ACTIVATE.QUANTIZE identity {{DS}} {{QF}} {{cr.y}} {{ya}} ;
     BLT.S {{t}} {{cr.tm2}} dg_triple ;;
@@ -232,24 +232,24 @@ dg_triple:
 {%- macro dgl_w2() %}
     INC {{ya}} 1 ; LD.MULT R0 {{t1}} {{cr.gsr}} ;
     MULT.RC.VE {{S384}} {{S128}} 0 {{Z}} {{DS}} {{QF}} ; ACC.SUB ;
-    ACTIVATE.QUANTIZE identity {{DS}} {{QF}} {{cr.dbuf}} {{t}} ;
+    ACTIVATE.QUANTIZE identity {{DS}} {{QF}} {{cr.drows}} {{t}} ;
 {%- endmacro %}
 {%- macro dgl_w3() %}
-    LD.MULT R1 {{t}} {{cr.dbuf}} ;                                         {#- R1 = D_{T-1} -#}
+    LD.MULT R1 {{t}} {{cr.drows}} ;                                         {#- R1 = D_{T-1} -#}
     MULT.RC.VV {{S128}} R0 0 {{Z}} {{DS}} {{QF}} ; ACC.ADD.FIRST ;
     ACTIVATE.QUANTIZE identity {{DS}} {{QF}} {{cr.y}} {{ya}} ;
 {%- endmacro %}
 {%- macro dgl_w4() %}
-    INC {{ya}} 1 ; LD.MULT.CYCLIC {{Z}} {{cr.dbuf}} {{Z}} ;              {#- slot 0 = D_0 for V -#}
+    INC {{ya}} 1 ; LD.MULT.CYCLIC {{Z}} {{cr.drows}} {{Z}} ;              {#- slot 0 = D_0 for V -#}
     MULT.RC.VV {{Z}} R1 0 {{Z}} {{DS}} {{QF}} ; ACC.ADD.FIRST ;
     ACTIVATE.QUANTIZE identity {{DS}} {{QF}} {{cr.y}} {{ya}} ;
 {%- endmacro %}
 {#- T = 1: D_0, then G_0 = gs_0 * D_0 (R1), 4 words with a_0 -#}
 {%- macro dg1_w2() %}
-    LD.MULT R1 {{Z}} {{cr.dbuf}} ;
+    LD.MULT R1 {{Z}} {{cr.drows}} ;
 {%- endmacro %}
 {%- macro dg1_w3() %}
-    LD.MULT.CYCLIC {{Z}} {{cr.dbuf}} {{Z}} ;
+    LD.MULT.CYCLIC {{Z}} {{cr.drows}} {{Z}} ;
     MULT.RC.VV {{Z}} R1 0 {{Z}} {{DS}} {{QF}} ; ACC.ADD.FIRST ;
     ACTIVATE.QUANTIZE identity {{DS}} {{QF}} {{cr.y}} {{ya}} ;
 {%- endmacro %}
@@ -264,7 +264,7 @@ dg_last:
 dg1_b0:
     INC {{ya}} 1 ; LD.MULT.CYCLIC {{Z}} {{cr.gsr}} {{Z}} ;
     MULT.RC.VE {{S384}} {{S128}} 0 {{Z}} {{DS}} {{QF}} ; ACC.SUB ;
-    ACTIVATE.QUANTIZE identity {{DS}} {{QF}} {{cr.dbuf}} {{Z}} ;
+    ACTIVATE.QUANTIZE identity {{DS}} {{QF}} {{cr.drows}} {{Z}} ;
     BGE.S {{ACT}} {{THREE}} dg1_2_s ;;
 {{- dg1_w2() }} BEQ {{ACT}} {{TWO}} dg1_3_m ;;
 {{- dg1_w3() }} BEQ {{ACT}} CR0 v_seed ;;

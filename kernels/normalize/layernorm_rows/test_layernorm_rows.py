@@ -200,7 +200,11 @@ def test_cycles_follow_the_header_formula(kernel, cases, run_case, name):
 def test_the_wide_model_widths_cost_what_the_formula_says(batch, features, cycles):
     """GR00T N1.5's LN(4608), OpenVLA-OFT's LN(28672), the declared max and
     TD-MPC2's LN(512) -> Mish over 512 tokens (every act costs the same),
-    pinned by hand so a formula edit cannot move them silently."""
+    pinned by hand so a formula edit cannot move them silently. 15884 is the
+    nightly case tdmpc2_512's count, and siglip_1024's 46094 (the header's)
+    the same formula's; both ran in the emulator at exactly these counts, but
+    the nightly tier does not run this folder's tests, so they stay formula
+    values here."""
     assert expected_cycles(batch, features) == cycles
 
 

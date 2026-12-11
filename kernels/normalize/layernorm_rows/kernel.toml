@@ -6,6 +6,8 @@
 # SigLIP-style LN-768 over tokens; TD-MPC2 (LN -> Mish), HPT (LN -> SiLU).
 # One binary for every shape and act: every count is a CR, act a run-time
 # branch (layernorm_rows.asm).
+# Cycles: batch (7 T + 3) + T + 8 - [T = 1], T = ceil(features / 128), for
+# every act; test_layernorm_rows.py pins it against the emulator.
 [kernel]
 op = "layernorm_rows"                    # x [batch, features]; layernorm takes [channels, tokens]
 formats = ["fp32"]                       # D and G go through memory: FP32 rows; ACTIVATE.EXACT mish / silu
@@ -40,7 +42,7 @@ range = [-0.5, 0.5]
 [outputs.y]
 shape = ["batch", "features"]            # also G = D * gs between DG(b) and Y(b)
 
-[scratch.buf]
+[scratch.aux]
 shape = [2, 128]                         # 1/F, sqrt(F) (setup); then the mu row, inv'
 fill = "1 / features"
 
@@ -48,7 +50,7 @@ fill = "1 / features"
 shape = [1, 128]
 fill = "eps * features"                  # the variance AGG's seed: S' = F * (var + eps)
 
-[scratch.dbuf]
+[scratch.drows]
 shape = ["tiles", 128]                   # D = x - mu of the sample in flight
 
 [scratch.gsr]
@@ -59,9 +61,9 @@ x         = "CR2"
 y         = "CR3"
 gamma     = "CR4"
 beta      = "CR5"
-buf       = "CR6"
+aux       = "CR6"
 epsf      = "CR7"
-dbuf      = "CR8"
+drows     = "CR8"
 gsr       = "CR9"
 tiles     = "CR10"
 tm1       = "CR11"
@@ -73,8 +75,8 @@ ds_qf     = "CR15"
 # x and y are streamed sample by sample, each sample's T rows read again
 # right after (M then DG; G stored, then read by V's last word and by Y,
 # then y written over it): a reach back of tiles - 1 rows, one traversal.
-# beta is walked once per sample (a single row when tiles = 1); dbuf twice
-# per sample (DG writes and reads it, V reads it again); buf's two rows
+# beta is walked once per sample (a single row when tiles = 1); drows twice
+# per sample (DG writes and reads it, V reads it again); aux's two rows
 # alternate (mu row, inv' row). gsr is written once, then read per sample
 # with its last two tiles swapped.
 [tables]
@@ -82,9 +84,9 @@ x     = { jump_back = "tiles - 1" }
 gamma = {}
 beta  = { repetitions = "1 + (batch - 1) * min(tiles - 1, 1)" }
 y     = { jump_back = "tiles - 1" }
-buf   = { jump_back = 1 }
+aux   = { jump_back = 1 }
 epsf  = {}
-dbuf  = { repetitions = "2 * batch" }
+drows = { repetitions = "2 * batch" }
 gsr   = { jump_back = "tiles - 1" }
 
 [golden]

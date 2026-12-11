@@ -29,7 +29,7 @@
                only with film.
       masks    one row per segment (group x tile intersection, channel
                order), R_MASK slot 1 = its lanes, slot 0 = all ones (masks.py).
-      buf      scratch, filled with 1/n: row 0 the film pipeline's one-row
+      aux      scratch, filled with 1/n: row 0 the film pipeline's one-row
                m ring (1..3 unused), 4 = 1/n, 5 = ones, 6 = group
                sums, 7 = mu, 8 = inv, 9 = -mu * inv (lane g), then A (tiles
                rows), B (tiles rows) and the per-tile column sums of x and
@@ -106,7 +106,7 @@
       21 x 21: 48 + 924 + 28 + 47 = 1047) (test_p64).
 
     ABI (CR0 = 0, CR1 = 1 hardwired): CR2 x, CR3 y, CR4 gamma, CR5 beta,
-      CR6 scale, CR7 bias, CR8 buf, CR9 masks, CR10 = channels (.L) | cpg
+      CR6 scale, CR7 bias, CR8 aux, CR9 masks, CR10 = channels (.L) | cpg
       (.H), CR11 = tiles (.L) | T (.H), CR12 = film (.L) | act (.H), CR13 eps, CR14 =
       channels - 128 (the tile walks' last-tile test), CR15 DS (.L) | QF
       (.H; P64 odd W: w2). The program sets every LR it reads.
@@ -129,7 +129,7 @@
 {%- set c256 = "LR5" %}
 {%- set c384 = "LR6" %}
 {%- set te0 = "LR14" %}   {#- min(128, channels): the first tile's end -#}
-{%- set five = "LR15" %}  {#- buf row 5 (ones) -#}
+{%- set five = "LR15" %}  {#- aux row 5 (ones) -#}
 {#- P1 -#}
 {%- set js = "LR7" %}{%- set ps = "LR8" %}{%- set pq = "LR9" %}{%- set p = "LR10" %}
 {%- set c = "LR11" %}{%- set tm2 = "LR12" %}{%- set jl = "LR13" %}
@@ -149,7 +149,7 @@
     ADD {{c384}} {{c256}} {{c128}} ; ADD {{five}} {{three}} {{two}} ; BLT.S {{te0}} {{CH}} te0_ok ;;
     SET {{te0}} {{CH}} ;;
 te0_ok:
-{#- ---- P1: per tile, column sums of x and x^2 -> buf[st0 + j], buf[st0 + tiles + j] -#}
+{#- ---- P1: per tile, column sums of x and x^2 -> aux[st0 + j], aux[st0 + tiles + j] -#}
     SET {{js}} CR0 ; SET {{ps}} {{TL}} ; SET {{tm2}} {{TT}} ;
     LD.MULT.CYCLIC {{zero}} {{cr.x}} {{zero}} ;;           {#- slot 0 = x[0, 0] -#}
     ADD {{ps}} {{ps}} {{ps}} ; DEC {{tm2}} 2 ; SET {{jl}} {{TL}} ;;
@@ -170,7 +170,7 @@ sum_last:
     SET {{p}} {{js}} ;
     LD.MULT.CYCLIC {{p}} {{cr.x}} {{zero}} ;                 {#- x[0, j] again -#}
     MULT.RC.VE {{zero}} CR1 0 {{zero}} {{DS}} {{QF}} ; ACC.ADD ;
-    ACTIVATE.EXACT identity {{DS}} {{cr.buf}} {{ps}} ;;
+    ACTIVATE.EXACT identity {{DS}} {{cr.aux}} {{ps}} ;;
     ADD {{p}} {{js}} {{TL}} ; SET {{c}} CR1 ; INC {{pq}} 1 ;
     LD.MULT.CYCLIC {{p}} {{cr.x}} {{zero}} ;
     MULT.RC.VS {{zero}} 0 {{zero}} {{DS}} {{QF}} ; ACC.ADD.FIRST ;
@@ -184,16 +184,16 @@ sq_last:
     ADD {{p}} {{js}} CR1 ; ADD {{js}} {{js}} CR1 ; INC {{ps}} 1 ;
     LD.MULT.CYCLIC {{p}} {{cr.x}} {{zero}} ;                 {#- x[0, j + 1] -#}
     MULT.RC.VS {{zero}} 0 {{zero}} {{DS}} {{QF}} ; ACC.ADD ;
-    ACTIVATE.EXACT identity {{DS}} {{cr.buf}} {{pq}} ;
+    ACTIVATE.EXACT identity {{DS}} {{cr.aux}} {{pq}} ;
     BLT.S {{js}} {{jl}} stats_tile ;;
     BEQ {{PADW}} {{zero}} stats_done ;;                      {#- not an odd-width P64 map -#}
 {#- P64, odd W: subtract the pad pixels (upper half of rows w2 - 1 + k w2,
-    k < H; mask slot 2 = lanes 64..127) from SUM x (buf[12]) and SUM x^2
-    (buf[13]); tiles = 1, T = H w2 >= 2. 2 H + 5 words. -#}
+    k < H; mask slot 2 = lanes 64..127) from SUM x (aux[12]) and SUM x^2
+    (aux[13]); tiles = 1, T = H w2 >= 2. 2 H + 5 words. -#}
     SET {{p}} {{PADW}} ; SET {{ps}} CR0 ; SET {{c}} {{TT}} ; LD.MASK {{zero}} {{cr.masks}} ;;
     DEC {{p}} 1 ; INC {{ps}} 12 ; SUB {{c}} {{c}} {{PADW}} ;;
     ADD {{pq}} {{ps}} CR1 ; SET {{jl}} {{p}} ; DEC {{c}} 1 ;
-    LD.MULT.CYCLIC {{ps}} {{cr.buf}} {{c128}} ;;             {#- slot 1 = SUM x; c = T - w2 - 1 -#}
+    LD.MULT.CYCLIC {{ps}} {{cr.aux}} {{c128}} ;;             {#- slot 1 = SUM x; c = T - w2 - 1 -#}
     LD.MULT.CYCLIC {{p}} {{cr.x}} {{zero}} ;
     MULT.RC.VE {{c128}} CR1 0 {{zero}} {{DS}} {{QF}} ; ACC.ADD.FIRST ;
     BLT.S {{c}} {{p}} pad_x_last ;;                          {#- H = 1 -#}
@@ -202,9 +202,9 @@ pad_x:
     MULT.RC.VE {{zero}} CR1 2 {{zero}} {{DS}} {{QF}} ; ACC.SUB ;
     BLT.S {{p}} {{c}} pad_x ;;
 pad_x_last:
-    SET {{p}} {{jl}} ; LD.MULT.CYCLIC {{pq}} {{cr.buf}} {{c128}} ;
+    SET {{p}} {{jl}} ; LD.MULT.CYCLIC {{pq}} {{cr.aux}} {{c128}} ;
     MULT.RC.VE {{zero}} CR1 2 {{zero}} {{DS}} {{QF}} ; ACC.SUB ;
-    ACTIVATE.EXACT identity {{DS}} {{cr.buf}} {{ps}} ;;
+    ACTIVATE.EXACT identity {{DS}} {{cr.aux}} {{ps}} ;;
     LD.MULT.CYCLIC {{p}} {{cr.x}} {{zero}} ;
     MULT.RC.VE {{c128}} CR1 0 {{zero}} {{DS}} {{QF}} ; ACC.ADD.FIRST ;
     BLT.S {{c}} {{p}} pad_q_last ;;
@@ -214,28 +214,28 @@ pad_q:
     BLT.S {{p}} {{c}} pad_q ;;
 pad_q_last:
     MULT.RC.VS {{zero}} 2 {{zero}} {{DS}} {{QF}} ; ACC.SUB ;
-    ACTIVATE.EXACT identity {{DS}} {{cr.buf}} {{pq}} ; B stats_done ;;
+    ACTIVATE.EXACT identity {{DS}} {{cr.aux}} {{pq}} ; B stats_done ;;
 stats_t1:
     LD.MULT.CYCLIC {{js}} {{cr.x}} {{zero}} ;;
     INC {{pq}} 1 ;
     MULT.RC.VE {{zero}} CR1 0 {{zero}} {{DS}} {{QF}} ; ACC.ADD.FIRST ;
-    ACTIVATE.EXACT identity {{DS}} {{cr.buf}} {{ps}} ;;
+    ACTIVATE.EXACT identity {{DS}} {{cr.aux}} {{ps}} ;;
     ADD {{js}} {{js}} CR1 ; INC {{ps}} 1 ;
     MULT.RC.VS {{zero}} 0 {{zero}} {{DS}} {{QF}} ; ACC.ADD.FIRST ;
-    ACTIVATE.EXACT identity {{DS}} {{cr.buf}} {{pq}} ;
+    ACTIVATE.EXACT identity {{DS}} {{cr.aux}} {{pq}} ;
     BLT.S {{js}} {{jl}} stats_t1 ;;
 stats_done:
-{#- R_ACC = 0 (the AGG seed); buf[5] = exp2(0) = ones -#}
+{#- R_ACC = 0 (the AGG seed); aux[5] = exp2(0) = ones -#}
     SET {{g}} CR0 ; SET {{gh}} {{c128}} ; SET {{jo}} {{TL}} ;
     MULT.RC.VE {{zero}} CR0 0 {{zero}} {{DS}} {{QF}} ; ACC.ADD.FIRST ;
-    ACTIVATE.EXACT exp2 {{DS}} {{cr.buf}} {{five}} ;;
+    ACTIVATE.EXACT exp2 {{DS}} {{cr.aux}} {{five}} ;;
 
 {#- ---- W1: lane g += SUM x, lane 64 + g += SUM x^2 over each segment ------ -#}
     ADD {{jo}} {{jo}} {{jo}} ; DEC {{gh}} 64 ; SET {{ge}} {{CPG}} ;;
     INC {{jo}} 10 ; SET {{te}} {{te0}} ; SET {{s}} CR0 ;;    {#- jo = st0 -#}
     ADD {{j}} {{jo}} {{TL}} ; LD.MASK {{s}} {{cr.masks}} ;;  {#- j = st0 + tiles -#}
-    LD.MULT.CYCLIC {{jo}} {{cr.buf}} {{zero}} ;;
-    LD.MULT.CYCLIC {{j}} {{cr.buf}} {{c128}} ;;
+    LD.MULT.CYCLIC {{jo}} {{cr.aux}} {{zero}} ;;
+    LD.MULT.CYCLIC {{j}} {{cr.aux}} {{c128}} ;;
 w1_seg:
     MULT.RC.VE {{zero}} CR1 1 {{zero}} {{DS}} {{QF}} ; AGG.SUM {{g}} {{DS}} ;;
     INC {{s}} 1 ; LD.MASK {{s}} {{cr.masks}} ;
@@ -245,9 +245,9 @@ w1_seg:
     BLT.S {{ge}} {{te}} w1_seg ;;
 w1_tile:
     INC {{jo}} 1 ; INC {{j}} 1 ; ADD {{te}} {{te}} {{c128}} ;
-    LD.MULT.CYCLIC {{jo}} {{cr.buf}} {{zero}} ;
+    LD.MULT.CYCLIC {{jo}} {{cr.aux}} {{zero}} ;
     BGE.S {{te}} {{CH}} w1_done ;;
-    LD.MULT.CYCLIC {{j}} {{cr.buf}} {{c128}} ;
+    LD.MULT.CYCLIC {{j}} {{cr.aux}} {{c128}} ;
     BLT.S {{te}} {{CH}} w1_seg ;;
     SET {{te}} {{CH}} ; B w1_seg ;;
 w1_done:
@@ -255,22 +255,22 @@ w1_done:
 {#- ---- P3: mu, inv = rsqrt(var + eps), nmi = -mu * inv, lane g -------------- -#}
     SET {{c64}} CR0 ; SET {{r}} CR0 ;;
     INC {{c64}} 64 ; INC {{r}} 4 ;;
-    LD.MULT R0 {{r}} {{cr.buf}} ;;                            {#- R0 = 1/n -#}
-    INC {{r}} 2 ; ACTIVATE.EXACT identity {{DS}} {{cr.buf}} {{r}} ;;   {#- buf[6] = sums -#}
-    LD.MULT.CYCLIC {{r}} {{cr.buf}} {{zero}} ;;
-    LD.MULT.CYCLIC {{r}} {{cr.buf}} {{c128}} ;;
-    INC {{r}} 1 ; LD.MULT R1 {{five}} {{cr.buf}} ;
+    LD.MULT R0 {{r}} {{cr.aux}} ;;                            {#- R0 = 1/n -#}
+    INC {{r}} 2 ; ACTIVATE.EXACT identity {{DS}} {{cr.aux}} {{r}} ;;   {#- aux[6] = sums -#}
+    LD.MULT.CYCLIC {{r}} {{cr.aux}} {{zero}} ;;
+    LD.MULT.CYCLIC {{r}} {{cr.aux}} {{c128}} ;;
+    INC {{r}} 1 ; LD.MULT R1 {{five}} {{cr.aux}} ;
     MULT.RC.VV {{zero}} R0 0 {{zero}} {{DS}} {{QF}} ; ACC.ADD.FIRST ;
-    ACTIVATE.EXACT identity {{DS}} {{cr.buf}} {{r}} ;;       {#- buf[7] = mu; R1 = ones -#}
-    LD.MULT.CYCLIC {{r}} {{cr.buf}} {{c256}} ;
+    ACTIVATE.EXACT identity {{DS}} {{cr.aux}} {{r}} ;;       {#- aux[7] = mu; R1 = ones -#}
+    LD.MULT.CYCLIC {{r}} {{cr.aux}} {{c256}} ;
     MULT.RC.VV {{c64}} R0 0 {{zero}} {{DS}} {{QF}} ; ACC.ADD.FIRST ;;  {#- E[x^2]; slot 2 = mu -#}
     INC {{r}} 1 ; MULT.RC.VS {{c256}} 0 {{zero}} {{DS}} {{QF}} ; ACC.SUB ;;
     MULT.EE {{c128}} {{cr.eps}} 0 {{zero}} {{DS}} {{QF}} ; ACC.ADD ;
-    ACTIVATE.EXACT rsqrt {{DS}} {{cr.buf}} {{r}} ;;          {#- buf[8] = inv -#}
-    LD.MULT R0 {{r}} {{cr.buf}} ;;
+    ACTIVATE.EXACT rsqrt {{DS}} {{cr.aux}} {{r}} ;;          {#- aux[8] = inv -#}
+    LD.MULT R0 {{r}} {{cr.aux}} ;;
     INC {{r}} 1 ; MULT.RC.VV {{c256}} R0 0 {{zero}} {{DS}} {{QF}} ; ACC.SUB.FIRST ;
-    ACTIVATE.EXACT identity {{DS}} {{cr.buf}} {{r}} ;;       {#- buf[9] = nmi -#}
-    LD.MULT R1 {{r}} {{cr.buf}} ;
+    ACTIVATE.EXACT identity {{DS}} {{cr.aux}} {{r}} ;;       {#- aux[9] = nmi -#}
+    LD.MULT R1 {{r}} {{cr.aux}} ;
     SET {{g}} CR0 ; SET {{s}} CR0 ; SET {{te}} {{te0}} ;;     {#- Ra = [inv | nmi] -#}
 
 {#- ---- W2: A[j] = SUM gamma[j] * inv_g over the tile's segments --------------- -#}
@@ -280,7 +280,7 @@ w1_done:
 w2_seg:
     INC {{s}} 1 ; LD.MASK {{s}} {{cr.masks}} ;
     MULT.RC.VE {{zero}} {{g}} 1 {{zero}} {{DS}} {{QF}} ; ACC.ADD ;
-    ACTIVATE.EXACT identity {{DS}} {{cr.buf}} {{jo}} ;
+    ACTIVATE.EXACT identity {{DS}} {{cr.aux}} {{jo}} ;
     BLT.S {{te}} {{ge}} w2_tile ;;
     INC {{g}} 1 ; ADD {{ge}} {{ge}} {{CPG}} ;
     BLT.S {{ge}} {{te}} w2_seg ;;
@@ -300,7 +300,7 @@ w2_tile:
 w3_seg:
     INC {{s}} 1 ; LD.MASK {{s}} {{cr.masks}} ;
     MULT.RC.VE {{zero}} {{gh}} 1 {{zero}} {{DS}} {{QF}} ; ACC.ADD ;
-    ACTIVATE.EXACT identity {{DS}} {{cr.buf}} {{jo}} ;
+    ACTIVATE.EXACT identity {{DS}} {{cr.aux}} {{jo}} ;
     BLT.S {{te}} {{ge}} w3_tile ;;
     INC {{gh}} 1 ; ADD {{ge}} {{ge}} {{CPG}} ;
     BLT.S {{ge}} {{te}} w3_seg ;;
@@ -313,7 +313,7 @@ w3_tile:
     SET {{te}} {{CH}} ; BGE.S {{CH}} {{ge}} w3_seg ;;
 
 {#- ---- E: elementwise, tile-major rows (j outer, t inner) --------------------
-    A[j] = buf[10 + j], B[j] = buf[10 + tiles + j]; pa = A[j + 1]'s row, pb =
+    A[j] = aux[10 + j], B[j] = aux[10 + tiles + j]; pa = A[j + 1]'s row, pb =
     B[j]'s; jn = j; t counts the tile's rows down.
     The activation is an ACTIVATE immediate, so E has one copy per act. The
     dispatch rides the free COND slots of E's setup words 1..3 (no word
@@ -330,7 +330,7 @@ w3_tile:
     SET {{yp}} {{xp}} ; ADD {{xp}} {{xp}} {{TL}} ; DEC {{t}} 1 ;
     LD.MULT.CYCLIC {{xp}} {{cr.x}} {{c128}} ;
     MULT.RC.VV {{c128}} {{ra}} 0 {{zero}} {{DS}} {{QF}} ; ACC.ADD.FIRST ;;
-    LD.MULT {{ra_next}} {{pa}} {{cr.buf}} ;                    {#- A[j + 1] -#}
+    LD.MULT {{ra_next}} {{pa}} {{cr.aux}} ;                    {#- A[j + 1] -#}
     MULT.RC.VE {{rb}} CR1 0 {{zero}} {{DS}} {{QF}} ; ACC.ADD ;
     ACTIVATE.EXACT {{fn}} {{DS}} {{cr.y}} {{yp}} ;
     BNE {{t}} {{one}} {{a}} ;;
@@ -339,7 +339,7 @@ w3_tile:
     LD.MULT.CYCLIC {{xp}} {{cr.x}} {{c128}} ;                 {#- x[0, j + 1] -#}
     MULT.RC.VV {{c128}} {{ra}} 0 {{zero}} {{DS}} {{QF}} ; ACC.ADD.FIRST ;;
     SET {{t}} {{TT}} ; INC {{pa}} 1 ; INC {{pb}} 1 ;
-    LD.MULT.CYCLIC {{pb}} {{cr.buf}} {{rb_next}} ;            {#- B[j + 1] -#}
+    LD.MULT.CYCLIC {{pb}} {{cr.aux}} {{rb_next}} ;            {#- B[j + 1] -#}
     MULT.RC.VE {{rb}} CR1 0 {{zero}} {{DS}} {{QF}} ; ACC.ADD ;
     ACTIVATE.EXACT {{fn}} {{DS}} {{cr.y}} {{yp}} ;
     {{branch}} ;;
@@ -350,21 +350,21 @@ w3_tile:
 {%- if first == 1 %}
     SET {{pa}} CR0 ; SET {{pb}} {{TL}} ; SET {{xp}} CR0 ; BEQ {{ACT}} {{zero}} e2_identity ;;
     INC {{pa}} 10 ; INC {{pb}} 10 ; SET {{t}} {{TT}} ; BGE.S {{ACT}} {{three}} e3_silu ;;
-    LD.MULT R0 {{pa}} {{cr.buf}} ;
+    LD.MULT R0 {{pa}} {{cr.aux}} ;
     SET {{yp}} CR0 ; SET {{jn}} CR0 ; SET {{jp}} CR0 ; BEQ {{ACT}} {{one}} e4_relu ;;   {#- R0 = A[0] -#}
 {%- elif first == 2 %}
 e2_{{fn}}:
     INC {{pa}} 10 ; INC {{pb}} 10 ; SET {{t}} {{TT}} ;;
-    LD.MULT R0 {{pa}} {{cr.buf}} ;
+    LD.MULT R0 {{pa}} {{cr.aux}} ;
     SET {{yp}} CR0 ; SET {{jn}} CR0 ; SET {{jp}} CR0 ;;
 {%- elif first == 3 %}
 e3_{{fn}}:
-    LD.MULT R0 {{pa}} {{cr.buf}} ;
+    LD.MULT R0 {{pa}} {{cr.aux}} ;
     SET {{yp}} CR0 ; SET {{jn}} CR0 ; SET {{jp}} CR0 ; BNE {{ACT}} {{three}} e4_gelu ;;   {#- act 4 -#}
 {%- else %}
 e4_{{fn}}:
 {%- endif %}
-    INC {{pa}} 1 ; LD.MULT.CYCLIC {{pb}} {{cr.buf}} {{zero}} ;
+    INC {{pa}} 1 ; LD.MULT.CYCLIC {{pb}} {{cr.aux}} {{zero}} ;
     BEQ {{TT}} {{one}} e_t1_{{fn}} ;;                        {#- slot 0 = B[0] -#}
     LD.MULT.CYCLIC {{xp}} {{cr.x}} {{c128}} ;
     BNE {{FILM}} {{zero}} f_entry_{{fn}} ;;                  {#- slot 1 = x row 0 -#}
@@ -387,8 +387,8 @@ f_a_{{fn}}:
     MULT.RC.VV {{c128}} R0 0 {{zero}} {{DS}} {{QF}} ; ACC.ADD.FIRST ;;
     DEC {{t}} 1 ; LD.MULT.CYCLIC {{jp}} {{cr.bias}} {{c384}} ;
     MULT.RC.VE {{zero}} CR1 0 {{zero}} {{DS}} {{QF}} ; ACC.ADD ;
-    ACTIVATE.EXACT {{fn}} {{DS}} {{cr.buf}} {{zero}} ;;
-    LD.MULT.CYCLIC {{zero}} {{cr.buf}} {{c256}} ;
+    ACTIVATE.EXACT {{fn}} {{DS}} {{cr.aux}} {{zero}} ;;
+    LD.MULT.CYCLIC {{zero}} {{cr.aux}} {{c256}} ;
     MULT.RC.VV {{c256}} R1 0 {{zero}} {{DS}} {{QF}} ; ACC.ADD.FIRST ;;
     SET {{jp}} {{jn}} ; LD.MULT R1 {{jn}} {{cr.scale}} ;
     MULT.RC.VE {{c384}} CR1 0 {{zero}} {{DS}} {{QF}} ; ACC.ADD ;
@@ -399,14 +399,14 @@ f_a_{{fn}}:
     MULT.RC.VV {{c128}} R0 0 {{zero}} {{DS}} {{QF}} ; ACC.ADD.FIRST ;;
     LD.MULT.CYCLIC {{jp}} {{cr.bias}} {{c384}} ;
     MULT.RC.VE {{zero}} CR1 0 {{zero}} {{DS}} {{QF}} ; ACC.ADD ;
-    ACTIVATE.EXACT {{fn}} {{DS}} {{cr.buf}} {{zero}} ;;
-    LD.MULT.CYCLIC {{zero}} {{cr.buf}} {{c256}} ;
+    ACTIVATE.EXACT {{fn}} {{DS}} {{cr.aux}} {{zero}} ;;
+    LD.MULT.CYCLIC {{zero}} {{cr.aux}} {{c256}} ;
     MULT.RC.VV {{c256}} R1 0 {{zero}} {{DS}} {{QF}} ; ACC.ADD.FIRST ;;
-    SET {{jp}} {{jn}} ; INC {{jn}} 1 ; LD.MULT R0 {{pa}} {{cr.buf}} ;      {#- A[j + 1] -#}
+    SET {{jp}} {{jn}} ; INC {{jn}} 1 ; LD.MULT R0 {{pa}} {{cr.aux}} ;      {#- A[j + 1] -#}
     MULT.RC.VE {{c384}} CR1 0 {{zero}} {{DS}} {{QF}} ; ACC.ADD ;
     ACTIVATE.EXACT identity {{DS}} {{cr.y}} {{yq}} ;;
     INC {{pa}} 1 ; INC {{pb}} 1 ; SET {{t}} {{TT}} ;
-    LD.MULT.CYCLIC {{pb}} {{cr.buf}} {{zero}} ;               {#- B[j + 1] -#}
+    LD.MULT.CYCLIC {{pb}} {{cr.aux}} {{zero}} ;               {#- B[j + 1] -#}
     BLT.S {{jn}} {{TL}} f_a_{{fn}} ;;
     MULT.RC.VV {{c256}} R1 0 {{zero}} {{DS}} {{QF}} ; ACC.ADD.FIRST ;;
     MULT.RC.VE {{c384}} CR1 0 {{zero}} {{DS}} {{QF}} ; ACC.ADD ;
@@ -417,9 +417,9 @@ f_a_{{fn}}:
 e_t1_{{fn}}:
     DEC {{pa}} 1 ;;                                          {#- pa = A[0] -#}
 s_loop_{{fn}}:
-    LD.MULT R0 {{pa}} {{cr.buf}} ;;
+    LD.MULT R0 {{pa}} {{cr.aux}} ;;
     LD.MULT.CYCLIC {{jn}} {{cr.x}} {{c128}} ;;
-    LD.MULT.CYCLIC {{pb}} {{cr.buf}} {{zero}} ;
+    LD.MULT.CYCLIC {{pb}} {{cr.aux}} {{zero}} ;
     MULT.RC.VV {{c128}} R0 0 {{zero}} {{DS}} {{QF}} ; ACC.ADD.FIRST ;;
     MULT.RC.VE {{zero}} CR1 0 {{zero}} {{DS}} {{QF}} ; ACC.ADD ;
     ACTIVATE.EXACT {{fn}} {{DS}} {{cr.y}} {{jn}} ;

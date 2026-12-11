@@ -5,6 +5,9 @@
 # Policy's ResNet-18 with GroupNorm), FP32; w64 = W > 0 reads conv2d_tm_c64's
 # P64 map (two pixels a row, C <= 64) in place. One binary for every shape, act
 # and film value: every count is a CR half, act and film are run-time branches.
+# Limit: T * tiles <= 262144 (2^18) rows, so x and y fit XMEM (fits below
+# refuses the rest; test_act_and_cycles.py). With T <= 32767 that bites past
+# 1024 channels (9 tiles: T <= 29127).
 [kernel]
 op = "groupnorm_mish_tm"                 # x is [T, channels]; groupnorm_mish takes [channels, T]
 formats = ["fp32"]                       # ACTIVATE.EXACT mish
@@ -70,7 +73,7 @@ pack = "gn_rows"
 # Row 0 the film m ring (1..3 unused), per-group rows (4..9; row 4 is the 1/n
 # the fill leaves), A and B (tiles rows each), column sums of x and x^2 (tiles
 # rows each).
-[scratch.buf]
+[scratch.aux]
 shape = ["10 + 4 * tiles", 128]
 fill = "groups / (channels * T)"
 
@@ -86,7 +89,7 @@ gamma  = "CR4"
 beta   = "CR5"
 scale  = "CR6"
 bias   = "CR7"
-buf    = "CR8"
+aux    = "CR8"
 masks  = "CR9"
 dims_c = "CR10"
 dims_t = "CR11"
@@ -105,6 +108,13 @@ channels = 512
 T = 16
 groups = 8
 film = true
+generator = "gen.py:offset_groups"
+
+[cases.default_plain]                    # level 1 without FiLM: the header's 377
+channels = 512
+T = 16
+groups = 8
+film = false
 generator = "gen.py:offset_groups"
 
 [cases.dp3]                              # levels 2 and 3 (cpg 128, 256)
@@ -278,8 +288,8 @@ generator = "gen.py:offset_groups"
 # over a whole (T, H, W) clip, frames stacked as one pixel-major map
 # (conv2d_tm_agg's x: row pixel * tiles + j), T = frames * H * W rows.
 # cpg 4 / 8 / 16: every group inside one 128-lane tile. test_cosmos.py.
-[cases.cosmos_small]                     # 32 groups of 16 over 4 tiles, the real shape's words at T 64
-channels = 512
+[cases.cosmos_small]                     # 32 groups over 1, 2, 4 tiles: the real shapes' words at T 64
+channels = [128, 256, 512]
 T = 64
 groups = 32
 act = [0, 3]

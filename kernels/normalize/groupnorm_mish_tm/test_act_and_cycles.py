@@ -7,16 +7,18 @@
   says without running it;
 * DP3's shapes keep their cycles (the kernel.toml [benchmark] table);
 * with no activation, each group of (y - beta) / gamma has mean 0 and
-  variance 1 (GroupNorm itself, not a guess that passes the golden).
+  variance 1 (GroupNorm itself, not a guess that passes the golden);
+* T * tiles past 262144 rows is refused, and the largest that fits is not.
 """
 
 from __future__ import annotations
 
 import numpy as np
+import pytest
 
 from ipu_harness.assembly import AssemblyCache, assemble
 from ipu_harness.cases import inputs_for
-from ipu_harness.params import plan_case
+from ipu_harness.params import PlanError, plan_case
 from ipu_isa.formats import ElementFormat
 
 FP32 = ElementFormat.FP32
@@ -24,6 +26,7 @@ FP32 = ElementFormat.FP32
 #: DP3's shapes, measured before the act select (groupnorm_mish_tm.asm CYCLES).
 DP3_CYCLES = {
     "default": 512,
+    "default_plain": 377,
     "dp3_t8[film=false]": 397,
     "dp3_t8[film=true]": 536,
     "dp3[channels=2048,film=false]": 469,
@@ -84,3 +87,18 @@ def test_no_act_gives_unit_groups(kernel, cases, run_case):
     for g in range(plan.params["groups"]):
         block = n[:, g * cpg : (g + 1) * cpg]
         assert abs(block.mean()) < 1e-4 and abs(block.var() - 1.0) < 1e-3, g
+
+
+def _shape(channels, t):
+    return {"channels": channels, "T": t, "groups": 1, "act": 1}
+
+
+@pytest.mark.parametrize(("channels", "t"), [(1152, 29128), (4096, 8193)])
+def test_more_than_2_18_rows_is_refused(kernel, channels, t):
+    with pytest.raises(PlanError, match="fits"):
+        plan_case(kernel, _shape(channels, t), FP32)
+
+
+@pytest.mark.parametrize(("channels", "t"), [(1152, 29127), (4096, 8192), (1024, 32767)])
+def test_up_to_2_18_rows_is_accepted(kernel, channels, t):
+    plan_case(kernel, _shape(channels, t), FP32)

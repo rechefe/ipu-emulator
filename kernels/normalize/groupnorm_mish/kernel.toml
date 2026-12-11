@@ -1,6 +1,10 @@
 # groupnorm_mish: GroupNorm + Mish (+ optional FiLM), the DP3 / Diffusion
 # Policy Conv1dBlock epilogue, FP32. One binary for every shape and both
 # film values: every count is a CR, film is a run-time branch.
+# Cycles: 24 + 4 C + 3 G + 2 S + 7 tiles + 2 [tiles > 1] + film (2 C + 4
+# tiles), S the group x 128-channel tile segments; T (in the lanes) costs
+# nothing. MULT is busy 97-99% of the words at DP3's shapes. test_cycles.py
+# pins both against the emulator.
 [kernel]
 op = "groupnorm_mish"
 formats = ["fp32"]                       # ACTIVATE.EXACT mish

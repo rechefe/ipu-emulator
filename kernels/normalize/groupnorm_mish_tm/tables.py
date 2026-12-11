@@ -18,7 +18,7 @@ repetition's reach below its highest row.
   gamma  W2 and W3 read rows 0 .. tiles each (the last tile change loads
          one row past): 2 repetitions.
   beta   W3: rows 0 .. tiles, once.  scale, bias (film only): forward, one row per tile.
-  masks  W1, W2, W3 each read rows 0 .. segments.  buf: live all run.
+  masks  W1, W2, W3 each read rows 0 .. segments.  aux: live all run.
 
 P64 (``w64 = W > 0``): T is the H * w2 stored rows, tiles = 1; an odd W adds
 the pad correction after P1, rows w2 - 1 + k * w2 (k < H) twice, and one
@@ -100,7 +100,7 @@ def tables(plan):
         "y": _declare(_y_rows(tiles, steps)),
         "gamma": _declare(list(range(tiles + 1)) * 2) | {"overhead_rows": 1},
         "beta": {"overhead_rows": 1},
-        "buf": {"whole_run": True},
+        "aux": {"whole_run": True},
         "masks": _declare([0] * bool(pad) + masks),
     }
     if plan.params["film"]:  # without film the program never reads them

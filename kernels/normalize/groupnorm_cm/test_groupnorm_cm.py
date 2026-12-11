@@ -1,6 +1,6 @@
 """groupnorm_cm: the cycle formula pinned, the pad ring stored zero (so y
 feeds pwconv2d_cm / dwconv2d_cm), the output normalised per group, the model
-shapes from the formula, and the one-binary rule."""
+shapes from the formula, the shape limits, and the one-binary rule."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ import pytest
 
 from ipu_harness.assembly import AssemblyCache, assemble
 from ipu_harness.cases import inputs_for
-from ipu_harness.params import plan_case
+from ipu_harness.params import PlanError, plan_case
 from ipu_isa.formats import ElementFormat
 
 FP32 = ElementFormat.FP32
@@ -81,3 +81,29 @@ def test_every_case_renders_one_program(kernel, cases):
     for case in cases:
         assemble(plan_case(kernel, case.values, FP32, case=case.decl), cache)
     assert cache.assembled == 1, f"{cache.assembled} distinct programs over {len(cases)} cases"
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        shape(32, 2, 180),  # nb = ceil((182 * 181 + 1) / 128) = 258 > 255
+        {**shape(32, 2, 8), "h": 1024, "w": 40},  # nb = ceil((1026 * 41 + 1) / 128) = 329
+        shape(192, 4, 8),  # cpg 48 does not divide 128, above 128 channels
+    ],
+)
+def test_out_of_range_shapes_are_refused(kernel, bad):
+    with pytest.raises(PlanError, match="shape_ok"):
+        plan_case(kernel, bad, FP32)
+
+
+@pytest.mark.parametrize(
+    "good",
+    [
+        shape(32, 2, 178),  # nb = ceil((180 * 179 + 1) / 128) = 252
+        shape(192, 3, 8),  # cpg 64
+        shape(384, 3, 8),  # cpg 128
+        shape(128, 1, 178),  # cpg 128 below 129 channels: cpg * nb = 32256 <= 32767
+    ],
+)
+def test_the_limits_edges_are_accepted(kernel, good):
+    plan_case(kernel, good, FP32)

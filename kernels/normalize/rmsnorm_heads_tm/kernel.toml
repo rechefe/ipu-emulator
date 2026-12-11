@@ -1,6 +1,8 @@
 # rmsnorm_heads_tm: per-head RMSNorm over head_dim 64 (QK-norm: RDT-1B's
 # q_norm / k_norm) on token-major q or k, two heads a row, FP32. head_dim 128
 # / 256 (Qwen3) run on rmsnorm_rows as [tokens * heads, head_dim].
+# Limit: heads is even (a row holds two heads, and a token's heads fill whole
+# rows); an odd head count is refused (test_rmsnorm_heads_tm.py).
 [kernel]
 op = "rmsnorm_heads_tm"
 formats = ["fp32"]

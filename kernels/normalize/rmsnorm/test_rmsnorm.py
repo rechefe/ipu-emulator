@@ -1,10 +1,11 @@
-"""RMSNorm outputs a broken kernel could not produce, and the one-binary rule.
+"""RMSNorm outputs a broken kernel could not produce, its cycles, and the one-binary rule.
 
 The golden comparison alone would pass a kernel whose output matches a
 reference that is itself trivial on the data; these checks fail a constant
 output, a pass-through of x and an output whose RMS over the channels, once
 the weight is undone, is not 1 per token. They also check that every case
-renders the same program (the shapes reach it only through CRs).
+renders the same program (the shapes reach it only through CRs), and pin
+the header's cycle formula and MULT occupancy against the emulator.
 """
 
 from __future__ import annotations
@@ -60,6 +61,32 @@ def test_the_guard_fails_on_a_pass_through_and_a_constant(kernel, cases):
         check_not_degenerate(x * w[:, None], x, w, eps)  # not normalized
     with pytest.raises(AssertionError):
         check_not_degenerate(np.full_like(x, 2.0), x, w, eps)
+
+
+def expected_cycles(channels, tokens):
+    """The header's count, derived from the program's words (rmsnorm.asm,
+    SCHEDULE): 3 words a channel row a tile (the MULT floor), 7 a tile, 2 a
+    further 128-channel weight block, 1 more into the last one, 4 in all."""
+    tiles = -(-tokens // 128)
+    blocks = -(-channels // 128)
+    return 4 + tiles * (3 * channels + 7 + 2 * (blocks - 1) + (blocks > 1))
+
+
+def test_cycles_follow_the_header_formula(kernel, cases, run_case):
+    for case in cases:
+        result = run_case(case, FP32)
+        assert result.passed, result.describe()
+        v = case.values
+        want = expected_cycles(v["channels"], v["tokens"])
+        assert result.cycles == want, (case.name, result.cycles, want)
+
+
+@pytest.mark.parametrize("name", ["default", "expert", "openvla"])
+def test_mult_is_busy_over_99_percent(kernel, cases, run_case, name):
+    """The header's "MULT busy 99.1-99.4%": the words with a MULT op over all."""
+    (case,) = [c for c in cases if c.name == name]
+    stats = run_case(case, FP32).stats
+    assert 0.990 <= stats.mult_active_cycles / stats.cycles <= 0.995, name
 
 
 def test_every_case_renders_one_program(kernel, cases):

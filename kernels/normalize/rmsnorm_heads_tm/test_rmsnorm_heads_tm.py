@@ -1,14 +1,15 @@
 """rmsnorm_heads_tm: per-head normalization a broken kernel could not
 produce (each head unit-RMS after undoing w, and not the whole-row norm),
-the cycle count and one binary."""
+the cycle count, one binary, and the even-heads limit."""
 
 from __future__ import annotations
 
 import numpy as np
+import pytest
 
 from ipu_harness.assembly import AssemblyCache, assemble
 from ipu_harness.cases import inputs_for
-from ipu_harness.params import plan_case
+from ipu_harness.params import PlanError, plan_case
 from ipu_isa.formats import ElementFormat
 
 FP32 = ElementFormat.FP32
@@ -53,3 +54,13 @@ def test_every_case_renders_one_program(kernel, cases):
     for case in cases:
         assemble(plan_case(kernel, case.values, FP32, case=case.decl), cache)
     assert cache.assembled == 1
+
+
+@pytest.mark.parametrize("heads", [1, 3, 15])
+def test_an_odd_head_count_is_refused(kernel, heads):
+    with pytest.raises(PlanError, match="heads"):
+        plan_case(kernel, {"tokens": 4, "heads": heads}, FP32)
+
+
+def test_an_even_head_count_is_accepted(kernel):
+    plan_case(kernel, {"tokens": 4, "heads": 2}, FP32)

@@ -1,6 +1,12 @@
 # groupnorm_cm: GroupNorm + act on a channel-major cm plane (pwconv2d_cm /
 # dwconv2d_cm's layout), FP32. Stats over the pixels only; the pad ring is
 # stored zero. One binary for every shape and act (groupnorm_cm.asm).
+# Limits (shape_ok refuses the rest; test_groupnorm_cm.py):
+#   nb = ceil(((h + 2 pad) (w + pad) + pad) / 128) <= 255 rows a channel:
+#     about 178 x 178 pixels at pad 1, though h and w each allow 1024;
+#   above 128 channels, cpg divides 128 (no group straddles two tiles);
+#   cpg * nb <= 32767 (a CR half), which the other two already imply
+#   (cpg <= 128, so cpg * nb <= 32640).
 [kernel]
 op = "groupnorm_cm"
 formats = ["fp32"]                       # ACTIVATE.EXACT mish / silu / gelu
