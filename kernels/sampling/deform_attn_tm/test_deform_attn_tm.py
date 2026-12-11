@@ -1,6 +1,8 @@
-"""deform_attn_tm: the cycle count pinned to tables.cycles (word by word),
-RT-DETR-R18's decoder layer from it, one program for every shape, and a
-sampled output that is neither zero nor the zero-padding-free one."""
+"""deform_attn_tm: the cycle count pinned to tables.cycles (word by word) and,
+at the model level shapes, to literal emulator counts; one program a
+(levels, points, ref_groups) form (a template kernel); the limits refused at
+plan time; and a sampled output that is neither zero nor the one without the
+zero padding (grid_sample's "border")."""
 
 from __future__ import annotations
 
@@ -8,9 +10,12 @@ import importlib.util
 from pathlib import Path
 
 import numpy as np
+import pytest
+import torch
 
 from ipu_harness.assembly import AssemblyCache, assemble
-from ipu_harness.params import plan_case
+from ipu_harness.cases import inputs_for
+from ipu_harness.params import PlanError, plan_case
 from ipu_isa.formats import ElementFormat
 
 FP32 = ElementFormat.FP32
@@ -20,14 +25,9 @@ _spec = importlib.util.spec_from_file_location("deform_attn_tm_tables", HERE / "
 TABLES = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(TABLES)
 
-RTDETR = {"queries": 300, "heads": 8, "h0": 80, "w0": 80, "h1": 40, "w1": 40, "h2": 20, "w2": 20}
-
-
-def test_rtdetr_decoder_layer():
-    # 300 queries x 8 heads: 25,611 a query (3,201 a head, P.V 2,213 of it).
-    assert TABLES.cycles(RTDETR) == 7_683_305
-    # The mapping's dense-tent estimate: 6,432,000 [E] + attn_v_hd 5,366,910.
-    assert TABLES.cycles(RTDETR) < 0.66 * (6_432_000 + 5_366_910)
+_ref_spec = importlib.util.spec_from_file_location("deform_attn_tm_ref", HERE / "reference.py")
+REFERENCE = importlib.util.module_from_spec(_ref_spec)
+_ref_spec.loader.exec_module(REFERENCE)
 
 
 def test_cycles_follow_the_count(kernel, cases, run_case):
@@ -38,9 +38,25 @@ def test_cycles_follow_the_count(kernel, cases, run_case):
         assert result.cycles == TABLES.cycles(p), (case.name, result.cycles)
 
 
-def test_every_case_renders_one_program(kernel, cases):
-    # One program a (levels, points, ref_groups); the level shapes and the
-    # query count are CRs.
+#: Emulator counts of one query at the model level shapes: RT-DETR-R18's
+#: decoder (80 / 40 / 20, 3 levels x 4 points, boxes), BEVFormer-tiny's TSA
+#: (2 BEV frames 50 x 50 x 4 points) and SCA (a camera 15 x 25, 8 points,
+#: 4 z-anchors).
+MEASURED = {"rtdetr": 25_616, "bevformer_tsa": 16_084, "bevformer_sca": 3_200}
+
+
+@pytest.mark.parametrize("name", sorted(MEASURED))
+def test_model_shapes_at_their_measured_cycles(cases, run_case, name):
+    (case,) = [c for c in cases if c.name == name]
+    result = run_case(case, FP32)
+    assert result.passed, result.describe()
+    assert result.cycles == MEASURED[name], (name, result.cycles)
+
+
+def test_one_program_a_form(kernel, cases):
+    """A template kernel: levels, points and ref_groups are Jinja parameters,
+    so each (levels, points, ref_groups) form is its own program; the level
+    shapes and the query count are CRs, so a form's shapes share it."""
     cache = AssemblyCache()
     forms = set()
     for case in cases:
@@ -50,37 +66,57 @@ def test_every_case_renders_one_program(kernel, cases):
     assert cache.assembled == len(forms), f"{cache.assembled} programs, {len(forms)} forms"
 
 
-def test_output_is_a_real_sample(cases, run_case):
+SHAPE = {"queries": 1, "h0": 4, "w0": 16, "h1": 4, "w1": 16, "h2": 4, "w2": 16}
+
+
+@pytest.mark.parametrize(
+    ("params", "key"),
+    [
+        ({"levels": 4, "points": 4}, "params.levels"),  # stock Deformable DETR
+        ({"levels": 1, "points": 9, "ref_groups": 1}, "params.points"),
+        ({"levels": 2, "points": 8, "ref_groups": 1}, "derived.lp_ok"),
+        ({"levels": 3, "points": 6, "ref_groups": 1}, "derived.lp_ok"),
+        ({"levels": 2, "points": 4, "ref_groups": 0}, "derived.box_ok"),
+        ({"heads": 4}, "params.heads"),
+        ({"w0": 15}, "params.w0"),
+        ({"h0": 129}, "params.h0"),
+    ],
+)
+def test_forms_past_the_limits_are_refused(kernel, params, key):
+    with pytest.raises(PlanError) as error:
+        plan_case(kernel, {"heads": 8, **SHAPE, **params}, FP32)
+    assert error.value.key == key, error.value
+
+
+@pytest.mark.parametrize(
+    "params",
+    [
+        {"levels": 3, "points": 5, "ref_groups": 1},
+        {"levels": 3, "points": 3, "ref_groups": 0},
+        {"levels": 1, "points": 8, "ref_groups": 4},
+    ],
+)
+def test_forms_at_the_limits_plan(kernel, params):
+    plan_case(kernel, {"heads": 8, **SHAPE, **params}, FP32)
+
+
+def test_output_is_a_real_sample(kernel, cases, run_case):
+    """The default case's offsets reach past the levels: the output is the
+    zero-padded sample, measurably not the border-padded one."""
     (case,) = [c for c in cases if c.name == "default"]
     result = run_case(case, FP32)
-    out = np.asarray(result.outputs["out"])
+    out = np.asarray(result.outputs["out"], dtype=np.float64)
     assert result.passed, result.describe()
     assert np.all(np.isfinite(out))
     assert np.abs(out).max() > 0.05
     assert len(np.unique(np.round(out, 6))) > out.size // 2
-
-
-BEV = {"heads": 8, "h1": 1, "w1": 16, "h2": 1, "w2": 16}
-
-
-def test_bevformer_tiny_layers():
-    # Before: 3 levels x 4 points only, a 1-level layer padded with 2 dummy
-    # (1 x 16) levels, SCA's 8 points as 2 passes of 4 (queries x 2).
-    tsa_old = TABLES.cycles({**BEV, "queries": 2500, "h0": 50, "w0": 50, "h1": 50, "w1": 50})
-    sca_old = TABLES.cycles({**BEV, "queries": 1600, "h0": 15, "w0": 25})
-    dec_old = TABLES.cycles({**BEV, "queries": 900, "h0": 50, "w0": 50})
-    assert (tsa_old, sca_old, dec_old) == (42_507_505, 6_212_805, 8_923_505)
-    # After: TSA 2 frames x 4 points (a ref a frame), SCA 1 level x 8 points
-    # (4 z-anchor refs) in one pass, the decoder 1 level x 4 points.
-    pts = {"ref_groups": 1, "points": 4}
-    tsa = TABLES.cycles(
-        {**BEV, **pts, "levels": 2, "queries": 2500, "h0": 50, "w0": 50, "h1": 50, "w1": 50}
-    )
-    sca = TABLES.cycles(
-        {**BEV, "levels": 1, "points": 8, "ref_groups": 4, "queries": 800, "h0": 15, "w0": 25}
-    )
-    dec = TABLES.cycles({**BEV, **pts, "levels": 1, "queries": 900, "h0": 50, "w0": 50})
-    assert (tsa, sca, dec) == (40_187_509, 2_552_809, 7_258_509)
-    # The model: 3 encoder layers (TSA + 6 cameras' SCA), 6 decoder layers.
-    saved = 3 * (tsa_old - tsa) + 18 * (sca_old - sca) + 6 * (dec_old - dec)
-    assert saved == 82_829_892
+    plan = plan_case(kernel, case.values, FP32, case=case.decl)
+    tensors = {
+        k: torch.from_numpy(np.asarray(v, dtype=np.float64))
+        for k, v in inputs_for(case, plan).tensors.items()
+    }
+    params = {k: v for k, v in plan.params.items() if k != "heads"}
+    zeros = REFERENCE.reference(**tensors, heads=8, **params)["out"].numpy()
+    border = REFERENCE.reference(**tensors, heads=8, padding_mode="border", **params)["out"]
+    np.testing.assert_allclose(out, zeros, rtol=1e-4, atol=1e-4)
+    assert np.abs(out - border.numpy()).max() > 0.05, "the zero padding was not applied"

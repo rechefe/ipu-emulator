@@ -1,11 +1,22 @@
-# deform_attn_tm: multi-scale deformable attention (Deformable DETR's
-# ms_deform_attn_core, RT-DETR's decoder cross-attention, BEVFormer's TSA /
-# SCA / decoder cross-attention) for 8 heads x 32 channels, 1..3 levels,
-# 1..8 points (levels x points <= 15), exact bilinear sampling (grid_sample,
-# align_corners=False, zero padding) as DENSE separable tents: per (query,
-# head, level) the 4 points' x / y tents, the rank-4 sampling map S = sum_p
-# w_p ty_p (x) tx_p row by row, packed into 128-key tiles by shifted reads,
-# then S . V^T lane dot products (attn_v_hd's P.V). FP32 (ACTIVATE.EXACT).
+# deform_attn_tm: multi-scale deformable attention (the computation of
+# Deformable DETR's ms_deform_attn_core at <= 3 levels, RT-DETR's decoder
+# cross-attention, BEVFormer's TSA / SCA / decoder cross-attention), exact
+# bilinear sampling (grid_sample, align_corners=False, zero padding) as DENSE
+# separable tents: per (query, head, level) the points' x / y tents, the
+# rank-P sampling map S = sum_p w_p ty_p (x) tx_p row by row, packed into
+# 128-key tiles by shifted reads, then S . V^T lane dot products (attn_v_hd's
+# P.V). FP32 (ACTIVATE.EXACT).
+#
+# A TEMPLATE KERNEL: one program per (levels, points, ref_groups), which are
+# Jinja parameters (the point loop, the level loop and the coordinate phase
+# are unrolled for them); queries and the level shapes are CRs, so one
+# program serves every shape of a form. It is not one binary for every shape.
+#
+# LIMITS, refused at plan time: 8 heads x 32 channels (heads = 8 only);
+# levels 1 .. 3; points 1 .. 8 with levels x points <= 15 (lp_ok: element 255
+# of the coordinate row is the -1); boxes (ref_groups 0) need levels x points
+# >= 9 (box_ok: 2 offset rows a query); level shapes H <= 128, 16 <= W <= 128.
+# Stock Deformable DETR (4 levels x 4 points) is refused (levels <= 3).
 [kernel]
 op = "deform_attn"
 formats = ["fp32"]
@@ -32,8 +43,8 @@ t0    = "ceil(h0 * w0 / 128)"                              # key tiles a level
 t1    = "ceil(h1 * w1 / 128)"
 t2    = "ceil(h2 * w2 / 128)"
 tt    = "ceil(h0 * w0 / 128) + min(1, levels - 1) * ceil(h1 * w1 / 128) + max(0, levels - 2) * ceil(h2 * w2 / 128)"
-lp_ok = "1 // min(1, max(0, 16 - levels * points))"         # levels x points <= 15 (element 255 is the -1)
-box_ok = "1 // min(1, ref_groups + max(0, levels * points - 8))"   # boxes read 2 offset rows a query
+lp_ok = "1 / (1 + max(0, levels * points - 15))"           # refused unless levels x points <= 15 (element 255 is the -1)
+box_ok = "1 / (1 + max(0, 9 - levels * points) * max(0, 1 - ref_groups))"   # boxes: refused unless levels x points >= 9 (2 offset rows a query)
 sb    = "5 + 6 * points + 138 * levels"                    # the S region's first work row
 cst_rows = "16 + min(1, ref_groups) * (2 + 4 * levels * ref_groups)"
 lv0   = "halves(w0, h0)"

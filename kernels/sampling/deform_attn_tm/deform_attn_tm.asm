@@ -1,8 +1,10 @@
 {#- ==========================================================================
-    deform_attn_tm.asm -- multi-scale deformable attention, out[q, 32 h + c] = SUM_l SUM_p w[q, h, l, p] bilinear(V_l[h, c], loc[q, h, l, p]), 8 heads x 32, 3 levels, 4 points, exact (grid_sample, align_corners=False, zero padding), FP32.
+    deform_attn_tm.asm -- multi-scale deformable attention, out[q, 32 h + c] = SUM_l SUM_p w[q, h, l, p] bilinear(V_l[h, c], loc[q, h, l, p]), 8 heads x 32, L levels, P points, exact (grid_sample, align_corners=False, zero padding), FP32.
 
-    Template forms (one program each; shapes are CRs): levels L 1..3, points
-    P 1..8 (L P <= 15), ref_groups g (0: RT-DETR boxes, the 17-word coordinate
+    A TEMPLATE KERNEL, NOT ONE BINARY FOR EVERY SHAPE: levels, points and
+    ref_groups are Jinja parameters, one program per (L, P, g); queries and
+    the level shapes are CRs. Forms: levels L 1..3, points
+    P 1..8 (L P <= 15), ref_groups g (0: RT-DETR boxes, L P >= 9, the 17-word coordinate
     phase below; g >= 1: points, P = K off + SUM_r (Dx_r rx_r + Dy_r ry_r),
     ref r = l g + p % g, cst rows 16..). Work rows scale with P: D 4.., M,
     TX, A, zero row 4 + 6 P, C_l at 5 + 6 P + 138 l, S at 5 + 6 P + 138 L.
@@ -37,9 +39,10 @@
     (R0) * V^T row (c, tile)), 33 words a tile (32 MACs + the S load), the
     quad's 4 heads fill the output row: out row 2 q + quad.
 
-    MEMORY (rows of 128 FP32): off [queries, 192] (sampling_offsets, 2 rows
-    a query), ref [queries, 4] (cx, cy, w, h), attn [queries, 96] (softmax'd
-    weights), v [256, tt 128] value^T: row c tt + tb_l + k // 128 lane k %
+    MEMORY (rows of 128 FP32; the sizes for L = 3, P = 4, boxes): off
+    [queries, 192] (sampling_offsets, 16 L P: 2 rows a query), ref [queries,
+    4] (cx, cy, w, h), attn [queries, 96] (softmax'd weights, 8 L P), v
+    [256, tt 128] value^T: row c tt + tb_l + k // 128 lane k %
     128 holds key k = y W + x of level l (gemm_tm cm_out, a call a level at
     key_offset 128 tb_l), out [queries, 256]. work: P 0..1, G 2..3, D 4..11,
     M 12..19, TX 20..23, A 24..27, C_l at 29 + 138 l (H rows + zero pad),
