@@ -25,7 +25,7 @@ KERNELS = {
         "qk_scores_64x48",
     ],
     "conformance": ["vector_tour"],
-    "crm": ["handoff", "window_matmul"],
+    "crm": ["handoff", "scratchpad", "window_matmul"],
     "convolutions": [
         "conv1x1",
         "conv3x3_relu",
