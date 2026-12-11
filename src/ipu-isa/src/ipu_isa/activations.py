@@ -6,7 +6,7 @@ Two operand types (ADR 0007):
   ``ACTIVATE.QUANTIZE``, in the ``ARCH-stage-aaq-str.md`` encoding:
   ``AAQ_ACTIVATION_FN_NAMES`` (ids 0-6; 7 is reserved).
 * ``ActivationFn`` -- the 4-bit selector of the emulator-only
-  ``ACTIVATE.EXACT``: ``ACTIVATION_FN_NAMES`` (ids 0-12, the
+  ``ACTIVATE.EXACT``: ``ACTIVATION_FN_NAMES`` (ids 0-14, the
   ``MAS-stage-aaq-str.md`` section 5.0 list).
 
 The activation math and its emulator-only defaults (alpha, window bounds) live
@@ -28,8 +28,10 @@ ACTIVATION_RECIPROCAL = 9
 ACTIVATION_RSQRT = 10
 ACTIVATION_SILU = 11
 ACTIVATION_WINDOW = 12
+ACTIVATION_MISH = 13
+ACTIVATION_GELU_TANH = 14
 
-ACTIVATION_COUNT = 13
+ACTIVATION_COUNT = 15
 
 # Assembly / encoding order (id = index); must match ACTIVATION_* constants above.
 ACTIVATION_FN_NAMES: tuple[str, ...] = (
@@ -46,6 +48,8 @@ ACTIVATION_FN_NAMES: tuple[str, ...] = (
     "rsqrt",
     "silu",
     "window",
+    "mish",
+    "gelu_tanh",
 )
 
 # ACTIVATE.QUANTIZE (ARCH encoding, ADR 0007): id = index.
