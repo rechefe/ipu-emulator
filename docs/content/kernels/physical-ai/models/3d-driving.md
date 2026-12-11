@@ -21,11 +21,11 @@ is on [Open items](../open-items.md).
 
 - Host contract: the stem patch order (see the open items). 4 levels are blocked by the CR budget; TSA + SCA (277 M at 12 to 14% of SOL) need a data -> LR move to reach about 36 M.
 
-Per-layer breakdown: `python -m pai_mapping bevformer_tiny` (tools/pai_mapping)
+Per-layer breakdown: `bazel run //tools/pai_mapping:pai_mapping_bin -- bevformer_tiny` (tools/pai_mapping)
 
 ## PointPillars
 
-- **PointPillars (KITTI, 12,000 pillars x 100 points, 496x432 BEV; **[M]**)**: 289 M (2-D backbone 85%, neck deconvs on `conv_transpose2d_tm` 24.70 M; pillar feature net on `pfn_pillar` 4.0 M, 1.4%; voxelization and NMS on the host) cycles a run, 94.7 (the PFN fold drops MACs the count includes)% of SOL. Rate: 3.5 fps against 10. Fits 512 MiB: yes, 18 MiB weights, peak about 200 MiB (PFN input streamed).
+- **PointPillars (KITTI, 12,000 pillars x 32 points (OpenPCDet's `MAX_POINTS_PER_VOXEL`; the paper's N is 100), 496x432 BEV; **[M]**)**: 289 M (2-D backbone 85%, neck deconvs on `conv_transpose2d_tm` 24.70 M; pillar feature net on `pfn_pillar` 4.0 M, 1.4%; voxelization and NMS on the host) cycles a run, 92.0 (the PFN fold drops MACs the count includes)% of SOL. Rate: 3.5 fps against 10. Fits 512 MiB: yes, 18 MiB weights, peak about 200 MiB (PFN input streamed).
 
 **Layer to kernel:**
 
@@ -36,7 +36,7 @@ Per-layer breakdown: `python -m pai_mapping bevformer_tiny` (tools/pai_mapping)
 
 - Host contract: the `pfn_pillar` input layout (see the open items). Voxelization and NMS are on the host; BEV rows wider than 126 are outside the cm kernels.
 
-Per-layer breakdown: `python -m pai_mapping pointpillars` (tools/pai_mapping)
+Per-layer breakdown: `bazel run //tools/pai_mapping:pai_mapping_bin -- pointpillars` (tools/pai_mapping)
 
 ## PerAct
 
@@ -52,7 +52,7 @@ Per-layer breakdown: `python -m pai_mapping pointpillars` (tools/pai_mapping)
 
 - The overview-table total is the run before `conv2d_cm_smallcout` (about 3.4 G with it **[E]**); relu is substituted for `leaky_relu`; the 3-D global max / argmax over 1M voxels (about 1M cycles each) has no kernel.
 
-Per-layer breakdown: `python -m pai_mapping peract` (tools/pai_mapping)
+Per-layer breakdown: `bazel run //tools/pai_mapping:pai_mapping_bin -- peract` (tools/pai_mapping)
 
 ## RVT-2
 
@@ -66,18 +66,18 @@ Per-layer breakdown: `python -m pai_mapping peract` (tools/pai_mapping)
 
 - Point-cloud rendering (scatter and z-buffer, twice an inference, 6 MB a stage) is on the host: ISA-blocked.
 
-Per-layer breakdown: `python -m pai_mapping rvt2` (tools/pai_mapping)
+Per-layer breakdown: `bazel run //tools/pai_mapping:pai_mapping_bin -- rvt2` (tools/pai_mapping)
 
 ## 3D Diffuser Actor
 
-- **3D Diffuser Actor (4 cameras, 100 DDPM steps; config **[M]**)**: 110.3 M (was 115.7 M before `conv1x1_tm_c64`; ResNet-50 trunk 81%) cycles a run, 90.4% of SOL. Rate: 9.1 Hz (keyframe). Fits 512 MiB: yes, 18 MiB.
+- **3D Diffuser Actor (4 cameras, 100 DDPM steps; config **[M]**)**: 134.6 M (C = 192, 8 heads of 24, FFN 768 as in the official PerAct / GNFactor scripts; ResNet-50 trunk 67%) cycles a run, 89.1% of SOL. Rate: 7.4 Hz (keyframe); CALVIN uses 25 diffusion steps, not 100. Fits 512 MiB: yes, 18 MiB.
 
 **Layer to kernel:**
 
-- ResNet-50 trunk (81%): `conv1x1_tm_c64` for the 1x1 256 -> 64 (-3.9%), `conv2d_tm` family; the attention on the `_hd` pair.
+- ResNet-50 trunk (67%): `conv1x1_tm_c64` for the 1x1 256 -> 64 (-3.9%), `conv2d_tm` family; the attention on the `_hd` pair.
 
 **Open items:**
 
 - The 3-D relative rotary tables change every diffusion step and come from the host (needs `ACTIVATE` sin / cos): a host round trip a step.
 
-Per-layer breakdown: `python -m pai_mapping diffuser_actor_3d` (tools/pai_mapping)
+Per-layer breakdown: `bazel run //tools/pai_mapping:pai_mapping_bin -- diffuser_actor_3d` (tools/pai_mapping)

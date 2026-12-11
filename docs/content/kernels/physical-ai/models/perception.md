@@ -16,7 +16,7 @@ is on [Open items](../open-items.md).
 
 - ViT-S encoder on `gemm_tm` and the `_hd` pair; DPT head: `conv2d_tm_agg` for layer2/3/4_rn (3x3 -> 64: 9.01 M to 5.36 M); `resize_bilinear_tm` upsamples (1.21 M, estimate was 1.92 M); cout < 128 transposed convs stay on `gemm_tm` + regroup.
 
-Per-layer breakdown: `python -m pai_mapping depth_anything_v2` (tools/pai_mapping)
+Per-layer breakdown: `bazel run //tools/pai_mapping:pai_mapping_bin -- depth_anything_v2` (tools/pai_mapping)
 
 ## SAM 2 (Hiera-T video tracking)
 
@@ -33,7 +33,7 @@ Per-layer breakdown: `python -m pai_mapping depth_anything_v2` (tools/pai_mappin
 - Host contract: a channel-major copy of the memory bank (see the open items).
 - Not done: a cross-K cache over frames (-25 M, 0.7%) and a self-attention V fold (-8.5 M, needs a transpose).
 
-Per-layer breakdown: `python -m pai_mapping sam2` (tools/pai_mapping)
+Per-layer breakdown: `bazel run //tools/pai_mapping:pai_mapping_bin -- sam2` (tools/pai_mapping)
 
 ## YOLOv8n
 
@@ -48,7 +48,7 @@ Per-layer breakdown: `python -m pai_mapping sam2` (tools/pai_mapping)
 
 - Concat, nearest upsample and the 5x5 stride-1 maxpool are not built: the cm `reshape` and `maxpool2d_window` kernels cover them (about 1.7% of the model, estimates **[E]**).
 
-Per-layer breakdown: `python -m pai_mapping yolov8n` (tools/pai_mapping)
+Per-layer breakdown: `bazel run //tools/pai_mapping:pai_mapping_bin -- yolov8n` (tools/pai_mapping)
 
 ## RT-DETR-R18
 
@@ -58,4 +58,4 @@ Per-layer breakdown: `python -m pai_mapping yolov8n` (tools/pai_mapping)
 
 - Decoder sampling on `deform_attn_tm` (11.80 M to 7.68 M a layer, 86% MAC use); value_proj into V^T via `gemm_tm` `cm_out` is assumed **[E]**; the ResNet-18 backbone on the `conv2d_tm` family.
 
-Per-layer breakdown: `python -m pai_mapping rtdetr_r18` (tools/pai_mapping)
+Per-layer breakdown: `bazel run //tools/pai_mapping:pai_mapping_bin -- rtdetr_r18` (tools/pai_mapping)

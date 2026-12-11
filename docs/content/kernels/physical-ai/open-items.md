@@ -206,6 +206,6 @@ One line a decision: what was chosen, and why.
 - The SAM 2 cross-attention V is folded into out_proj (exact algebra, no kernel change) at the price of a channel-major memory bank (-748.6 M a frame).
 - A SAM 2 cross-K cache over frames (-25 M, 0.7%) and a self-attention V fold (-8.5 M) were not done: under the 1% bar, or they need a transpose.
 - Cosmos GroupNorm stays on `groupnorm_mish_tm` (exact, 4 cycles a row against 8) and the Haar patcher is folded offline into `conv_in`'s weights, with the host sending space-to-depth tokens.
-- The mapping router now loads `cm_tm_convert_bf`'s walk and prices the ReLU `pwconv2d_cm` route; BEVFormer and PointPillars are unchanged, Cosmos -7.94 M (`conv_in` first tap on `conv2d_cm_s1`).
+- The mapping router now loads `cm_tm_convert_bf`'s walk and prices the ReLU `pwconv2d_cm` route; BEVFormer and PointPillars are unchanged, Cosmos -7.94 M (`conv_in` first tap on `conv2d_cm_s1`; since replaced by the factorized encoder, 1,470 M).
 - `maxpool2d_cm_cps` is kept: the host reorders the stem's patches (accepted), stem to layer1 1,095,780 to 281,287 a camera.
 - Evidence lives in the repo as `tools/pai_mapping` (one module a model, a totals test pinning each model's cycles); the docs are split into this page set.

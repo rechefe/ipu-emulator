@@ -10,13 +10,13 @@ is on [Open items](../open-items.md).
 
 ## DreamerV3
 
-- **DreamerV3-L, acting**: 5.57 M (was 9.0 M: cin 144 / 192 convs split in two `conv2d_tm` calls, `test_conv_cin_split_chain.py`; cout tails 16 / 64 on `conv2d_tm_agg`, 7.64 M before it; 2x2 pools on `maxpool2d_tm_ct` 7,236; norm over the split assumed **[E]**) cycles a run, 94.7% of SOL. Rate: 180 steps/s. Fits 512 MiB: yes, 371 MiB (imagination in chunks; 10.2 G cycles a batch, 95.4%).
+- **DreamerV3-L, acting**: 5.57 M (was 9.0 M; the `acting_2023` variant, the paper's Table 3 100M size on the 2023 code with "same"-padded k4 s2 convs and 32 x 48 latents, is 1.72 M: cin 144 / 192 convs split in two `conv2d_tm` calls, `test_conv_cin_split_chain.py`; cout tails 16 / 64 on `conv2d_tm_agg`, 7.64 M before it; 2x2 pools on `maxpool2d_tm_ct` 7,236; norm over the split assumed **[E]**) cycles a run, 94.7% of SOL. Rate: 180 steps/s. Fits 512 MiB: yes, 371 MiB (imagination in chunks; 10.2 G cycles a batch, 95.4%).
 
 **Layer to kernel:**
 
 - Encoder: `conv2d_tm` (k 4 s2 p1, SiLU), cin 144 / 192 convs split in two `conv2d_tm` calls (`test_conv_cin_split_chain.py`), cout tails 16 / 64 on `conv2d_tm_agg`, 2x2 pools on `maxpool2d_tm_ct` (7,236).
 - Decoder: `conv2d_cm_smallcout` (96 to 3, k5, 64x64: 9.63 M to 240,182 cycles, 95.9%).
-- RSSM: `gemm_tm` gate GEMM, `layernorm_rows` (norm to SiLU via `rmsnorm_rows` `act`), `rnn_cell_tm` `dreamer`, `softmax_groups_tm` for the 32 x 32 categoricals, `onehot_gather` (103 cycles).
+- RSSM: `gemm_tm` gate GEMM, `layernorm_rows` (norm to SiLU via `rmsnorm_rows` `act`), `rnn_cell_tm` `dreamer`, `softmax_groups_tm` for the 32 x 48 categoricals, `onehot_gather` (103 cycles).
 
 **DreamerV3 decoder** (96 to 3, k5, 64x64): 9.63 M to 240,182 cycles (95.9%) on `conv2d_cm_smallcout`.
 
@@ -25,7 +25,7 @@ is on [Open items](../open-items.md).
 - The norm over a split tensor is assumed **[E]**; the next lever is the 96 -> 144 conv at 32x32 (61% of acting).
 - Categorical sampling is ISA-blocked: 15,360 host round trips a batch.
 
-Per-layer breakdown: `python -m pai_mapping dreamerv3` (tools/pai_mapping)
+Per-layer breakdown: `bazel run //tools/pai_mapping:pai_mapping_bin -- dreamerv3` (tools/pai_mapping)
 
 ## TD-MPC2
 
@@ -39,7 +39,7 @@ Per-layer breakdown: `python -m pai_mapping dreamerv3` (tools/pai_mapping)
 
 - Top-k / sort and the MPPI sampling noise (1.3 MB of samples a step) are on the host (no RNG).
 
-Per-layer breakdown: `python -m pai_mapping tdmpc2` (tools/pai_mapping)
+Per-layer breakdown: `bazel run //tools/pai_mapping:pai_mapping_bin -- tdmpc2` (tools/pai_mapping)
 
 ## DINO-WM
 
@@ -53,11 +53,11 @@ Per-layer breakdown: `python -m pai_mapping tdmpc2` (tools/pai_mapping)
 
 - The CEM top-k is host-side; CEM runs in groups of 5 samples to fit XMEM (362 MiB).
 
-Per-layer breakdown: `python -m pai_mapping dino_wm` (tools/pai_mapping)
+Per-layer breakdown: `bazel run //tools/pai_mapping:pai_mapping_bin -- dino_wm` (tools/pai_mapping)
 
 ## V-JEPA 2-AC
 
-- **V-JEPA 2-AC (one planned action: CEM 800 samples x 10 iterations; config **[M]**)**: 5.35 T cycles a run, 96.9% of SOL. Rate: 5,347 s an action (the GPU reference is about 16 s **[M]**). Fits 512 MiB: no: 3.8 GiB encoder + 1.1 GiB predictor (a 96 MiB ViT-g layer fits; streaming not modelled).
+- **V-JEPA 2-AC (one planned action: CEM 800 samples x 10 iterations; config **[M]**)**: 5.35 T cycles a run, 96.9% of SOL. Rate: 5,348 s an action (the GPU reference is about 16 s **[M]**). Fits 512 MiB: no: 3.8 GiB encoder + 1.1 GiB predictor (a 96 MiB ViT-g layer fits; streaming not modelled).
 
 **Layer to kernel:**
 
@@ -67,15 +67,15 @@ Per-layer breakdown: `python -m pai_mapping dino_wm` (tools/pai_mapping)
 
 - Does not fit (3.8 GiB encoder + 1.1 GiB predictor); weight paging is a system decision, documented only.
 
-Per-layer breakdown: `python -m pai_mapping vjepa2_ac` (tools/pai_mapping)
+Per-layer breakdown: `bazel run //tools/pai_mapping:pai_mapping_bin -- vjepa2_ac` (tools/pai_mapping)
 
 ## Cosmos Tokenizer CV8x8x8
 
-- **Cosmos Tokenizer CV8x8x8 encoder (17 frames 256^2; **[M]**)**: 2,255 M a clip (causal 3x3x3 convs 96% on `conv2d_tm_agg`, `conv_in`'s first tap a frame on `conv2d_cm_s1` with `cm_tm_convert_bf` in and out, -7.9 M; mid-block attentions on `attn_scores_dot` / `attn_v_dot` and `attn_scores_frames` / `attn_v_frames`, -9.5 M; GroupNorm + swish on `groupnorm_mish_tm` 1.29 M (was 2.57 M **[E]**); Haar patcher folded into `conv_in`'s weights `W H` (linear, per 4x4x4 block; host sends the clip space-to-depth, Patcher3D structure **[M]**), was 3.34 M **[E]**) cycles a run, 98.5% of SOL. Rate: 7.5 frames/s against 30. Fits 512 MiB: yes, about 349 MiB weights, peak about 421 MiB.
+- **Cosmos Tokenizer CV8x8x8 encoder (17 frames 256^2; **[M]**)**: 1,470 M a clip (the released factorized encoder: each ResnetBlock is GroupNorm(1) + swish, a (1x3x3) conv and a (3x1x1) conv, twice; the (1x3x3) convs 92% on `conv2d_tm_agg`, the (3x1x1) convs as 1x1 taps chained on the residual accumulate, 3 taps a frame; mid-block attentions on `attn_scores_dot` / `attn_v_dot` and `attn_scores_frames` / `attn_v_frames`; GroupNorm + swish on `groupnorm_mish_tm` 1.29 M; Haar patcher folded into `conv_in`'s weights `W H` (linear, per 4x4x4 block; host sends the clip space-to-depth, Patcher3D structure **[M]**), was 3.34 M **[E]**) cycles a run, 99.0% of SOL. Rate: 11.6 frames/s against 30. Weights not re-derived for the factorized encoder (the figure below is the earlier 3x3x3 estimate). Fits 512 MiB: yes, about 349 MiB weights, peak about 421 MiB.
 
 **Layer to kernel:**
 
-- Causal 3x3x3 convs (96% of the cycles) as depth-tap calls on `conv2d_tm_agg`; `conv_in`'s first tap a frame on `conv2d_cm_s1` with `cm_tm_convert_bf` in and out.
+- Factorized causal convs: (1x3x3) as a 3x3 conv a frame on `conv2d_tm_agg` (92% of the cycles; `conv_in`'s 192 -> 128 on `conv2d_cm_s1` with `cm_tm_convert_bf` in and out), (3x1x1) as three 1x1 taps a frame.
 - Mid-block attentions: spatial 1024 x 1024 on `attn_scores_dot` / `attn_v_dot` (scores 4,209,670, 99.6% SOL, per clip 47.69 M to 38.21 M); temporal causal on `attn_scores_frames` / `attn_v_frames` (66,913 against the 73,728 estimate **[E]**).
 - GroupNorm + swish exact on `groupnorm_mish_tm` (4 cycles a row, 1.29 M).
 
@@ -83,4 +83,4 @@ Per-layer breakdown: `python -m pai_mapping vjepa2_ac` (tools/pai_mapping)
 
 - Host contract: the clip is sent space-to-depth (see the Host-side contracts in the open items).
 
-Per-layer breakdown: `python -m pai_mapping cosmos_cv8x8x8` (tools/pai_mapping)
+Per-layer breakdown: `bazel run //tools/pai_mapping:pai_mapping_bin -- cosmos_cv8x8x8` (tools/pai_mapping)

@@ -169,7 +169,7 @@ V need none. The MobileViT attention kernels
 - The token-major attention kernels require `head_dim` 64; the rest of the
   kernel limits are in [Open items](../open-items.md#kernel-limits).
 
-Per-layer breakdown: `python -m pai_mapping smolvla` (tools/pai_mapping)
+Per-layer breakdown: `bazel run //tools/pai_mapping:pai_mapping_bin -- smolvla` (tools/pai_mapping)
 
 ## pi0, pi0.5 and pi0-FAST
 
@@ -200,13 +200,13 @@ pi0's time is the Gemma-2B prefix (76%), mostly its GeGLU MLP.
 - pi0's time is the Gemma-2B prefix (76%), mostly its GeGLU MLP; the weights stream (see [Memory fit](../index.md#memory-fit)).
 - pi0.5's adaRMS scale / shift / gate split has no kernel (assumed free tile addressing).
 
-Per-layer breakdown: `python -m pai_mapping pi0` (tools/pai_mapping)
+Per-layer breakdown: `bazel run //tools/pai_mapping:pai_mapping_bin -- pi0` (tools/pai_mapping)
 
 ## OpenVLA, OFT, MiniVLA and SpatialVLA
 
 OpenVLA-7B: SigLIP and DINOv2-L vision, a Llama-2 7B prefill and decode. OFT swaps the decode for a parallel action head (1 or 2 images); MiniVLA uses Qwen2.5-0.5B. SpatialVLA (Gemma-2 2B) has no whole-model figure.
 
-- **OpenVLA-7B**: 16,613 M (OFT 1 image 19,145 M, 2 images 34,345 M; decode K / V appended a row at a time) cycles a run, 98.6 (OFT 98.9, 98.9)% of SOL. Rate: 0.060 inf/s = 0.42 actions/s; OFT 2.9 / 1.6 actions/s. Fits 512 MiB: no, 27 GB of weights.
+- **OpenVLA-7B**: 16,613 M (OFT 1 image 19,145 M, 2 images 34,346 M; decode K / V appended a row at a time) cycles a run, 98.6 (OFT 98.9, 98.9)% of SOL. Rate: 0.060 inf/s = 0.42 actions/s; OFT 2.9 / 1.6 actions/s. Fits 512 MiB: no, 27 GB of weights.
 
 **Layer to kernel:**
 
@@ -220,7 +220,7 @@ OpenVLA-7B: SigLIP and DINOv2-L vision, a Llama-2 7B prefill and decode. OFT swa
 - `gemm_tm` `in_features` > 16384 and `layernorm_rows` features > 4096 are limits the OFT head and the 27 GB of weights meet (under 0.1% of the model).
 - The argmax of the next token is a host round trip or a one-hot GEMM (see ISA proposals).
 
-Per-layer breakdown: `python -m pai_mapping openvla` (tools/pai_mapping)
+Per-layer breakdown: `bazel run //tools/pai_mapping:pai_mapping_bin -- openvla` (tools/pai_mapping)
 
 ## RDT-1B
 
@@ -236,7 +236,7 @@ Per-layer breakdown: `python -m pai_mapping openvla` (tools/pai_mapping)
 
 - Does not fit: 6.1 GiB of FP32 weights; weight paging (bf16 / int8 weights or streaming) is a system decision, documented only.
 
-Per-layer breakdown: `python -m pai_mapping rdt1b` (tools/pai_mapping)
+Per-layer breakdown: `bazel run //tools/pai_mapping:pai_mapping_bin -- rdt1b` (tools/pai_mapping)
 
 ## GR00T N1.5
 
@@ -251,7 +251,7 @@ Per-layer breakdown: `python -m pai_mapping rdt1b` (tools/pai_mapping)
 
 - The DiT's 49-key attention runs at 33% (key-lane fill); the connector's 4608 features exceed `layernorm_rows`' 4096 (under 0.1%).
 
-Per-layer breakdown: `python -m pai_mapping gr00t` (tools/pai_mapping)
+Per-layer breakdown: `bazel run //tools/pai_mapping:pai_mapping_bin -- gr00t` (tools/pai_mapping)
 
 ## Octo-Base
 
@@ -266,7 +266,7 @@ Per-layer breakdown: `python -m pai_mapping gr00t` (tools/pai_mapping)
 
 - Diffusion scheduler updates are on the host.
 
-Per-layer breakdown: `python -m pai_mapping octo` (tools/pai_mapping)
+Per-layer breakdown: `bazel run //tools/pai_mapping:pai_mapping_bin -- octo` (tools/pai_mapping)
 
 ## HPT
 
@@ -281,4 +281,4 @@ Per-layer breakdown: `python -m pai_mapping octo` (tools/pai_mapping)
 
 - 49-key attention is key-lane-fill bound (see Short-sequence attention in the open items); the 3x3 64-channel conv is 5.6% of the model (`MULT.RC.VE2` proposal).
 
-Per-layer breakdown: `python -m pai_mapping hpt` (tools/pai_mapping)
+Per-layer breakdown: `bazel run //tools/pai_mapping:pai_mapping_bin -- hpt` (tools/pai_mapping)

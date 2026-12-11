@@ -4,7 +4,7 @@ How one model, DP3 (3D Diffusion Policy), becomes a list of kernel calls with a
 cycle count, and how to write that list for a model of your own. It assumes you
 know the model family (a point-cloud encoder and a 1-D conditional UNet that
 denoises an action chunk) and nothing about this repository. The numbers on the
-page are from running `python -m pai_mapping dp3` and the kernel tests named
+page are from running `bazel run //tools/pai_mapping:pai_mapping_bin -- dp3` and the kernel tests named
 in each section; the whole-model summary is on
 [Robot policies](../models/policies.md#dp3).
 
@@ -74,12 +74,12 @@ LayerNorm(64) is `layernorm_rows` (28 cycles at batch 2; see
 ### 3.2 One `ConditionalResidualBlock1D`
 
 Take `down0.1` at `T` = 16 with 512 channels. The package prices it as five rows
-(output of `python -m pai_mapping dp3`):
+(output of `bazel run //tools/pai_mapping:pai_mapping_bin -- dp3`):
 
 ```text
-| down0.1 @16 conv1 512->512                         | conv1d_tm         | 10 | 152,985 | 1,529,850 | 107% |
+| down0.1 @16 conv1 512->512                         | conv1d_tm         | 10 | 152,985 | 1,529,850 | 99% |
 | down0.1 @16 block0 GroupNorm+Mish +FiLM            | groupnorm_mish_tm | 10 |     512 |     5,120 |    - |
-| down0.1 @16 conv2 512->512                         | conv1d_tm         | 10 | 152,985 | 1,529,850 | 107% |
+| down0.1 @16 conv2 512->512                         | conv1d_tm         | 10 | 152,985 | 1,529,850 | 99% |
 | down0.1 @16 block1 GroupNorm+Mish                  | groupnorm_mish_tm | 10 |     377 |     3,770 |    - |
 | down0.1 @16 FiLM cond encoder Mish+Linear 384->1024| gemv_act          | 10 |   3,120 |    31,200 |  98% |
 ```
@@ -194,14 +194,14 @@ From the package, over the whole run:
 | `layernorm_rows` | 28 | 0.00004% |
 | total | 71,342,367 | |
 
-## 4. Why DP3 shows 129 percent of the standard SOL
+## 4. DP3's speed of light counts the real taps
 
 SOL (speed of light) is the multiply-accumulates divided by 128, the MACs one MULT word does a
-cycle. For DP3 the package counts a convolution's MACs over the **zero-padded** input,
-`cin * cout * k * t_out`, the standard count a framework reports. That is 11.79 G MAC, **92,083,800**
-SOL cycles. The run takes **71,342,367** cycles, so the utilization is **129.1 percent**: more than 100
-because the time-major kernels clip the taps that read padding, and never spend a
-MULT on them (`conv1d_tm` above: 74 taps, not 80).
+cycle. The package counts only the MACs that touch data. A convolution's padding taps read
+zeros, and a transposed convolution's edge taps fall outside the output; the time-major
+kernels never spend a MULT on them (`conv1d_tm` above: 74 taps, not 80). Counting them, as a
+framework's nominal MAC count does (11.79 G MAC, 92,083,800 SOL cycles), would put DP3 at
+129 percent of its SOL, which is not a utilization: it is the padding being counted as work.
 
 The share of taps that touch real data is small at small `T`:
 
@@ -212,20 +212,10 @@ The share of taps that touch real data is small at small `T`:
 | k 5, pad 2 | 4 | 20 | 14 | 70.0% |
 | k 3, stride 2, pad 1 (downsample) | 16 | 24 | 23 | 95.8% |
 
-So the 142 percent of the convolutions at `T` 4 (the 2048-channel blocks) is
-`1 / 0.7` of a kernel that is at the LOAD floor. The **real-tap SOL** is the MACs over the real taps
-only (the padding and the `conv_transpose1d_tm` edge taps removed): 9,025.6 M MAC,
-**70,512,120** cycles. Our cycles against that are **98.8 percent**
-(70,512,120 / 71,342,367 = 98.84). That is the honest figure: the kernels are within
-about 1.2 percent of the minimum work for the data that is really there.
-
-The real-tap SOL is not a column of the package's output. It was computed for this
-page as the nominal MACs less `cin * cout * (nominal taps - real taps)` for every
-convolution (the real tap count is the second value `_taps` in `dp3.py` returns, and
-the same count of `conv_transpose1d_tm`'s clipped taps). The cost table on the
-[policies page](../models/policies.md#dp3) is from the earlier script, whose total
-was 71,314,949 cycles (98.9 percent real-tap); the 27 k difference is `conv1d_tm`'s
-current formula.
+The real-tap MACs are 9,025.6 M, **70,512,120** SOL cycles. The run takes **71,328,687**
+cycles, so the utilization is **98.9 percent**: the kernels are within about 1.1 percent of
+the minimum work for the data that is really there. The package counts the real taps with
+`core.taps`, and a transposed convolution as `cin * cout * 2 * (2 T - 1)`.
 
 ## 5. How `pai_mapping/models/dp3.py` says it
 
@@ -292,36 +282,28 @@ With Bazel (from the repository root):
 
 ```bash
 bazel run //tools/pai_mapping:pai_mapping_bin -- dp3
-bazel test //tools/pai_mapping:test_totals       # every total pinned, DP3's 71,342,367 included
+bazel test //tools/pai_mapping:test_totals       # every total pinned, DP3's 71,328,687 included
 ```
 
-Without Bazel, with the repository's source directories on `PYTHONPATH` (the list is
-in the [tools README](https://github.com/rechefe/ipu-emulator/blob/master/tools/pai_mapping/README.md)) and `tools/pai_mapping` added:
-
-```bash
-python -m pai_mapping dp3
-python -m pai_mapping --list        # the ids
-```
+`bazel run //tools/pai_mapping:pai_mapping_bin -- --list` prints the ids.
 
 The output is one row a layer, then the totals. The last lines, as printed:
 
 ```text
 | UNet denoising steps (x1 | final 1x1 512->26 | conv1d_tm | 10 | 8,357 | 83,570 | 20% |
 
-71,342,367 cycles = 71.3 M, 14.02 runs/s at 1 GHz, SOL 92,083,800 cycles, utilization 129.1% (11.79 GMAC)
-Obs encoder (once) 0.4 M (0%, 94% SOL); UNet denoising steps (x10) 71.0 M (100%, 129% SOL)
+71,328,687 cycles = 71.3 M, 14.02 runs/s at 1 GHz, SOL 70,512,120 cycles, utilization 98.9% (9.03 GMAC)
+Obs encoder (once) 0.4 M (0%, 94% SOL); UNet denoising steps (x10) 71.0 M (100%, 99% SOL)
 ```
 
-(The stage name is cut to 24 characters in the table.) The cost table on the
-[policies page](../models/policies.md#dp3) gives 71,314,949 as the total: it is from the
-earlier script. The package now prices `conv1d_tm` on its current formula, which is
-about 27 k cycles higher over a run, and gives **71,342,367**; both round to 71.3 M.
+(The stage name is cut to 24 characters in the table.) The same total is on the
+[policies page](../models/policies.md#dp3); `test_docs_totals` holds the two to the package.
 
 ### Add a model
 
-1. Create `tools/pai_mapping/pai_mapping/models/<id>.py` with `ID`, `TITLE`, `DOCS_M`, `PORTED_M`, `DOCS_NOTE` and `build() -> Model`. Group rows with `m.at("stage")`.
+1. Create `tools/pai_mapping/pai_mapping/models/<id>.py` with `ID`, `TITLE` and `build() -> Model`. Group rows with `m.at("stage")`.
 2. Price every layer with a kernel's formula: `m.conv(name, Conv(...))` routes a convolution to the cheapest kernel, `m.gemm`, `m.attn`, `m.ln` do the common layers, and `m.add(name, kernel, calls, cycles, macs)` takes a formula from `cycles_of(family, kernel)`. Do not re-derive a formula: load it. Tag a layer you cannot price from a kernel **[E]**.
-3. List the module in `registry.py` and pin its total in `test_totals.py`; a model change moves the pin and the docs row in the same PR.
+3. List the module in `registry.py`, pin its total in `test_totals.py` and add the figures the docs show to `test_docs_totals.py`; a model change moves the pin and the docs rows in the same PR.
 
 The full list, with the lint commands, is in the tools README. Choose the layout
 first (section 2), then the kernels from the [catalogue](../kernels.md) (or

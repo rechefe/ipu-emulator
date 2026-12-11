@@ -198,21 +198,13 @@ for c in "KV":
     m.gemm(f"k_proj 320->320 over 241 prefix tokens, {c}^T", (P, 320, 320), 8, cm_out=True)
 ```
 
-Run it from the repo root. With Bazel:
+Run it from the repo root:
 
 ```bash
 bazel run //tools/pai_mapping:pai_mapping_bin -- smolvla
 ```
 
-Without it, with the kernel test paths on `PYTHONPATH` (see the commands at the
-top of [CLAUDE.md](https://github.com/rechefe/ipu-emulator/blob/master/CLAUDE.md)
-and the kernel tests) and `tools/pai_mapping` added:
-
-```bash
-python -m pai_mapping smolvla
-```
-
-`python -m pai_mapping --list` prints every model id. The output is one row a
+`bazel run //tools/pai_mapping:pai_mapping_bin -- --list` prints every model id. The output is one row a
 call group, then a total. A few real lines (`Util` is SOL over cycles):
 
 ```text
@@ -226,9 +218,10 @@ call group, then a total. A few real lines (`Util` is SOL over cycles):
 ```
 
 To add a model, copy the shape of `smolvla.py`: a module with `ID`, `TITLE`,
-`DOCS_M`, `PORTED_M`, `DOCS_NOTE` and `build() -> Model`; one `m.at(stage)`
+and `build() -> Model`; one `m.at(stage)`
 a stage; one `m.gemm` / `m.attn` / `m.conv` / `m.add` a layer. List the module
-in `pai_mapping/registry.py`, pin its total in `test_totals.py`, and write the
+in `pai_mapping/registry.py`, pin its total in `test_totals.py`, add the docs figures to
+`test_docs_totals.py`, and write the
 model's page next to the others. If a layer has no kernel, say so with an
 **[E]** row; never invent a formula. The README in `tools/pai_mapping`
 has the checklist.

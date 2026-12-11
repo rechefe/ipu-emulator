@@ -10,35 +10,35 @@ is on [Open items](../open-items.md).
 
 ## DP3
 
-- **DP3**: 71.3 M cycles a run, 98.8 (real-tap)% of SOL. Rate: 14 inf/s. Fits 512 MiB: not costed.
+- **DP3**: 71.3 M cycles a run, 98.9% of SOL. Rate: 14 inf/s. Fits 512 MiB: not costed.
 
 DP3 runs at batch 1 (two observation frames in the encoder) with `T` = 4 to 16
 steps in the UNet and 512 to 2048 channels.
 
-**One run is** one inference: the point encoder once and 10 UNet denoising steps. SOL is 92.1 M (the standard MAC count); our cycles are 129.1% of that and **98.8%** of the real-tap SOL.
+**One run is** one inference: the point encoder once and 10 UNet denoising steps. SOL is 70.5 M (the MACs that touch data); our cycles are **98.9%** of it.
 
-DP3 exceeds 100 percent of its standard SOL because DP3's convolutions are
-counted over the zero-padded input, and the time-major kernels clip the
-padding taps instead of multiplying them (no wasted MULT). The honest
-comparison is against the MACs that touch real data, the "real-tap SOL".
+The SOL counts the real taps: a convolution's padding taps touch no data and the
+time-major kernels skip them (no wasted MULT), and a transposed convolution's edge taps
+fall outside its output. Counted over the zero-padded input, as a framework's nominal MAC
+count does (92.1 M SOL), DP3 would read 129%, which is not a utilization.
 
 ### Cost table
 
-| Part | MACs | SOL cycles | Our cycles | SOL / ours | Real-tap SOL / ours |
-|---|---|---|---|---|---|
-| Timestep MLP | 131 K | 1,024 | 1,063 | 96.3% | 96.3% |
-| UNet Conv1d | 1,138 M | 8,891,776 | 6,819,768 | 130.4% | 99.1% |
-| UNet GroupNorm, Mish, FiLM | 0 | 0 | 10,401 | - | - |
-| FiLM cond encoders (Mish + Linear) | 11.0 M | 86,016 | 87,104 | 98.8% | 98.8% |
-| UNet ConvTranspose1d | 25.2 M | 196,608 | 178,000 | 110.5% | 98.9% |
-| **One UNet step** | 1,174 M | 9,175,424 | 7,096,336 | 129.3% | 98.9% |
-| Obs encoder (once) | 42.2 M | 329,560 | 351,589 | 93.7% | |
-| **Inference (10 steps + encoder)** | 11,787 M | 92,083,800 | 71,314,949 | 129.1% | 98.9% |
+| Part | MACs | SOL cycles | Our cycles | SOL / ours |
+|---|---|---|---|---|
+| Timestep MLP | 131 K | 1,024 | 1,065 | 96.2% |
+| UNet Conv1d | 864.7 M | 6,755,088 | 6,820,813 | 99.0% |
+| UNet GroupNorm, Mish, FiLM | 0 | 0 | 10,725 | - |
+| FiLM cond encoders (Mish + Linear) | 11.0 M | 86,016 | 87,104 | 98.8% |
+| UNet ConvTranspose1d | 22.5 M | 176,128 | 178,000 | 98.9% |
+| **One UNet step** | 898.3 M | 7,018,256 | 7,097,707 | 98.9% |
+| Obs encoder (once) | 42.2 M | 329,560 | 351,617 | 93.7% |
+| **Inference (10 steps + encoder)** | 9,025.6 M | 70,512,120 | 71,328,687 | 98.9% |
 
-The table is from the earlier mapping script. `python -m pai_mapping dp3` gives
-71,342,367 cycles (98.8% real-tap): `conv1d_tm`'s current formula is 27 k cycles higher.
+(A step is the 10-step row over 10; `bazel run //tools/pai_mapping:pai_mapping_bin -- dp3` prints the
+layers.)
 
-The GroupNorm + Mish (+ FiLM) cost is 10,401 cycles a step, 0.15 percent of
+The GroupNorm + Mish (+ FiLM) cost is 10,725 cycles a step, 0.15 percent of
 the step. The only shapes it takes from an estimate are `(512, 8)` and
 `(1024, 4)` (channels, T), which had no measured point and use the nearest
 measured one.
@@ -86,7 +86,7 @@ embedding.
 - No layout kernel converts the point encoder's channel-major output to the UNet's time-major input; the crossing is on the host.
 - Kernel limits (time-major kernels are LOAD-bound with no weight reuse, small input widths, GroupNorm variance precision) are in [Open items](../open-items.md#kernel-limits).
 
-Per-layer breakdown: `python -m pai_mapping dp3` (tools/pai_mapping)
+Per-layer breakdown: `bazel run //tools/pai_mapping:pai_mapping_bin -- dp3` (tools/pai_mapping)
 
 Guide: [how DP3 maps onto the kernels](../guides/dp3.md), layer by layer, with the formulas and how to add a model.
 
@@ -123,7 +123,7 @@ listed under [Host-side work](../open-items.md#host-side-work) (im2col, embeddin
 
 - Ops without a kernel: the host work (im2col, embeddings, masks, time embedding, scheduler coefficients).
 
-Per-layer breakdown: `python -m pai_mapping diffusion_policy` (tools/pai_mapping)
+Per-layer breakdown: `bazel run //tools/pai_mapping:pai_mapping_bin -- diffusion_policy` (tools/pai_mapping)
 
 ## ACT
 
@@ -137,7 +137,7 @@ Per-layer breakdown: `python -m pai_mapping diffusion_policy` (tools/pai_mapping
 
 - ACT ships 180 MB of im2col a step from the host; the 3x3 64-channel conv is 19% of the model (`MULT.RC.VE2` proposal).
 
-Per-layer breakdown: `python -m pai_mapping act` (tools/pai_mapping)
+Per-layer breakdown: `bazel run //tools/pai_mapping:pai_mapping_bin -- act` (tools/pai_mapping)
 
 ## BAKU
 
@@ -147,11 +147,11 @@ Per-layer breakdown: `python -m pai_mapping act` (tools/pai_mapping)
 
 - ResNet-18 encoders (88% of the model) on the `conv2d_tm` family; the transformer on `gemm_tm`.
 
-Per-layer breakdown: `python -m pai_mapping baku` (tools/pai_mapping)
+Per-layer breakdown: `bazel run //tools/pai_mapping:pai_mapping_bin -- baku` (tools/pai_mapping)
 
 ## MDT
 
-- **MDT**: 41.9 M (was 42.9 M) cycles a run, 93.6% of SOL. Rate: 23.8 inf/s = 238 actions/s against 10 to 30 Hz **[M]**. Fits 512 MiB: yes, 310 MB.
+- **MDT**: 41.6 M (was 42.9 M) cycles a run, 93.6% of SOL. Rate: 24.0 inf/s = 240 actions/s against 10 to 30 Hz **[M]**. Fits 512 MiB: yes, 310 MB.
 
 **Layer to kernel:**
 
@@ -161,21 +161,21 @@ Per-layer breakdown: `python -m pai_mapping baku` (tools/pai_mapping)
 
 - The 3x3 64-channel conv is 10% of the model (`MULT.RC.VE2` proposal); the diffusion scheduler update is on the host.
 
-Per-layer breakdown: `python -m pai_mapping mdt` (tools/pai_mapping)
+Per-layer breakdown: `bazel run //tools/pai_mapping:pai_mapping_bin -- mdt` (tools/pai_mapping)
 
 ## VQ-BeT
 
-- **VQ-BeT (one 84 px ResNet-18, GPT d512 x 8 x 11 tokens; config **[M]**)**: 4.43 M cycles a run, 93.2% of SOL. Rate: 226 inf/s against about 10 Hz **[M]**. Fits 512 MiB: yes, 45 MiB.
+- **VQ-BeT (one 84 px ResNet-18, GPT d512 x 8 x 17 tokens; config **[M]**)**: 5.63 M cycles a run, 93.7% of SOL. Rate: 177 inf/s against about 10 Hz **[M]**. Fits 512 MiB: yes, 45 MiB.
 
 **Layer to kernel:**
 
-- One 84 px ResNet-18 and a GPT (d512 x 8 x 11 tokens) on `conv2d_tm` and `gemm_tm` with the `_hd` attention pair.
+- One 84 px ResNet-18 and a GPT (d512 x 8 x 17 tokens: 5 observation steps x (rgb, state, action) + 2 future action tokens; LeRobot's default `n_action_pred_token` is 3) on `conv2d_tm` and `gemm_tm` with the `_hd` attention pair.
 
-Per-layer breakdown: `python -m pai_mapping vqbet` (tools/pai_mapping)
+Per-layer breakdown: `bazel run //tools/pai_mapping:pai_mapping_bin -- vqbet` (tools/pai_mapping)
 
 ## Mamba Policy
 
-- **Mamba Policy (parameter count 36.9 M against the paper's 47.9 M, unresolved)**: 5.16 M (was 5.49 M; selective scan 0.5%, `selective_scan_tm`) cycles a run, 88.8% of SOL. Rate: 194 inf/s, about 776 actions/s against about 10 Hz **[M]**. Fits 512 MiB: yes, 141 to 183 MiB.
+- **Mamba Policy (parameter count 36.9 M against the paper's 47.9 M, unresolved)**: 5.15 M (was 5.49 M; selective scan 0.5%, `selective_scan_tm`) cycles a run, 89.0% of SOL. Rate: 194 inf/s, about 777 actions/s against about 10 Hz **[M]**. Fits 512 MiB: yes, 141 to 183 MiB.
 
 **Layer to kernel:**
 
@@ -186,7 +186,7 @@ Per-layer breakdown: `python -m pai_mapping vqbet` (tools/pai_mapping)
 
 - The parameter count (36.9 M against the paper's 47.9 M) is unresolved.
 
-Per-layer breakdown: `python -m pai_mapping mamba_policy` (tools/pai_mapping)
+Per-layer breakdown: `bazel run //tools/pai_mapping:pai_mapping_bin -- mamba_policy` (tools/pai_mapping)
 
 ## NoMaD
 
@@ -201,7 +201,7 @@ Per-layer breakdown: `python -m pai_mapping mamba_policy` (tools/pai_mapping)
 
 - The 8.62 M total sums two mapping scripts (cm re-map 9.16 M minus the UNet saving), so it is an estimate **[E]**.
 
-Per-layer breakdown: `python -m pai_mapping nomad` (tools/pai_mapping)
+Per-layer breakdown: `bazel run //tools/pai_mapping:pai_mapping_bin -- nomad` (tools/pai_mapping)
 
 ## RT-1
 
@@ -229,7 +229,7 @@ Per-layer breakdown: `python -m pai_mapping nomad` (tools/pai_mapping)
 
 - Stride 2 inside `dwconv2d_cm` needs an accumulating `ACC.STRIDE` (see ISA proposals); the cm path stops where the expanded channels pass 255.
 
-Per-layer breakdown: `python -m pai_mapping rt1` (tools/pai_mapping)
+Per-layer breakdown: `bazel run //tools/pai_mapping:pai_mapping_bin -- rt1` (tools/pai_mapping)
 
 ## Gato
 
@@ -244,7 +244,7 @@ Per-layer breakdown: `python -m pai_mapping rt1` (tools/pai_mapping)
 
 - Prefill runs in 4 query chunks to fit XMEM.
 
-Per-layer breakdown: `python -m pai_mapping gato` (tools/pai_mapping)
+Per-layer breakdown: `bazel run //tools/pai_mapping:pai_mapping_bin -- gato` (tools/pai_mapping)
 
 ## Locomotion policies
 
@@ -258,4 +258,4 @@ Per-layer breakdown: `python -m pai_mapping gato` (tools/pai_mapping)
 
 - The K / V ring buffer is not readable by attention: the `cm_row` append is 2 cycles an output, 31% of the step.
 
-Per-layer breakdown: `python -m pai_mapping locomotion` (tools/pai_mapping)
+Per-layer breakdown: `bazel run //tools/pai_mapping:pai_mapping_bin -- locomotion` (tools/pai_mapping)
