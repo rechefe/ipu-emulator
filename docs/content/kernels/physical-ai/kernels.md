@@ -51,12 +51,12 @@ Kernels under `kernels/attention/`.
 | `attn_v_tm` | `P V` as lane dot products, O back token-major for `o_proj` | [section](#token-major-kernel-notes) | Used by SmolVLA |
 | `attn_scores_hd`, `attn_v_hd` | token-major attention for `head_dim` 48 to 256 (16 and 32 later), MHA / GQA / MQA, `lq` 1 to 2048, `lk` up to 8192, optional mask and softcap | [section](#attn_scores_hd-and-attn_v_hd) | pi0, OpenVLA, RDT, GR00T, Octo, DINO-WM; per-model cycles in the section |
 | `attn_scores_hd`, `attn_v_hd` `kv_tiles` | K^T / mask laid out for `Ts` >= `T` tiles; the host issues one call per query block and each computes only its visible key tiles | words unchanged, tiles cut | Octo attention **-24.6%**, causal 1024x1024 **-42.4%**. `attn_*_tm` has no `kv_tiles` yet |
-| `attn_decode_hd` | one-query (`lq` = 1) decode attention in one call over the existing K^T / V^T cache: all heads, `D` any even 16..256, GQA / MQA, keys past `lk` cut by a DS tail, scale in `exp2_scale` | per head `3 + T D + (T = 1: 6, else 4 T + 1)` + P.V + tail 3 (exact form in the header) | 1.31x over the three-call sum at `lk` 16, 4 x 48 (locomotion), 1.14x Gato (`lk` 300), 1.06x OpenVLA |
-| `attn_scores_hd`, `attn_v_hd`, `attn_decode_hd` `head_dim` 16 / 32 | any even `D` from 16 (the floor of 48 was only the parameter list; the loops run for any even `D` >= 6) | formulas unchanged | Gato attention (24 heads x 32) -32% against padding to 48; decode -30% |
+| `attn_decode_hd` | one-query (`lq` = 1) decode attention in one call over the existing K^T / V^T cache: all heads, `D` one of 16, 32, 48, 64, 72, 96, 128, 256, GQA / MQA, keys past `lk` cut by a DS tail, scale in `exp2_scale` | per head `3 + T D + (T = 1: 6, else 4 T + 1)` + P.V + tail 3 (exact form in the header) | 1.31x over the three-call sum at `lk` 16, 4 x 48 (locomotion), 1.14x Gato (`lk` 300), 1.06x OpenVLA |
+| `attn_scores_hd`, `attn_v_hd`, `attn_decode_hd` `head_dim` 16 / 32 | `D` 16 and 32 join 48, 64, 72, 96, 128 and 256 (the floor of 48 was only the parameter list) | formulas unchanged | Gato attention (24 heads x 32) -32% against padding to 48; decode -30% |
 | `attn_merge_tm`, `attn_softmax_tm` `maxv` | attention over any number of keys: run `attn_scores_hd` -> `attn_softmax_tm` -> `attn_v_hd` per key chunk (<= 8192 keys, own K^T / V^T region), then merge the normalised chunk outputs with weights `l_c 2^(c (m_c - M)) / sum_j l_j 2^(c (m_j - M))` (flash-style); `attn_softmax_tm` now outputs the row max `maxv` (cycles unchanged); 2 to 64 chunks, lq <= 4096; heads > 1 need head_dim 128 or 256 | `6 + heads (2 + nbh (12 C + 6 + sum rounds) + nbh - 1 + RH lq (2 + 3 (NR - 1)))`, `NR = ceil(C / 2)` | SAM 2 memory attention 4096 queries x 28,736 keys (4 chunks): 21,895 a 2048-query block, 0.009% of the cross-attention (`test_attn_key_chunks_chain.py`) |
 | `attn_scores_win`, `attn_v_win` | windowed self-attention (Hiera, Swin-style) for many windows in one call: dot orientation on token-major Q / K / V rows in window order (no per-window K^T / V^T `cm_out` gemms); scores land in `attn_softmax_tm`'s layout; n = 2 to 128 tokens a window, head_dim 64 / 96 / 128, windows x n <= 4096; `q_stride = 2` takes pooled-query blocks (n / 4 max-pooled queries a window, pooled by the caller) | scores `4 + sum_heads (5 + lq (n + 1))` (2n + 2 for a head straddling two tiles) + windows; P.V `6 + heads (2 + lq + 5 nbq) + sum_tiles lq (n + 1)` + windows + 6 | SAM 2 Hiera-T stages 1 / 2 / 4: 1.24x / 1.68x / 1.06x a block, -24.0 M a frame; pooled-query blocks b1 / b3 1.18x / 1.58x, -16.8 M a frame; stage 3 and b10 (196 keys) stay on `attn_scores_hd` |
-| `attn_scores_dot`, `attn_v_dot` | single-head attention with head_dim 512 (scores) / 256 to 512 (P.V) on token-major Q / K / V: each key's 4 `MULT.RC.VV` against the resident query tiles AGG.SUM into the key's lane, so the 4 partial sums meet without an add pass and no `cm_out` K^T / V^T is needed; scores in `attn_softmax_tm`'s layout; P.V one `MULT.RC.VE` word a key, rv scale in a second pass | scores `4 + lq (5 + 4 lk + T + min(T, 2)) + 2 + [lq odd] (1 + T)`; P.V `3 + lq (ct (3 + lk + T + min(T, 2)) + 1) + 3 + lq (ct + 1) + nbh + min(nbh, 2) + 1` | Cosmos CV8x8x8 mid-block spatial attention 1024 x 1024: scores 4,209,670 (99.6% SOL), per clip 47.69 M to 38.21 M (1.25x) |
-| `attn_scores_frames`, `attn_v_frames` | causal (or full) attention over 2 to 4 frames at each pixel, head_dim 512: a query's keys share a group of 4 lanes, 32 queries a row, unseen keys masked by a -1e30 seed row; then `softmax_groups_tm` (group 4) and a P.V of one `MULT.RC.VE` word per (query, O tile, seen key); pixels a multiple of 32 | scores `4 + sum_t (4 + [not causal] + 3P / 32 + P (4 + 4 k_t)) + 1`; P.V `3 + sum_t (3 + [not causal] + k + P (4k + 1 + [k = 4]) + P / 32 + 3) + 1` | Cosmos temporal attention, 3 frames: 66,913 with the softmax, against the 73,728 estimate |
+| `attn_scores_dot`, `attn_v_dot` | single-head attention with head_dim 512 (scores) / 256, 384 or 512 (P.V) on token-major Q / K / V: each key's 4 `MULT.RC.VV` against the resident query tiles AGG.SUM into the key's lane, so the 4 partial sums meet without an add pass and no `cm_out` K^T / V^T is needed; scores in `attn_softmax_tm`'s layout; P.V one `MULT.RC.VE` word a key, rv scale in a second pass | scores `4 + lq (5 + 4 lk + T + min(T, 2)) + 2 + [lq odd] (1 + T)`; P.V `3 + lq (ct (3 + lk + T + min(T, 2)) + 1) + 3 + lq (ct + 1) + nbh + min(nbh, 2) + 1` | Cosmos CV8x8x8 mid-block spatial attention 1024 x 1024: scores 4,209,670 (99.6% SOL), per clip 38.21 M against 38.55 M for today's head split plus its `residual_add_rows` sums (1.009x) |
+| `attn_scores_frames`, `attn_v_frames` | causal (or full) attention over 2 to 4 frames at each pixel, head_dim 512: a query's keys share a group of 4 lanes, 32 queries a row, unseen keys masked by a -1e30 seed row; then `softmax_groups_tm` (group 4) and a P.V of one `MULT.RC.VE` word per (query, O tile, seen key); pixels a multiple of 32 | scores `4 + sum_t (4 + [not causal] + 3P / 32 + P (4 + 4 k_t)) + 1`; P.V `3 + sum_t (3 + [not causal] + k + P (4k + 1 + [k = 4]) + P / 32 + 3) + 1` | Cosmos temporal attention, 3 frames: 66,913 with the softmax |
 | `attn_scores_tm`, `attn_v_tm` `kv_tiles`; `attn_softmax_tm` `lk` <= 8192 | as the `_hd` pair: K^T / V^T / mask laid out for `Ts` tiles, a call computes its first `T`; `attn_scores_tm` CR14 is now `mk` / `mk_u` | words unchanged | DINO-WM predictor attention 58.99 M to 39.09 M a sample (-33.7%) |
 
 ### Convolutions
@@ -382,17 +382,18 @@ mask seed plus one MAC a channel; `head_dim` unmasked), and `gqa_attn_v`'s is
 rows by `hpr` at the same cost per row:
 
 ```
-gqa_scores  ~ blocks * lk * tiles * (head_dim + 1) + 2 * kv_heads * lk * tiles + kv_heads * lk + heads * head_dim * tiles  [+ hpr * lk, the packed mask]
-gqa_attn_v  ~ blocks * head_dim * tiles * (lk + ktiles + 1) + 2 * blocks * tiles + kv_heads + 5  [+ heads * (head_dim + 3) + 6, the unpack]
+gqa_scores  = blocks * lk * tiles * (head_dim + m) + 2 * kv_heads * lk * tiles + (2 - m) * kv_heads * lk + 4 * kv_heads + 10
+              + pass 1: unpacked heads * head_dim * tiles; packed heads * head_dim + 3 * blocks + 2 + 2 * kv_heads [hlast = 1] + m * (hpr * lk + 2)
+gqa_attn_v  = blocks * head_dim * tiles * (lk + ktiles + 1) + 2 * blocks * tiles + blocks + kv_heads + 5  [+ heads * (head_dim + 2) + kv_heads + 4, the unpack]
 ```
 
 | SmolVLA call (15 / 5 heads, `head_dim` 64) | `hpr` | `gqa_scores` | `gqa_attn_v` |
 |---|---|---|---|
-| prefix, `lq` 241, `lk` 241 | 1 | 477,925 | 468,579 |
-| expert self, `lq` 50, `lk` 291, unpacked | 1 | 289,080 | 283,269 |
+| prefix, `lq` 241, `lk` 241 | 1 | 477,925 | 468,565 |
+| expert self, `lq` 50, `lk` 291, unpacked | 1 | 289,080 | 283,255 |
 | expert self, `lq` 50, `lk` 291 | 2 | 195,131 | 189,839 |
-| expert cross, `lq` 50, `lk` 241 (formula, not run) | 2 | about 161,700 | about 157,200 |
-| `lq` 32, `lk` 241 unpacked | 1 | 239,580 | 234,309 |
+| expert cross, `lq` 50, `lk` 241 (formula, not run) | 2 | 161,781 | 157,199 |
+| `lq` 32, `lk` 241 unpacked | 1 | 239,580 | 234,295 |
 | `lq` 32, `lk` 241 | 3 | 83,672 | 79,104 |
 
 The prefix runs at 98.3 percent of the MULT floor and 99.6 percent of the LOAD
@@ -742,8 +743,8 @@ P.V.
   scores `s` use `attn_scores_tm`'s pair-interleaved rows, so the softmax reads
   them unchanged. `o` is token-major `["lq", "heads * D"]`, what `o_proj` reads.
   A `D` = 256 head is two virtual heads of 128 channels in `attn_v_hd`.
-- **CRs.** Scores: q CR2, k CR3, m CR4, s CR5, qs CR6, `softcap_inv` CR14 (1 /
-  cap, 0.0 = off); `T - 1`, `lq`, `D - 1`, `tq - 1`, `D T`, `T`, `2 T`, `group`
+- **CRs.** Scores: q CR2, k CR3, m CR4, s CR5, qs CR6, `softcap_inv` CR14 (scale /
+  cap, Gemma-2's cap tanh(scale qk / cap); 0.0 = off); `T - 1`, `lq`, `D - 1`, `tq - 1`, `D T`, `T`, `2 T`, `group`
   are packed halves in CR7 to CR10. P.V: e CR2, v CR3, o CR4, staging CR5, rv
   CR6, the rest packed in CR7 to CR14.
 - **Softcap.** The scores store `tanh(q k * scale / cap)` and the softmax's

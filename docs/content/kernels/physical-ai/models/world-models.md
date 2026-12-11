@@ -76,7 +76,7 @@ Per-layer breakdown: `bazel run //tools/pai_mapping:pai_mapping_bin -- vjepa2_ac
 **Layer to kernel:**
 
 - Factorized causal convs: (1x3x3) as a 3x3 conv a frame on `conv2d_tm_agg` (92% of the cycles; `conv_in`'s 192 -> 128 on `conv2d_cm_s1` with `cm_tm_convert_bf` in and out), (3x1x1) as three 1x1 taps a frame.
-- Mid-block attentions: spatial 1024 x 1024 on `attn_scores_dot` / `attn_v_dot` (scores 4,209,670, 99.6% SOL, per clip 47.69 M to 38.21 M); temporal causal on `attn_scores_frames` / `attn_v_frames` (66,913 against the 73,728 estimate **[E]**).
+- Mid-block attentions: spatial 1024 x 1024 on `attn_scores_dot` / `attn_v_dot` (scores 4,209,670, 99.6% SOL, per clip 38.21 M against 38.55 M for today's head split with its sums on `residual_add_rows`, 1.009x); temporal causal on `attn_scores_frames` / `attn_v_frames` (66,913).
 - GroupNorm + swish exact on `groupnorm_mish_tm` (4 cycles a row, 1.29 M).
 
 **Open items:**
