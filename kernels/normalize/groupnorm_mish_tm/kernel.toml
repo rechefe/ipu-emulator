@@ -1,0 +1,315 @@
+# groupnorm_mish_tm: GroupNorm + an activation (none / relu / mish / silu / gelu) +
+# optional FiLM: the DP3 / Diffusion Policy Conv1dBlock epilogue in the DP3
+# UNet's TIME-MAJOR layout (channels in the lanes), and GroupNorm-2D on a
+# pixel-major [H * W, C] map (conv2d_tm's layout, T = H * W: Diffusion
+# Policy's ResNet-18 with GroupNorm), FP32; w64 = W > 0 reads conv2d_tm_c64's
+# P64 map (two pixels a row, C <= 64) in place. One binary for every shape, act
+# and film value: every count is a CR half, act and film are run-time branches.
+# Limit: T * tiles <= 262144 (2^18) rows, so x and y fit XMEM (fits below
+# refuses the rest; test_act_and_cycles.py). With T <= 32767 that bites past
+# 1024 channels (9 tiles: T <= 29127).
+[kernel]
+op = "groupnorm_mish_tm"                 # x is [T, channels]; groupnorm_mish takes [channels, T]
+formats = ["fp32"]                       # ACTIVATE.EXACT mish
+tables = "tables.py:tables"              # the XMEM tables: x's walks are tile-major
+
+[params]
+channels = { type = "int", min = 1, max = 4096 }   # C, in the lanes: 128 a tile
+T        = { type = "int", min = 1, max = 32767 }  # time steps or pixels (H * W), one row (per tile) each
+groups   = { type = "int", min = 1, max = 64 }     # G; channels % groups == 0 (cpg below)
+eps      = { type = "float", default = 9.999999747378752e-06 }   # 1e-5 as FP32 holds it (a CR constant must encode exactly)
+film     = { type = "bool", default = false }      # y = scale * act(z) + bias
+act      = { type = "int", choices = [0, 1, 2, 3, 4], default = 2 }   # 0 none, 1 relu, 2 mish (DP3), 3 silu, 4 gelu (exact erf: ACTIVATE.EXACT gelu, Gato's GN -> GELU)
+w64      = { type = "int", min = 0, max = 32767, default = 0 }     # 0: one pixel (step) a row; W > 0: P64, T = H * W
+
+[derived]
+cpg    = "channels / groups"             # channels per group: refused unless whole
+tiles  = "ceil(channels / 128)"
+p64    = "min(1, w64)"                   # P64: two pixels a row, lanes 64 (w % 2) + c
+w2     = "ceil(w64 / 2)"                 # P64 rows an image row
+rows   = "T + p64 * ((T / max(1, w64)) * w2 - T)"   # stored rows: T, or H * w2 (refused unless W divides T)
+padw   = "(w64 % 2) * w2"                # odd W: w2 (the pad rows' stride), else 0
+lanes  = "channels * (1 + p64)"          # P64: C in each half
+dims_c = "halves(lanes, cpg * (1 + p64))"   # LOW channels (lanes), HIGH cpg (P64: per group, both halves)
+dims_t = "halves(tiles, rows)"           # LOW tiles, HIGH T (stored rows)
+ds_qf  = "halves(ds(128), case_qf * (1 - p64) + padw)"   # LOW: every lane; HIGH: QF (FP32 ignores it), P64: padw
+chm128 = "lanes - 128"                  # the tile walks: tile end < chm128 = not the last tile
+p64_ok = "1 / (1 + p64 * max(0, channels - 64) + min(1, padw) * max(0, 2 - rows))"   # refused: P64 past 64 channels, or one odd-width row
+mode_n = "halves(0, act)"                # CR12 without film: LOW film, HIGH act
+mode_f = "halves(1, act)"                # CR12 with film
+fits   = "1 / (1 + max(0, T * tiles - 262144))"   # refused (not whole) past 2^18 rows: x and y fit XMEM
+
+[inputs.x]
+shape = ["T", "channels"]                # row t * tiles + j, lanes past channels zero (P64: pack.py)
+pack = "gn_rows"
+range = [-3.0, 3.0]
+
+[inputs.gamma]
+shape = ["channels"]
+pack = "gn_vec"                     # tiles rows, lane c % 128
+range = [0.5, 1.5]
+
+[inputs.beta]
+shape = ["channels"]
+pack = "gn_vec"
+range = [-0.5, 0.5]
+
+# FiLM's rows are always passed (ignored without film): the program reads
+# their CRs in its film branch, and one binary needs them bound in every case.
+[inputs.scale]
+shape = ["channels"]
+pack = "gn_vec"
+range = [0.5, 1.5]
+
+[inputs.bias]
+shape = ["channels"]
+pack = "gn_vec"
+range = [-0.5, 0.5]
+
+[outputs.y]
+shape = ["T", "channels"]
+pack = "gn_rows"
+
+# Row 0 the film m ring (1..3 unused), per-group rows (4..9; row 4 is the 1/n
+# the fill leaves), A and B (tiles rows each), column sums of x and x^2 (tiles
+# rows each).
+[scratch.aux]
+shape = ["10 + 4 * tiles", 128]
+fill = "groups / (channels * T)"
+
+# Segment lane masks (group x tile intersections, channel order): masks.py.
+[scratch.masks]
+shape = ["groups + tiles", 128]
+bytes = "masks.py:segment_masks"
+
+[abi]
+x      = "CR2"
+y      = "CR3"
+gamma  = "CR4"
+beta   = "CR5"
+scale  = "CR6"
+bias   = "CR7"
+aux    = "CR8"
+masks  = "CR9"
+dims_c = "CR10"
+dims_t = "CR11"
+mode_n = { register = "CR12", when = "not film" }
+mode_f = { register = "CR12", when = "film" }
+eps    = "CR13"
+chm128 = "CR14"
+ds_qf  = "CR15"
+
+[golden]
+reference = "reference.py:reference"
+tolerance = { fp32 = "TRANSCENDENT" }    # mish (libm softplus, tanh) over a rsqrt chain
+
+[cases.default]                          # DP3 level 1: 512 channels, T 16
+channels = 512
+T = 16
+groups = 8
+film = true
+generator = "gen.py:offset_groups"
+
+[cases.default_plain]                    # level 1 without FiLM: the header's 377
+channels = 512
+T = 16
+groups = 8
+film = false
+generator = "gen.py:offset_groups"
+
+[cases.dp3]                              # levels 2 and 3 (cpg 128, 256)
+channels = [1024, 2048]
+T = 4
+groups = 8
+film = [false, true]
+generator = "gen.py:offset_groups"
+
+[cases.dp3_t8]
+channels = 1024
+T = 8
+groups = 8
+film = [false, true]
+generator = "gen.py:offset_groups"
+
+[cases.small]                            # DP3's action dim: cpg 13, odd
+channels = 26
+T = 16
+groups = 2
+film = [false, true]
+
+[cases.one_step]
+channels = [64, 300]
+T = 1
+groups = [4]
+film = [false, true]
+
+[cases.edges]
+channels = [1, 129, 200]
+T = [2, 3, 33]
+groups = 1
+film = true
+
+[cases.odd_groups]                       # cpg 25 and 200: groups straddle the tiles
+channels = [200, 1600]
+T = 5
+groups = 8
+film = [false, true]
+generator = "gen.py:offset_groups"
+
+[cases.many_groups]
+channels = 128
+T = 16
+groups = [64, 32]                        # cpg 2, 4: the most groups (lanes g, 64 + g)
+film = true
+generator = "gen.py:offset_groups"
+
+[cases.constant]                         # groupnorm_mish's: n = cpg * T = 128
+channels = 32
+T = 16
+groups = 4
+film = [false, true]
+generator = "gen.py:constant_groups"     # var = 0: rsqrt(eps), z = beta
+
+[cases.widest]
+channels = 4096
+T = 4
+groups = 8
+film = [false, true]
+generator = "gen.py:offset_groups"
+
+[cases.acts]                             # every activation, both film values: same words a row
+channels = 200
+T = 9
+groups = 8
+act = [0, 1, 2, 3, 4]
+film = [false, true]
+generator = "gen.py:offset_groups"
+
+[cases.slope]                            # T and T + 1: the cycles grow by 4 (6 film) words a row
+channels = 200
+T = [10, 11]
+groups = 8
+act = 1
+film = [false, true]
+generator = "gen.py:offset_groups"
+
+[cases.resnet_gn]                        # Diffusion Policy ResNet-18 (84 x 84 crop): the stem's 42 x 42 x 64, GroupNorm(4) + ReLU
+channels = 64
+T = 1764
+groups = 4
+act = 1
+generator = "gen.py:offset_groups"
+
+[cases.resnet_gn_112]                    # a 224-input ResNet's 112 x 112 x 64 stem map (12544 rows)
+channels = 64
+T = 12544
+groups = 4
+act = 1
+generator = "gen.py:offset_groups"
+tier = "nightly"
+
+[benchmark]
+per = "T"
+points = [
+    { channels = 512,  T = 16, groups = 8, film = false },
+    { channels = 512,  T = 16, groups = 8, film = true },
+    { channels = 1024, T = 8,  groups = 8, film = false },
+    { channels = 1024, T = 8,  groups = 8, film = true },
+    { channels = 2048, T = 4,  groups = 8, film = false },
+    { channels = 2048, T = 4,  groups = 8, film = true },
+    { channels = 4096, T = 4,  groups = 8, film = false },
+    { channels = 64,   T = 1764, groups = 4,  act = 1, film = false },    # DP ResNet-18 GN at 84 x 84: stem 42 x 42
+    { channels = 64,   T = 441,  groups = 4,  act = 1, film = false },    # layer1 21 x 21
+    { channels = 128,  T = 121,  groups = 8,  act = 1, film = false },    # layer2 11 x 11
+    { channels = 256,  T = 36,   groups = 16, act = 1, film = false },    # layer3 6 x 6
+    { channels = 512,  T = 9,    groups = 32, act = 1, film = false },    # layer4 3 x 3
+    { channels = 64,   T = 12544, groups = 4, act = 1, film = false },    # 224-input stem 112 x 112
+    { channels = 64,   T = 361,  groups = 4,  act = 1, film = false, w64 = 19 },   # DP layer1 at 76 x 76: P64 19 x 19
+    { channels = 64,   T = 441,  groups = 4,  act = 1, film = false, w64 = 21 },   # DP layer1 at 84 x 84: P64 21 x 21
+]
+
+[cases.long_t]                           # T past 16, cpg 100 straddling the tiles
+channels = 300
+T = 64
+groups = 3
+film = [false, true]
+generator = "gen.py:offset_groups"
+
+# P64 (w64 = W): conv2d_tm_c64's two-pixels-a-row map, read in place; an odd
+# W's pad halves hold junk (pack.py) that must not reach the statistics.
+[cases.p64]                              # 5 x 7 (odd W: pad halves)
+channels = 64
+T = 35
+w64 = 7
+groups = 4
+act = 1
+generator = "gen.py:offset_groups"
+
+[cases.p64_even]                         # 5 x 6: no pad
+channels = 64
+T = 30
+w64 = 6
+groups = 4
+act = 1
+generator = "gen.py:offset_groups"
+
+[cases.p64_part]                         # C 40 < 64 (lanes 40..63 empty), 2 x 5, film, cpg 10
+channels = 40
+T = 10
+w64 = 5
+groups = 4
+act = [0, 2]
+film = [false, true]
+generator = "gen.py:offset_groups"
+
+[cases.p64_h1]                           # H = 1: one pad row, 1 x 3
+channels = 32
+T = 3
+w64 = 3
+groups = 2
+generator = "gen.py:offset_groups"
+
+[cases.p64_1x2]                          # 1 x 2: one stored row (the T = 1 path)
+channels = 32
+T = 2
+w64 = 2
+groups = 2
+generator = "gen.py:offset_groups"
+
+[cases.p64_dp]                           # Diffusion Policy layer1 (crop 76: 19 x 19 x 64, GroupNorm(4) + ReLU)
+channels = 64
+T = 361
+w64 = 19
+groups = 4
+act = 1
+generator = "gen.py:offset_groups"
+
+# Cosmos Tokenizer CV8x8x8 encoder: GroupNorm(32, eps 1e-6) + swish (act 3)
+# over a whole (T, H, W) clip, frames stacked as one pixel-major map
+# (conv2d_tm_agg's x: row pixel * tiles + j), T = frames * H * W rows.
+# cpg 4 / 8 / 16: every group inside one 128-lane tile. test_cosmos.py.
+[cases.cosmos_small]                     # 32 groups over 1, 2, 4 tiles: the real shapes' words at T 64
+channels = [128, 256, 512]
+T = 64
+groups = 32
+act = [0, 3]
+eps = 9.999999974752427e-07
+generator = "gen.py:offset_groups"
+
+[cases.cosmos]                           # levels 1, 2, mid, out: 3 frames x 32 x 32
+channels = [256, 512]
+T = 3072
+groups = 32
+act = 3
+eps = 9.999999974752427e-07
+generator = "gen.py:offset_groups"
+tier = "nightly"
+
+[cases.cosmos_l0]                        # level 0: 5 frames x 64 x 64
+channels = [128, 256]
+T = 20480
+groups = 32
+act = 3
+eps = 9.999999974752427e-07
+generator = "gen.py:offset_groups"
+tier = "nightly"
