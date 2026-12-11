@@ -1,0 +1,271 @@
+# conv2d_tm: pixel-major (channels in the lanes) Conv2d, FP32: the 2-D lift of
+# conv1d_tm. y[p, o] = act(b[o] + SUM w[o, i, dh, dw] x[tap(p, dh, dw), i]
+# (+ r[p, o])), zero padding. One binary for every shape, activation and
+# residual setting: every count is a CR (conv2d_tm.asm).
+# Limits: cin is 1..128, a multiple of 128, or any with kw = 1 (cin_ok: the
+# part-filled last x tile has bodies for kw = 1 only; split such a cin, or use
+# conv2d_tm_agg); pad < kernel (pad_ok). x and y one pixel a row: a query
+# routes here with x_p64 = y_p64 = 0 (the defaults); the P64 kernels require
+# them given.
+[kernel]
+op = "conv2d"
+formats = ["fp32"]
+tables = "tables.py:tables"              # the clipped windows decide the walks
+
+[params]
+cin      = { type = "int", min = 1, max = 4096 }   # 1..128, a multiple of 128, or any with kw = 1 (cin_ok)
+cout     = { type = "int", min = 1, max = 4096 }
+h_in     = { type = "int", min = 1, max = 1024 }
+w_in     = { type = "int", min = 1, max = 1024 }
+kh       = { type = "int", min = 1, max = 7 }
+kw       = { type = "int", min = 1, max = 7 }
+sh       = { type = "int", min = 1, max = 4, default = 1 }
+sw       = { type = "int", min = 1, max = 4, default = 1 }
+ph       = { type = "int", min = 0, max = 6, default = 0 }      # ph < kh (pad_ok)
+pw       = { type = "int", min = 0, max = 6, default = 0 }      # pw < kw
+act      = { type = "int", choices = [0, 1, 2], default = 0 }  # 0 none, 1 relu, 2 silu
+residual = { type = "bool", default = false }                  # y = act(conv + b + r)
+x_p64    = { type = "int", choices = [0], default = 0 }        # x one pixel a row (routing: P64 x is conv2d_tm_c64's)
+y_p64    = { type = "int", choices = [0], default = 0 }        # y one pixel a row (routing: P64 y is another kernel's)
+
+[derived]
+ct_in   = "ceil(cin / 128)"
+ct_out  = "ceil(cout / 128)"
+h_out   = "(h_in + 2 * ph - kh) // sh + 1"
+w_out   = "(w_in + 2 * pw - kw) // sw + 1"
+pitch   = "w_in * ct_in"                                     # x rows a pixel row
+pad_ok  = "1 / (1 + max(0, ph - kh + 1) + max(0, pw - kw + 1))"   # refused (not whole) unless pad < k
+cin_ok  = "1 / (1 + min(max(0, cin - 128), cin % 128) * (kw - 1))"   # refused unless cin <= 128, 128 | cin or kw = 1
+tail    = "min(1, max(0, cin - 128)) * min(1, cin % 128)"   # a part-filled last x tile: bodies 6-11
+fits    = "1 / (1 + max(0, (kh + sh) * pitch - 32767) + max(0, kh * kw * cin + 1 - 32767))"   # 16-bit halves
+bs0     = "(h_in + ph - kh) * pitch"                         # row 0's bottom slack (may be < 0)
+lbl_p   = "halves((min(cin, 128) + 65534) % 65536, pitch)"  # LOW: lanes - 2 (inner bound); HIGH: pitch
+steps   = "halves(sw * ct_in, (kw * ct_in - pitch + 65536) % 65536)"   # LOW: xb step; HIGH: window end - pitch
+vert    = "halves(kh * pitch - 1, sh * pitch)"               # LOW: vlr from vrow; HIGH: vrow step
+start   = "halves((65536 - ph * pitch) % 65536, (65536 - pw * ct_in) % 65536)"   # LOW: vrow0; HIGH: xb0
+xbl_ct  = "halves((((w_out - 1) * sw - pw) * ct_in + 65536) % 65536, ct_out)"   # LOW: last xb; HIGH: ct_out
+wblk    = "halves(kh * kw * cin + 1, kw * cin)"              # LOW: WB (a tile's block); HIGH: kernel row
+cinct   = "halves(cin, ct_in)"                               # LOW: weight rows a tap; HIGH: x rows a pixel
+pm1     = "halves(pitch - 1, (cin % 128 + 65534) % 65536)"   # LOW: pitch - 1; HIGH: tail lanes - 2
+mode_nr = "halves(ds(128), act + 6 * tail)"                             # LOW: every lane; HIGH: the copy
+mode_r  = "halves(ds(128), act + 3 + 6 * tail)"
+
+[inputs.x]
+shape = ["h_in", "w_in", "cin"]          # row (h * w_in + w) * ct_in + it, zero past cin
+
+[inputs.wb]
+shape = ["cout", "cin * kh * kw + 1"]    # torch's weight flattened, then the bias (pack.pack_wb)
+pack = "conv2d_tm_weights"               # pack.py: per tile the bias row, then (dh, dw, i)
+
+[inputs.r]
+shape = ["h_out", "w_out", "cout"]       # the residual (shortcut), y's layout
+when = "residual"
+
+[outputs.y]
+shape = ["h_out", "w_out", "cout"]       # row (h * w_out + w) * ct_out + ot
+
+# Placeholder: the one binary names CR4 in every case; without a residual a
+# 1-row region no executed word reads.
+[scratch.no_r]
+shape = [1, 128]
+when = "not residual"
+
+[abi]
+x       = "CR2"
+wb      = "CR3"
+r       = { register = "CR4", when = "residual" }
+no_r    = { register = "CR4", when = "not residual" }
+y       = "CR5"
+bs0     = "CR6"
+lbl_p   = "CR7"
+steps   = "CR8"
+vert    = "CR9"
+start   = "CR10"
+xbl_ct  = "CR11"
+wblk    = "CR12"
+cinct   = "CR13"
+pm1     = "CR14"
+mode_nr = { register = "CR15", when = "not residual" }
+mode_r  = { register = "CR15", when = "residual" }
+
+[golden]
+reference = "reference.py:reference"
+tolerance = { fp32 = "FP32_LONG" }       # up to kh * kw * cin = 4608 fp32 ACC.ADD terms a lane
+
+[cases.default]                          # a ResNet-18 basic block's second conv: 64 ch, + shortcut, ReLU
+cin = 64
+cout = 64
+h_in = 6
+w_in = 6
+kh = 3
+kw = 3
+ph = 1
+pw = 1
+act = 1
+residual = true
+generator = "gen.py:fan_in"
+
+[cases.resnet_stem]                      # 7x7 s2 p3, RGB -> 64, ReLU (BN folded)
+cin = 3
+cout = 64
+h_in = 9
+w_in = 10
+kh = 7
+kw = 7
+sh = 2
+sw = 2
+ph = 3
+pw = 3
+act = 1
+generator = "gen.py:fan_in"
+
+[cases.resnet_down]                      # the stage's first conv 3x3 s2 p1 (64 -> 128) ...
+cin = 64
+cout = 128
+h_in = 5
+w_in = 6
+kh = 3
+kw = 3
+sh = 2
+sw = 2
+ph = 1
+pw = 1
+act = 1
+generator = "gen.py:fan_in"
+
+[cases.resnet_shortcut]                  # ... and its 1x1 s2 downsample shortcut
+cin = 64
+cout = 128
+h_in = 5
+w_in = 6
+kh = 1
+kw = 1
+sh = 2
+sw = 2
+generator = "gen.py:fan_in"
+
+[cases.wide]                             # 256 -> 200: two x tiles, two output tiles (one part-filled), + r
+cin = 256
+cout = 200
+h_in = 3
+w_in = 2
+kh = 3
+kw = 3
+ph = 1
+pw = 1
+residual = true
+generator = "gen.py:fan_in"
+
+[cases.effnet_stem]                      # EfficientNet-B3 stem 3x3 s2 p1, 3 -> 40, swish
+cin = 3
+cout = 40
+h_in = 7
+w_in = 8
+kh = 3
+kw = 3
+sh = 2
+sw = 2
+ph = 1
+pw = 1
+act = 2
+generator = "gen.py:fan_in"
+
+[cases.dreamer]                          # DreamerV3 encoder: k4 s2 p1, SiLU
+cin = 32
+cout = 64
+h_in = 6
+w_in = 6
+kh = 4
+kw = 4
+sh = 2
+sw = 2
+ph = 1
+pw = 1
+act = 2
+generator = "gen.py:fan_in"
+
+[cases.one_pixel]                        # 1x1 image, 3x3 p1: only the centre tap is in range
+cin = 5
+cout = 7
+h_in = 1
+w_in = 1
+kh = 3
+kw = 3
+ph = 1
+pw = 1
+generator = "gen.py:fan_in"
+
+[cases.corners]                          # k 7 on a 3x4 image, full pad: every pixel clipped on all sides
+cin = 2
+cout = 3
+h_in = 3
+w_in = 4
+kh = 7
+kw = 7
+ph = [3, 6]
+pw = 3
+generator = "gen.py:fan_in"
+
+[cases.rect]                             # rectangular kernels / strides, odd sizes, no pad
+cin = 9
+cout = 130
+h_in = 5
+w_in = 7
+kh = [1, 3]
+kw = [3, 2]
+sh = 1
+sw = [1, 3]
+generator = "gen.py:fan_in"
+
+[cases.lanes]                            # one input channel, one output lane, a whole x tile
+cin = [1, 128]
+cout = 1
+h_in = 4
+w_in = 3
+kh = 2
+kw = 3
+ph = 1
+pw = 2
+sh = 2
+act = 2
+residual = true
+generator = "gen.py:fan_in"
+
+[cases.single]                           # everything 1
+cin = 1
+cout = 1
+h_in = 1
+w_in = 1
+kh = 1
+kw = 1
+generator = "gen.py:fan_in"
+
+[cases.tail_project]                     # EfficientNet project 1x1: cin 144 = 128 + a 16-channel tail tile, + skip
+cin = 144
+cout = 32
+h_in = 3
+w_in = 3
+kh = 1
+kw = 1
+residual = true
+generator = "gen.py:fan_in"
+
+[cases.tail_k]                           # the tail with kh = 3 x kw = 1 (top / bottom clip), stride 2, 3 tiles, 2 output tiles
+cin = [129, 300]
+cout = 130
+h_in = 4
+w_in = 2
+kh = 3
+kw = 1
+sh = 2
+ph = 1
+act = 2
+generator = "gen.py:fan_in"
+
+[benchmark]
+per = "h_in"
+points = [
+    { cin = 64,  cout = 64,  h_in = 8, w_in = 8, kh = 3, kw = 3, ph = 1, pw = 1, act = 1, residual = true },
+    { cin = 128, cout = 128, h_in = 6, w_in = 6, kh = 3, kw = 3, ph = 1, pw = 1, act = 1, residual = false },
+    { cin = 3,   cout = 64,  h_in = 16, w_in = 16, kh = 7, kw = 7, sh = 2, sw = 2, ph = 3, pw = 3, act = 1, residual = false },
+]
