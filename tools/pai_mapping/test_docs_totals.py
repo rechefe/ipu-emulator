@@ -91,7 +91,7 @@ SHOWN = [
     ("models/policies.md", "- **VQ-BeT", [(0, "vqbet", None)]),
     ("models/policies.md", "- **Mamba Policy", [(0, "mamba_policy", None)]),
     ("models/policies.md", "- **NoMaD", [(0, "nomad", None)]),
-    ("models/policies.md", "- **RT-1", [(0, "rt1", None), (1, "rt1", "cached")]),
+    ("models/policies.md", "- **RT-1 (6 images", [(0, "rt1", None), (1, "rt1", "cached")]),
     ("models/policies.md", "- **Gato-79M", [(0, "gato", None), (1, "gato", "prefill")]),
     ("models/world-models.md", "- **DreamerV3-L, acting**", [(0, "dreamerv3", None)]),
     (

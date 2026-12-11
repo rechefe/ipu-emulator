@@ -4,15 +4,14 @@ Config: PointNetEncoderXYZ (3 -> 64 -> 128 -> 256 with LayerNorm + ReLU, max ove
 points, final projection 256 -> 64 + LayerNorm) on 2 observation frames x 512 points, a state MLP
 24 -> 64 -> 64; a ConditionalUnet1D (diffusion-policy style) with down dims 512 / 1024 / 2048,
 kernel 5, GroupNorm(8), FiLM, horizon 16, action dim 26, step embedding 128 + global condition
-256 (cond dim 384). The UNet's convolutions are counted over the zero-padded input, so the MACs
-(and the "SOL") are the nominal ones: the time-major kernels clip the padding taps, which is why
-the utilization passes 100 percent (98.9 percent of the real-tap SOL).
+256 (cond dim 384). The MACs (and the SOL) count the real taps only: a convolution's padding taps
+and a transposed convolution's clipped edge taps touch no data, and the time-major kernels skip them.
 
 Route: conv1d_tm (the 1x1 residual convolutions too), conv_transpose1d_tm for the upsample,
 gemv_act for the one-token MLPs (the FiLM encoder takes Mish on its input), pointnet_layer and
 maxpool_points for the encoder. GroupNorm + Mish at the UNet's shapes: the kernel's pinned
-cycles (``DP3_CYCLES``, plain 512 x 16 from its benchmark); [E] (512, 8) and (1024, 4) have no
-measured point and take the nearest, (1024, 8).
+cycles (``DP3_CYCLES``, plain 512 x 16 from the one-to-four tile formula); (512, 8) and (1024, 4)
+are emulator runs no kernel test pins, tagged [E] (``core.UNPINNED_UNET_GN``).
 """
 
 from __future__ import annotations
@@ -94,7 +93,7 @@ def _unet(m: Model) -> None:
         u.resblock(f"up{i}.0 @{t}", 2 * b, a, t)
         u.resblock(f"up{i}.1 @{t}", a, a, t)
         m.add(f"up{i} ConvTranspose1d {a}->{a} @{t}", "conv_transpose1d_tm", STEPS,
-              convt(a, a, t), a * a * 2 * 2 * t)  # fmt: skip
+              convt(a, a, t), a * a * 2 * (2 * t - 1))  # fmt: skip
         t *= 2
     u.conv("final conv 512->512", 512, 512, t, (K, 1, K // 2))
     u.gn("final conv", 512, t, False)
