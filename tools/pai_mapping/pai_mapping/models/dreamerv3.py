@@ -27,9 +27,6 @@ from pai_mapping.core import (
 
 ID = "dreamerv3"
 TITLE = "DreamerV3-L acting (one env step)"
-DOCS_M = 5.57
-PORTED_M = 5.57
-DOCS_NOTE = ""
 VARIANTS = {
     "acting_strided": "acting, strided=True",
     "acting_2023": "acting, 2023 variant",

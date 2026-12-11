@@ -19,9 +19,6 @@ from pai_mapping.core import Conv, Model, cdiv, kernel_test
 
 ID = "pointpillars"
 TITLE = "PointPillars (KITTI, 12,000 pillars x 100 points, 496x432 BEV)"
-DOCS_M = 289
-PORTED_M = 289
-DOCS_NOTE = ""
 
 PILLARS, H, W = 12000, 496, 432
 PFN, SCATTER, BACKBONE, NECK, HEAD = (

@@ -21,9 +21,6 @@ from pai_mapping.core import Model, cdiv, cycles_of, kernel_test
 
 ID = "peract"
 TITLE = "PerAct keyframe inference (100^3 voxels)"
-DOCS_M = 4551
-PORTED_M = 4551
-DOCS_NOTE = ""
 
 VOX, PATCH, NLAT, D, DEPTH = 100, 5, 2048, 512, 6
 G = VOX // PATCH

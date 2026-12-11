@@ -24,9 +24,6 @@ from pai_mapping.core import (
 
 ID = "vqbet"
 TITLE = "VQ-BeT (84 px ResNet-18 + GPT d512 x 8 x 11 tokens)"
-DOCS_M = 4.45
-PORTED_M = 4.43
-DOCS_NOTE = "router: the 128 to 512 channel ResNet-18 convs and the 1x1 keypoint conv on conv2d_tm_agg (-11 k), the causal GPT attention on the attn_*_tm pair (-3 k); -14 k (-0.3%) in all"
 
 D, NH, HD, FF, NL = 512, 8, 64, 2048, 8
 TO, TQ = 5, 7

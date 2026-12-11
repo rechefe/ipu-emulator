@@ -21,14 +21,11 @@ from pai_mapping.core import (
     embedding_cycles,
     gated_residual_cycles,
     rope_cm_cycles,
-    rope_cycles,
+    rope_tm_cycles,
 )
 
 ID = "pi0"
 TITLE = "pi0 (3 cameras, 10 flow steps, chunk of 50)"
-DOCS_M = 17316
-PORTED_M = 17316
-DOCS_NOTE = ""
 VARIANTS = {"pi05": "pi0.5 (adaRMS expert, 968-token prefix)"}
 
 SIGLIP = "SigLIP so400m, 3 cameras"
@@ -62,7 +59,7 @@ def _prefix(m: Model, p: int, w: int = 2048, h: int = 8, d: int = 256, mlp: int 
     m.gemm("q_proj 2048->2048", (p, w, h * d), n)
     for nm in ("k_proj 2048->256, K^T (KV cache)", "v_proj 2048->256, V^T (KV cache)"):
         m.gemm(nm, (p, w, d), n, cm_out=True)
-    m.add("RoPE q (8x256)", "rope_tm", n, rope_cycles(p, h * d))
+    m.add("RoPE q (8x256)", "rope_tm", n, rope_tm_cycles(p, h * d, d))
     m.add("RoPE k (1x256, channel-major)", "rope", n, rope_cm_cycles(1, d, cdiv(p, 128)))
     m.attn(f"8/1x256, {p}x{p} masked", Att(h, d, p, p, masked=True, kv_heads=1), n)
     m.gemm("o_proj 2048->2048 +res", (p, h * d, w), n, has_residual=True)
@@ -93,7 +90,7 @@ def _expert_layer(m: Model, p: int, t: int, ada: bool, w: int = 1024, mlp: int =
     for nm in ("k_proj", "v_proj"):
         m.gemm(f"{nm} 1024->256, {nm[0].upper()}^T appended at key {off}", (t, w, d), n,
                cm_out=True, cache_write=True, key_offset=off, cache_keys=lk)  # fmt: skip
-    m.add("RoPE q (8x256)", "rope_tm", n, rope_cycles(t, h * d))
+    m.add("RoPE q (8x256)", "rope_tm", n, rope_tm_cycles(t, h * d, d))
     m.add(f"RoPE k over the {tiles} new cache tile(s)", "rope", n, rope_cm_cycles(1, d, tiles))
     m.attn(f"8/1x256, {t}x{lk} masked", Att(h, d, t, lk, masked=True, kv_heads=1), n)
     m.gemm("o_proj 2048->1024" + ("" if ada else " +res"), (t, h * d, w), n, has_residual=not ada)

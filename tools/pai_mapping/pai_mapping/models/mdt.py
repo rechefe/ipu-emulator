@@ -16,9 +16,6 @@ from pai_mapping.core import Att, Conv, Model, gated_residual_cycles, pool_cycle
 
 ID = "mdt"
 TITLE = "MDT (2 cameras, 10 DDIM steps)"
-DOCS_M = 42.2
-PORTED_M = 41.9
-DOCS_NOTE = "router improvement: the ResNet convolutions take the cheapest route (c64b at the odd 21x21 gripper layer 1, channel-major routes, conv2d_tm_agg), -0.9 M against the old script's 42.87 M; the docs 42.2 M sits between the two"
 
 D, NH, HD, FF, NQ, STEPS, NE, ND = 512, 8, 64, 2048, 10, 10, 4, 6
 IMGS = (("static", 200), ("gripper", 84))

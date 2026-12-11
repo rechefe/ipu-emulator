@@ -16,13 +16,10 @@ sampling and the mean / std update are on the host (no RNG, no sort).
 
 from __future__ import annotations
 
-from pai_mapping.core import Att, Model, cdiv, gated_residual_cycles, load, rope_cycles
+from pai_mapping.core import Att, Model, cdiv, gated_residual_cycles, load, rope_tm_cycles
 
 ID = "vjepa2_ac"
 TITLE = "V-JEPA 2-AC (one planned action: CEM 800 samples x 10 iterations)"
-DOCS_M = 5347484
-PORTED_M = 5347484
-DOCS_NOTE = ""
 VARIANTS = {"ctx2": "2-frame context (516 tokens, block-causal)"}
 
 B15, NSAMP, ITERS = 15, 800, 10
@@ -40,7 +37,7 @@ def _encoder(m: Model) -> None:
     m.gemm("q (x40)", (t, d, d), nl, has_bias=True)
     for nm in ("k K^T", "v V^T"):
         m.gemm(f"{nm} (x40)", (t, d, d), nl, has_bias=True, cm_out=True)
-    m.add("3D RoPE q,k (host tables)", "rope_tm", 2 * nl, rope_cycles(t, d))
+    m.add("3D RoPE q,k (host tables)", "rope_tm", 2 * nl, rope_tm_cycles(t, d, 64))
     m.attn(f"{nh}x64 {t}x{t}", Att(nh, 64, t, t), nl)
     m.gemm("out_proj +res", (t, d, d), nl, **_BR)
     m.gemm("fc1 gelu 1408->6144", (t, d, ff), nl, has_bias=True, act_out=4)
@@ -59,7 +56,7 @@ def _predictor(m: Model, nctx: int) -> None:
     m.gemm("q (x24, batched)", (tb, pd, pd), pl * nb, has_bias=True)
     for nm in ("k K^T", "v V^T"):
         m.gemm(f"{nm} (x24, batched)", (tb, pd, pd), pl * nb, has_bias=True, cm_out=True)
-    m.add("3D RoPE q,k (batched)", "rope_tm", 2 * pl * nb, rope_cycles(tb, pd))
+    m.add("3D RoPE q,k (batched)", "rope_tm", 2 * pl * nb, rope_tm_cycles(tb, pd, 64))
     tag = " block-causal" if nctx > 1 else ""
     m.attn(f"{ph}x64 {nt}x{nt}{tag}", Att(ph, 64, nt, nt, masked=nctx > 1), pl * n_roll)
     m.gemm("out_proj +res (batched)", (tb, pd, pd), pl * nb, **_BR)

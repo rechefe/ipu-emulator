@@ -22,9 +22,6 @@ from pai_mapping.core import Att, Model, cycles_of
 
 ID = "rt1"
 TITLE = "RT-1 (6 images a step, EfficientNet-B3 on cm + tm kernels)"
-DOCS_M = 137.2
-PORTED_M = 137.2
-DOCS_NOTE = ""
 VARIANTS = {"cached": "one new image a step (token cache)"}
 
 # (k, stride, cin, cout, expand, repeats)

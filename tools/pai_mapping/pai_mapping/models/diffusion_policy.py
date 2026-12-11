@@ -11,8 +11,8 @@ the P64 layout (conv2d_tm_c64b at even sizes, conv2d_tm_c64 at 19 x 19 / 21 x 21
 `w64` GroupNorm, the other stages on conv2d_tm, block exits on gated_residual_rows (relu),
 the keypoint head on gemm_tm + spatial_softmax_tm; the UNet on conv1d_tm, groupnorm_mish_tm (with
 FiLM), conv_transpose1d_tm, gemv_act, the ResBlock exit add on gated_residual_rows (gate 1).
-GroupNorm points past one tile are emulator runs of groupnorm_mish_tm (``GN_RUNS``), the UNet's
-are its pinned DP3 cycles plus two runs. [E] The scheduler's ``scale`` is 5 rows + 2 cycles
+GroupNorm is groupnorm_mish_tm's formula (the encoder's) and its pinned DP3 cycles (the UNet's);
+the UNet points the kernel does not pin are tagged [E] (``core.UNPINNED_UNET_GN``). [E] The scheduler's ``scale`` is 5 rows + 2 cycles
 (measured on the emulator, no kernel test pins it).
 """
 
@@ -23,15 +23,14 @@ from pai_mapping.core import (
     Model,
     cycles_of,
     gated_residual_cycles,
-    groupnorm_one_tile_cycles,
+    gn_cycles,
     pool_cycles,
+    taps,
+    unet_gn_cycles,
 )
 
 ID = "diffusion_policy"
 TITLE = "Diffusion Policy (robomimic, 2 cameras, 100 DDPM steps)"
-DOCS_M = 717.0
-PORTED_M = 716.6
-DOCS_NOTE = "router improvement in the ResNet-18 encoder: the conv router takes the cheapest kernel at every layer (-0.1 M an image, -0.4 M of 4 images); the UNet is unchanged; variants ddim10 77.8 M (docs 78.2), pusht 710.5 M (710.7), pusht_ddim10 74.8 M (75.1)"
 VARIANTS = {
     "ddim10": "robomimic, 10 DDIM steps",
     "pusht": "Push-T, 1 camera, 100 DDPM steps",
@@ -40,24 +39,6 @@ VARIANTS = {
 
 ENC = "ResNet-18 image"
 UNET = "UNet1D step"
-#: groupnorm_mish_tm, no film, one 64 / 128 / 256 / 512 channel group count of C // 16:
-#: (channels, rows) -> cycles, emulator runs.
-GN_RUNS = {
-    (128, 100): 504, (256, 25): 367, (512, 9): 433,
-    (128, 121): 588, (256, 36): 455,
-}  # fmt: skip
-#: the UNet's (channels, T, film): the kernel's pinned DP3 cycles and two emulator runs.
-GN_UNET = {
-    (512, 16, 0): 377, (512, 16, 1): 512, (1024, 8, 0): 397, (1024, 8, 1): 536,
-    (2048, 4, 0): 469, (2048, 4, 1): 616, (1024, 4, 0): 269, (1024, 4, 1): 344,
-    (512, 8, 0): 249, (512, 8, 1): 320,
-}  # fmt: skip
-_TAPS = (3, 1, 1)
-
-
-def _taps(n: int, k: int, s: int, p: int) -> int:
-    o = (n + 2 * p - k) // s + 1
-    return sum(min(k, n - (i * s - p)) - max(0, -(i * s - p)) for i in range(o))
 
 
 def _encoder(m: Model, crop: int, images: int) -> None:
@@ -71,14 +52,12 @@ def _encoder(m: Model, crop: int, images: int) -> None:
         sizes.append(h2)
     h2, h3, h4 = sizes
     m.gemm("stem 7x7 s2 3->64 (host im2col)", (h1 * h1, 147, 64), images, has_bias=True)
-    m.add(
-        "stem GN+relu", "groupnorm_mish_tm act=relu", images, groupnorm_one_tile_cycles(h1 * h1, 4)
-    )
+    m.add("stem GN+relu", "groupnorm_mish_tm act=relu", images, gn_cycles(128, h1 * h1, 4))
     m.add("maxpool 3x3 s2 -> P64", "maxpool2d_tm", images, pool_cycles(64, h1, h1))
     m.conv("layer1 conv 3x3 64->64 (x4)", Conv(64, 64, hp, hp, cm=False), 4 * images)
     w2 = (hp + 1) // 2
     m.add("layer1 GN (x4)", "groupnorm_mish_tm w64 (P64)", 4 * images,
-          groupnorm_one_tile_cycles(hp * w2, 4) + (hp % 2) * (2 * hp + 5))  # fmt: skip
+          gn_cycles(128, hp * w2, 4) + (hp % 2) * (2 * hp + 5))  # fmt: skip
     m.add("layer1 add+relu (x2)", "gated_residual_rows act=relu (P64, 128 lanes)", 2 * images,
           gated_residual_cycles(hp * w2, 128))  # fmt: skip
     cin = 64
@@ -97,7 +76,7 @@ def _encoder(m: Model, crop: int, images: int) -> None:
             3 * images,
         )
         m.add(f"layer{li} GN (x5 incl. downsample)", "groupnorm_mish_tm (emulator run)", 5 * images,
-              GN_RUNS[cout, ho * ho])  # fmt: skip
+              gn_cycles(cout, ho * ho, cout // 16))  # fmt: skip
         m.add(f"layer{li} add+relu (x2)", "gated_residual_rows act=relu", 2 * images,
               gated_residual_cycles(ho * ho, cout))  # fmt: skip
         cin = cout
@@ -115,7 +94,7 @@ def _unet(m: Model, adim: int, cond: int, steps: int) -> None:
 
     def conv(name: str, cin: int, cout: int, t: int, ksp: tuple[int, int, int]) -> None:
         k, s, p = ksp
-        macs = cin * cout * _taps(t, k, s, p)
+        macs = cin * cout * taps(t, k, s, p)
         m.add(name, "conv1d_tm", steps, conv1d(cin, cout, t, k, s, p), macs)
 
     m.add("timestep MLP 128->512 (Mish)", "gemv_act", steps, gemv(1, 128, 512, 0, 2), 128 * 512)
@@ -126,14 +105,13 @@ def _unet(m: Model, adim: int, cond: int, steps: int) -> None:
               ("up0", 1024, 1024, 4), ("up1", 2048, 512, 8), ("up1", 512, 512, 8)]  # fmt: skip
     for lvl, ci, co, t in blocks:
         conv(f"{lvl} ResBlock {ci}->{co} conv k5 (block0)", ci, co, t, (5, 1, 2))
+        cyc, tag = unet_gn_cycles(co, t, True)
         m.add(
-            f"{lvl} ResBlock {ci}->{co} GN+Mish+FiLM",
-            "groupnorm_mish_tm film",
-            steps,
-            GN_UNET[co, t, 1],
+            f"{lvl} ResBlock {ci}->{co} GN+Mish+FiLM", "groupnorm_mish_tm film", steps, cyc, 0, tag
         )
         conv(f"{lvl} ResBlock {co}->{co} conv k5 (block1)", co, co, t, (5, 1, 2))
-        m.add(f"{lvl} ResBlock {co} GN+Mish", "groupnorm_mish_tm", steps, GN_UNET[co, t, 0])
+        cyc, tag = unet_gn_cycles(co, t, False)
+        m.add(f"{lvl} ResBlock {co} GN+Mish", "groupnorm_mish_tm", steps, cyc, 0, tag)
         if ci != co:
             conv(f"{lvl} ResBlock {ci}->{co} residual 1x1", ci, co, t, (1, 1, 0))
         m.add(f"{lvl} ResBlock {co} residual add (out = block2 + res)", "gated_residual_rows (gate 1)",
@@ -146,7 +124,7 @@ def _unet(m: Model, adim: int, cond: int, steps: int) -> None:
         m.add(f"up ConvTranspose1d k4 s2 {c}", "conv_transpose1d_tm", steps, convt(c, c, t),
               c * c * 2 * (2 * t - 1))  # fmt: skip
     conv("final Conv1dBlock 512 k5 conv", 512, 512, 16, (5, 1, 2))
-    m.add("final GN+Mish", "groupnorm_mish_tm", steps, GN_UNET[512, 16, 0])
+    m.add("final GN+Mish", "groupnorm_mish_tm", steps, unet_gn_cycles(512, 16, False)[0])
     conv("final Conv1d 1x1 512->adim", 512, adim, 16, (1, 1, 0))
     # scheduler: scale (5 rows + 2, measured) + gated_residual_rows; DDPM adds the noise term.
     res = gated_residual_cycles(16, adim)

@@ -8,8 +8,8 @@ block (8 heads, native head dim 16 / 32 / 64).
 
 Route: ``conv1d_tm`` / ``conv_transpose1d_tm`` for the UNet convs, ``groupnorm_mish_tm`` (FiLM runs
 are emulator measurements at G = 8, listed in ``GN_FILM``), ``gemv_act`` for the FiLM / step MLPs,
-``gemm_tm`` and the ``_hd`` / ``_tm`` attention pair. [E] the selective scan has no kernel in the
-mapping's costing: ``scan_cycles`` is the proposed kernel's formula (0.5% of the inference).
+``gemm_tm`` and the ``_hd`` / ``_tm`` attention pair, ``selective_scan_tm`` for the scan (its own
+pinned formula). [E] The FiLM GroupNorm cycles are emulator measurements no kernel test pins.
 """
 
 from __future__ import annotations
@@ -22,15 +22,15 @@ from pai_mapping.core import (
     gated_residual_cycles,
     gn_cycles,
     kernel_test,
+    selective_scan_cycles,
+    taps,
 )
 
 ID = "mamba_policy"
 TITLE = "Mamba Policy (PointNet encoder + 10 DDIM UNet steps)"
-DOCS_M = 5.15
-PORTED_M = 5.16
-DOCS_NOTE = "same cycles as the docs (5,158,885); the docs figure was truncated, not rounded"
 
-# groupnorm_mish_tm with FiLM, G = 8, emulator measurements: (channels, T) -> cycles
+# groupnorm_mish_tm with FiLM, G = 8, emulator measurements: (channels, T) -> cycles.
+# TODO: no kernel test pins them (T = 1, 2 or 4 sit outside the formula's range): pin, then load.
 GN_FILM = {(128, 4): 132, (256, 2): 140, (512, 1): 172, (256, 1): 136, (128, 2): 120}
 ENC, UNET = "PointNet enc (once)", "UNet step"
 ADIM, STEPS = 26, 10
@@ -39,31 +39,13 @@ COND = 128 + 2 * 128
 
 def gemv_cycles(i: int, o: int, act_in: int, act_out: int) -> int:
     """gemv_act at one row."""
-    return (
-        6
-        + 2 * (act_in > 0)
-        + 2 * cdiv(i, 128)
-        + (act_out > 0)
-        + (act_out == 2)
-        + 2
-        + cdiv(o, 128) * (i + cdiv(i, 128) + 1)
-    )
-
-
-def scan_cycles(tokens: int, d_inner: int) -> int:
-    """[E] the proposed selective-scan kernel: 6 cycles a tile step, 2 / 4 MULT a state."""
-    return cdiv(d_inner, 128) * (16 * 2 + 6 + (tokens - 1) * (16 * 4 + 6)) + 12
-
-
-def _taps(n: int, k: int, s: int, p: int) -> int:
-    out = (n + 2 * p - k) // s + 1
-    return sum(min(k, n - (i * s - p)) - max(0, -(i * s - p)) for i in range(out))
+    return cycles_of("linear", "gemv_act")(1, i, o, act_in, act_out)
 
 
 def _conv(m: Model, name: str, ci: int, co: int, geo: tuple[int, int, int, int]) -> None:
     t, k, s, p = geo
     cyc = cycles_of("convolutions", "conv1d_tm")(ci, co, t, k, s, p)
-    m.add(name, "conv1d_tm", 1, cyc, ci * co * _taps(t, k, s, p))
+    m.add(name, "conv1d_tm", 1, cyc, ci * co * taps(t, k, s, p))
 
 
 def _mamba_block(m: Model, tag: str, d: int, t: int) -> None:
@@ -77,12 +59,11 @@ def _mamba_block(m: Model, tag: str, d: int, t: int) -> None:
     m.gemm(f"{tag} x_proj {di}->{rank + 32}", (t, di, rank + 32))
     m.gemm(f"{tag} dt_proj {rank}->{di} +b", (t, rank, di), has_bias=True)
     m.add(
-        f"{tag} SELECTIVE SCAN (proposed kernel) [E]",
-        "[E] selective_scan (proposed)",
+        f"{tag} selective scan",
+        "selective_scan_tm",
         1,
-        scan_cycles(t, di),
+        selective_scan_cycles(t, di),
         di * 16 * (2 + 3 * (t - 1)),
-        " [E]",
     )
     m.gemm(
         f"{tag} out_proj gated silu(z)*y +res",
@@ -107,7 +88,7 @@ def _mamba_block(m: Model, tag: str, d: int, t: int) -> None:
 
 def _block(m: Model, tag: str, ci: int, co: int, t: int) -> None:
     _conv(m, f"{tag} conv k5 {ci}->{co}", ci, co, (t, 5, 1, 2))
-    m.add(f"{tag} GN+Mish+FiLM", "groupnorm_mish_tm film", 1, GN_FILM[co, t])
+    m.add(f"{tag} GN+Mish+FiLM", "groupnorm_mish_tm film", 1, GN_FILM[co, t], 0, " [E]")
     _mamba_block(m, tag, co, t)
     if ci != co:
         _conv(m, f"{tag} residual 1x1", ci, co, (t, 1, 1, 0))

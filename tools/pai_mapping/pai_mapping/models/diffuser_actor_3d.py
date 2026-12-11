@@ -21,18 +21,15 @@ from pai_mapping.core import (
     Conv,
     Model,
     convert_cycles,
+    embedding_cycles,
     gated_residual_cycles,
-    gather_rows_cycles,
     kernel_test,
     pool_cycles,
-    rope_cycles,
+    rope_tm_cycles,
 )
 
 ID = "diffuser_actor_3d"
 TITLE = "3D Diffuser Actor (4 cameras, 100 DDPM steps)"
-DOCS_M = 111.2
-PORTED_M = 110.3
-DOCS_NOTE = "router: the 512-channel ResNet-50 convs on conv2d_tm_agg and the 1x1 convs of layer 2 on the cm pointwise route (-0.9 M, -0.8%)"
 
 D, NH, HDP, NQ, STEPS = 120, 8, 16, 4, 100
 NCAM, IMG, NCTX, NLANG = 4, 256, 820, 16
@@ -108,7 +105,7 @@ def _context(m: Model) -> None:
         f"gather {NCTX} feature rows by host-known FPS indices",
         "gather_rows",
         1,
-        gather_rows_cycles(NCTX, D),
+        embedding_cycles(NCTX, D),
     )
     m.gemm("feature + pos-MLP 3->120 (xyz embedding)", (NCTX, 8, D), has_bias=True)
     m.at(CTX)
@@ -124,7 +121,7 @@ def _context(m: Model) -> None:
         f"rope K over {NCTX} tok x{NSC} layers (3D rotary, tables host)",
         "rope_tm",
         NSC,
-        rope_cycles(NCTX, 128),
+        rope_tm_cycles(NCTX, 128, HDP),
     )
     m.gemm(
         f"lang k/v over {NLANG} tok (x{NLG} layers x2)",
@@ -142,7 +139,12 @@ def _denoiser(m: Model) -> None:
         "timestep emb MLP 120->120->120 (host sinusoid)", (1, D, D), 2 * n, has_bias=True, act_out=3
     )
     m.gemm("noisy pose embed + gripper-history embed (4 tok)", (NQ, 16, D), n, has_bias=True)
-    m.add("rope q (host sin/cos tables, 4 tok)", "rope_tm", (NSC + NSE) * n, rope_cycles(NQ, 128))
+    m.add(
+        "rope q (host sin/cos tables, 4 tok)",
+        "rope_tm",
+        (NSC + NSE) * n,
+        rope_tm_cycles(NQ, 128, HDP),
+    )
     for i in range(NSC + NLG + NSE):
         kind = "scene" if i < NSC else "lang" if i < NSC + NLG else "self"
         lk = NCTX if kind == "scene" else NLANG if kind == "lang" else NQ

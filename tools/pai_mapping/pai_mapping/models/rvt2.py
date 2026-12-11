@@ -20,9 +20,6 @@ from pai_mapping.core import Att, Conv, Model, gn_cycles
 
 ID = "rvt2"
 TITLE = "RVT-2 keyframe (both stages)"
-DOCS_M = 508.8
-PORTED_M = 507.4
-DOCS_NOTE = "router: the attention on the attn_*_tm pair where cheaper and the convex-upsample convs on the router (-1.4 M, -0.3%); the [E] gap rows (0.24 M) are the with_gaps variant"
 VARIANTS = {"with_gaps": "adds the [E] layout ops with no kernel"}
 
 IMG, PATCH, NV = 224, 14, 3

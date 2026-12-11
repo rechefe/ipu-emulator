@@ -30,9 +30,6 @@ from pai_mapping.core import (
 
 ID = "gato"
 TITLE = "Gato-79M steady step (7 action tokens)"
-DOCS_M = 33.9
-PORTED_M = 33.6
-DOCS_NOTE = "router: the per-patch 3 -> 64 conv and 1x1 shortcut on conv2d_tm_c3 instead of conv2d_tm (-0.30 M, -0.9%); the 12-action step and both prefills match the old totals exactly"
 VARIANTS = {
     "a12": "steady step, 12 action tokens",
     "prefill": "prefill, one 1024-token pass",

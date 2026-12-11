@@ -23,18 +23,15 @@ from pai_mapping.core import (
     Win,
     cdiv,
     cycles_of,
+    embedding_cycles,
     gated_residual_cycles,
-    gather_rows_cycles,
     maxpool_ct_cycles,
     resize_cycles,
-    rope_cycles,
+    rope_tm_cycles,
 )
 
 ID = "sam2"
 TITLE = "SAM 2 Hiera-T video tracking (1024^2, 7 memory frames)"
-DOCS_M = 2951
-PORTED_M = 2959
-DOCS_NOTE = "docs counted the stage-2 and stage-4 windowed-attention saving for 2 blocks each, the model has 1 plain block each next to the pooled b1 / b10 (+9.3 M); +0.53 M for the channel-major V^T copy the memory encoder writes; -1.05 M for the mask downsampler's 4->16 and 16->64 convs on the cm route"
 VARIANTS = {"hiera_s": "Hiera-S", "mem3": "3 memory frames", "mem1": "1 memory frame"}
 
 HIERA, MEMATT, DECODER, MEMENC = (
@@ -78,7 +75,7 @@ def _hiera_block(m: Model, bl: dict) -> None:
             f"{tag} window partition (gather_rows)",
             "gather_rows",
             1,
-            gather_rows_cycles(tfull, din),
+            embedding_cycles(tfull, din),
         )
     if pool:
         m.gemm(f"{tag} shortcut proj {din}->{dout}", (r * r, din, dout), has_bias=True)
@@ -97,7 +94,7 @@ def _hiera_block(m: Model, bl: dict) -> None:
             f"{tag} window unpartition (gather_rows)",
             "gather_rows",
             1,
-            gather_rows_cycles(ro * ro, dout),
+            embedding_cycles(ro * ro, dout),
         )
     m.gemm(f"{tag} out_proj +res", (ro * ro, dout, dout), has_bias=True, has_residual=True)
     m.ln(f"{tag} LN2", 1, ro * ro, dout)
@@ -127,7 +124,12 @@ def _cross_attention(m: Model, layer: str, nmt: int) -> None:
         has_bias=True,
         cm_out=True,
     )
-    m.add(f"{layer} cross RoPE q,k", "rope_tm", 1, rope_cycles(T_TOK, D) + rope_cycles(nmt, D))
+    m.add(
+        f"{layer} cross RoPE q,k",
+        "rope_tm",
+        1,
+        rope_tm_cycles(T_TOK, D, D) + rope_tm_cycles(nmt, D, D),
+    )
     m.attn(f"{layer} cross 1x256 {T_TOK}x{nmt} (V fold, P.V at 64)", Att(1, 256, T_TOK, nmt, dv=64))
     m.gemm(
         f"{layer} cross out +res (W_o W_v, 64->256)",
@@ -146,7 +148,7 @@ def _memory_attention(m: Model, nmem: int) -> None:
         m.gemm(f"{t} self q", (T_TOK, D, D), has_bias=True)
         for nm in ("k K^T", "v V^T"):
             m.gemm(f"{t} self {nm}", (T_TOK, D, D), has_bias=True, cm_out=True)
-        m.add(f"{t} self RoPE q,k", "rope_tm", 2, rope_cycles(T_TOK, D))
+        m.add(f"{t} self RoPE q,k", "rope_tm", 2, rope_tm_cycles(T_TOK, D, D))
         m.attn(f"{t} self 1x256 {T_TOK}x{T_TOK}", Att(1, 256, T_TOK, T_TOK))
         m.gemm(f"{t} self out +res", (T_TOK, D, D), has_bias=True, has_residual=True)
         _cross_attention(m, t, nmt)

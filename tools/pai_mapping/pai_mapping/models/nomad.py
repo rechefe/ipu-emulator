@@ -25,9 +25,6 @@ from pai_mapping.core import Att, Model, cdiv, cycles_of, gated_residual_cycles
 
 ID = "nomad"
 TITLE = "NoMaD deploy (8 samples, 1 goal)"
-DOCS_M = 8.62
-PORTED_M = 8.62
-DOCS_NOTE = ""
 
 # groupnorm_mish_tm at T = 4, emulator runs: (channels, groups, film) -> cycles
 GN_T4 = {

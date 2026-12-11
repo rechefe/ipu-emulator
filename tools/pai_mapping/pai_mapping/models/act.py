@@ -16,9 +16,6 @@ from pai_mapping.core import Att, Conv, Model, gated_residual_cycles, pool_cycle
 
 ID = "act"
 TITLE = "ACT (4 cameras 480x640, chunk 100)"
-DOCS_M = 598.6
-PORTED_M = 585.0
-DOCS_NOTE = "router: the stem 7x7 s2 on conv2d_tm_c3 instead of the host-im2col gemm_tm path (-11.7 M), layers 3 and 4 on conv2d_tm_agg (-1.3 M), layer 2 split into relu / plain calls (same cycles); -13.6 M (-2.3%) in all"
 VARIANTS = {"dec7": "7 decoder layers"}
 
 CAMS, H, W = 4, 480, 640

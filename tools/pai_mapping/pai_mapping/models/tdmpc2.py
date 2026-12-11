@@ -18,9 +18,6 @@ from pai_mapping.core import Conv, Model, cdiv
 
 ID = "tdmpc2"
 TITLE = "TD-MPC2 5M (one MPPI step, 512 samples)"
-DOCS_M = 192.7
-PORTED_M = 192.7
-DOCS_NOTE = ""
 VARIANTS = {
     "size19": "19M model",
     "size48": "48M model",

@@ -17,33 +17,13 @@ measured point and take the nearest, (1024, 8).
 
 from __future__ import annotations
 
-from pai_mapping.core import Model, cycles_of, kernel_test
+from pai_mapping.core import Model, cycles_of, kernel_test, taps, unet_gn_cycles
 
 ID = "dp3"
 TITLE = "DP3 (point encoder + 10 UNet steps)"
-DOCS_M = 71.3
-PORTED_M = 71.3
-DOCS_NOTE = "same rounded figure: the package prices the UNet convolutions on conv1d_tm's current formula (a few words more a step than the old scratch formula, +27 k cycles of 71.3 M)"
 
 A, T0, K, STEPS, COND = 26, 16, 5, 10, 384
 DIMS = (A, 512, 1024, 2048)
-#: groupnorm_mish_tm cycles by (channels, T, film): pinned by test_dp3_shapes_keep_their_cycles
-#: and the kernel's benchmark point (512, 16, plain).
-GN = {
-    (512, 16, 0): 377, (512, 16, 1): 512,
-    (1024, 8, 0): 397, (1024, 8, 1): 536,
-    (2048, 4, 0): 469, (2048, 4, 1): 616,
-}  # fmt: skip
-GN_NEAREST = {(512, 8): (1024, 8), (1024, 4): (1024, 8)}
-
-
-def _taps(t_in: int, k: int, stride: int, pad: int) -> tuple[int, int]:
-    t_out = (t_in + 2 * pad - k) // stride + 1
-    real = 0
-    for i in range(t_out):
-        lo = i * stride - pad
-        real += min(k, t_in - lo) - max(0, -lo)
-    return t_out, real
 
 
 class _Unet:
@@ -53,19 +33,15 @@ class _Unet:
 
     def conv(self, name: str, cin: int, cout: int, t: int, ksp: tuple[int, int, int]) -> int:
         k, stride, pad = ksp
-        t_out, _ = _taps(t, k, stride, pad)
+        t_out = (t + 2 * pad - k) // stride + 1
         cyc = self.conv_cycles(cin, cout, t, k, stride, pad)
-        self.m.add(name, "conv1d_tm", self.n, cyc, cin * cout * k * t_out)
+        self.m.add(name, "conv1d_tm", self.n, cyc, cin * cout * taps(t, k, stride, pad))
         return t_out
 
     def gn(self, name: str, channels: int, t: int, film: bool) -> None:
-        key = (channels, t)
-        tag = ""
-        if key in GN_NEAREST:
-            key, tag = GN_NEAREST[key], " [E] nearest measured point"
-        cyc = GN[key[0], key[1], int(film)]
+        cyc, tag = unet_gn_cycles(channels, t, film)
         self.m.add(f"{name} GroupNorm+Mish" + (" +FiLM" if film else "") + tag,
-                   "groupnorm_mish_tm", self.n, cyc, 0, " [E]" if tag else "")  # fmt: skip
+                   "groupnorm_mish_tm", self.n, cyc, 0, tag)  # fmt: skip
 
     def film(self, name: str, out: int) -> None:
         cyc = cycles_of("linear", "gemv_act")(1, COND, 2 * out, 2, 0)

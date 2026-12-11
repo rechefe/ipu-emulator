@@ -26,14 +26,11 @@ from pai_mapping.core import (
     gated_residual_cycles,
     rmsnorm_cm_cycles,
     rope_cm_cycles,
-    rope_shift_cycles,
+    rope_tm_cycles,
 )
 
 ID = "gr00t"
 TITLE = "GR00T N1.5 (1 camera, 4 flow steps)"
-DOCS_M = 2241
-PORTED_M = 2241
-DOCS_NOTE = ""
 
 CAMS, TXT, IMG_TOK = 1, 40, 64
 L = CAMS * IMG_TOK + TXT
@@ -72,7 +69,7 @@ def _qwen(m: Model, n: int = L, w: int = 2048, h: int = 16, kv: int = 8, d: int 
         m.gemm(nm, (n, w, kv * d), c, cm_out=True)
     m.rms("q-norm (rmsnorm_rows on [n*16, 128])", c, n * h, d)
     m.add("k-norm (8 KV heads, channel-major)", "rmsnorm cm", c * 8, rmsnorm_cm_cycles(d, n))
-    m.add("RoPE q (16x128)", "rope_tm", c, rope_shift_cycles(n, h * d))
+    m.add("RoPE q (16x128)", "rope_tm", c, rope_tm_cycles(n, h * d, d))
     m.add("RoPE k (8x128, channel-major)", "rope", c, rope_cm_cycles(kv, d, cdiv(n, 128)))
     m.attn(f"16/8x128, {n}x{n} causal", Att(h, d, n, n, masked=True, kv_heads=kv), c)
     m.gemm("o_proj 2048->2048 +res", (n, h * d, w), c, has_residual=True)

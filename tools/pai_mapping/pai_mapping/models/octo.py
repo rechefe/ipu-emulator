@@ -21,13 +21,10 @@ The T5 encoder and the language-prefix pass run once an episode and are not in t
 
 from __future__ import annotations
 
-from pai_mapping.core import Att, Conv, Model, groupnorm_one_tile_cycles
+from pai_mapping.core import Att, Conv, Model, gn_cycles
 
 ID = "octo"
 TITLE = "Octo-Base (B: exact, prefix K / V cached)"
-DOCS_M = 518.6
-PORTED_M = 518.1
-DOCS_NOTE = "router improvement in the stems: conv1 (cin 3) on conv2d_tm_c3 instead of conv2d_tm (-0.49 M a frame pair of cameras), conv2 / conv3 on the channel-major route (-0.12 M), conv4 on conv2d_tm_agg; cached variant C 272.5 M (docs 273.1)"
 VARIANTS = {"naive": "A: nothing cached", "cached_kv": "C: past frame's K / V cached"}
 
 D, NL, NH, FF = 768, 12, 12, 3072
@@ -47,7 +44,7 @@ GN_RUNS = {(192, 1024): 8475, (384, 256): 3364, (192, 256): 2331, (384, 64): 106
 
 def _gn(m: Model, name: str, channels: int, rows: int, calls: int) -> None:
     if channels <= 128:
-        cyc, kernel = groupnorm_one_tile_cycles(rows, 32), "groupnorm_mish_tm relu"
+        cyc, kernel = gn_cycles(128, rows, 32), "groupnorm_mish_tm relu"
     else:
         cyc, kernel = GN_RUNS[channels, rows], "groupnorm_mish_tm relu (emulator run)"
     m.add(name, kernel, calls, cyc)

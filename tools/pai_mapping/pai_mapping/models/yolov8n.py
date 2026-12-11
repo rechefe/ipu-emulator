@@ -19,9 +19,6 @@ from pai_mapping.core import Conv, Model, cdiv, convert_cycles, cycles_of, kerne
 
 ID = "yolov8n"
 TITLE = "YOLOv8n (640^2)"
-DOCS_M = 38.9
-PORTED_M = 38.6
-DOCS_NOTE = "the cm chain stem -> C2f 32 -> C2f 64 pays no converts in between, the cls tail (3x3 80, 1x1 80) chains on cm planes at 40 and 20; the docs priced each conv alone (-0.35 M)"
 
 BACKBONE, NECK, HEADS, DECODE = "Backbone", "Neck (FPN/PAN)", "Detect heads", "Decode"
 

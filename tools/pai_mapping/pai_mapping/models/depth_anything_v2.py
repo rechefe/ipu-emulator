@@ -24,9 +24,6 @@ from pai_mapping.core import (
 
 ID = "depth_anything_v2"
 TITLE = "Depth Anything V2-Small"
-DOCS_M = 478.4
-PORTED_M = 478.2
-DOCS_NOTE = "the router puts layer2_rn / layer3_rn on conv2d_cm_s1 (-3.8 M); the docs 478.4 also started from a 482.0 base (this script's base is 482.7)"
 VARIANTS = {"px266": "266 px"}
 
 ENCODER, REASSEMBLE, REFINE, DEPTH = (

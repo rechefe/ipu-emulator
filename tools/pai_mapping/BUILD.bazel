@@ -22,8 +22,8 @@ py_library(
     ],
 )
 
-#   bazel run //tools/pai_mapping:pai_mapping -- sam2
-#   bazel run //tools/pai_mapping:pai_mapping -- --all
+#   bazel run //tools/pai_mapping:pai_mapping_bin -- sam2
+#   bazel run //tools/pai_mapping:pai_mapping_bin -- --all
 py_binary(
     name = "pai_mapping_bin",
     srcs = ["pai_mapping/__main__.py"],
@@ -31,11 +31,34 @@ py_binary(
     deps = [":pai_mapping"],
 )
 
-# Every model's total cycles pinned exactly and rounded to the docs figure.
+# Every model's total cycles pinned exactly (a regression pin of the tool's output).
 py_pytest_test(
     name = "test_totals",
     size = "medium",
     srcs = ["test_totals.py"],
+    deps = [
+        ":pai_mapping",
+        requirement("pytest"),
+    ],
+)
+
+# Every total the physical-AI docs print equals the computed total.
+py_pytest_test(
+    name = "test_docs_totals",
+    size = "medium",
+    srcs = ["test_docs_totals.py"],
+    data = ["//docs:doc_sources"],
+    deps = [
+        ":pai_mapping",
+        requirement("pytest"),
+    ],
+)
+
+# core.py's mirrored header formulas against the kernels' emulator cycles.
+py_pytest_test(
+    name = "test_mirrored_formulas",
+    size = "medium",
+    srcs = ["test_mirrored_formulas.py"],
     deps = [
         ":pai_mapping",
         requirement("pytest"),

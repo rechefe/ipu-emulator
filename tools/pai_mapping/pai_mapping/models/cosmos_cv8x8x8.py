@@ -20,9 +20,6 @@ from pai_mapping.core import Conv, Model, cycles_of, kernel_test, load
 
 ID = "cosmos_cv8x8x8"
 TITLE = "Cosmos Tokenizer CV8x8x8 encoder, 17 frames 256x256"
-DOCS_M = 2255
-PORTED_M = 2255
-DOCS_NOTE = ""
 
 PATCH, EN0, DOWN, EN1, EN2, MID, OUT = (
     "Haar patcher",

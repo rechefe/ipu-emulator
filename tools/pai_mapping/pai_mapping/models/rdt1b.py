@@ -20,9 +20,6 @@ from pai_mapping.core import Att, Model, gated_residual_cycles, load
 
 ID = "rdt1b"
 TITLE = "RDT-1B (3 cameras x 2 frames, 5 diffusion steps)"
-DOCS_M = 15590
-PORTED_M = 15592
-DOCS_NOTE = "docs rounds to 15.59 G; the package gives 15,592.5 M, the old script's figure exactly"
 
 D, NH, HD, FF, NL = 2048, 32, 64, 2048, 28
 NIMG, NTOK_I, NHIST, STEPS = 3, 729, 2, 5

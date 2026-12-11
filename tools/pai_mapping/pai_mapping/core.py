@@ -2,7 +2,10 @@
 
 A mapping is a list of layers; each layer is priced by a kernel's own cycle
 formula, read from ``kernels/<family>/<name>/test_*.py`` (or ``walk.py`` /
-``tables.py``), never re-derived here. ``Model`` collects the rows, ``Conv`` and
+``tables.py``) and never re-derived here, with one explicit exception: the
+"mirrored header formulas" below, for kernels whose test file does not expose a
+formula function yet. ``test_mirrored_formulas.py`` runs each of those kernels
+on the emulator and holds the mirror to the measured cycles. ``Model`` collects the rows, ``Conv`` and
 ``Model.conv`` route a convolution to its cheapest kernel, and ``Model.gemm`` /
 ``Model.attn`` / ``Model.attn_win`` price the matmul and attention layers.
 
@@ -53,21 +56,21 @@ def cycles_of(family: str, name: str):
     return kernel_test(family, name).expected_cycles
 
 
-# --- cost formulas of kernels the catalogue prices in closed form -----------
+# --- mirrored header formulas ------------------------------------------------
+# TODO: these four kernels' test files check their cycles inline and expose no
+# ``expected_cycles``. Load them like the others once each kernel pins one; until then
+# ``test_mirrored_formulas.py`` runs the kernel and compares.
 
 
 def gated_residual_cycles(tokens: int, features: int) -> int:
-    """gated_residual_rows (one add / blend over ``tokens`` rows)."""
+    """gated_residual_rows (one add / blend over ``tokens`` rows): ``tiles (2 tokens + 1) + 3``."""
     return cdiv(features, LANES) * (2 * tokens + 1) + 3
 
 
-def rope_cycles(tokens: int, features: int) -> int:
-    """rope_tm."""
-    return 2 * cdiv(features, LANES) * tokens + 5
-
-
-def rope_shift_cycles(tokens: int, features: int) -> int:
-    """rope_tm on the shift path (head_dim under 256): 3 words a row + 4."""
+def rope_tm_cycles(tokens: int, features: int, head_dim: int) -> int:
+    """rope_tm: 3 words a row + 4 on the shift path, 2 a row + 5 at head_dim 256."""
+    if head_dim == 256:
+        return 2 * cdiv(features, LANES) * tokens + 5
     return 3 * cdiv(features, LANES) * tokens + 4
 
 
@@ -78,18 +81,11 @@ def rmsnorm_cm_cycles(channels: int, tokens: int) -> int:
 
 
 def rope_cm_cycles(heads: int, head_dim: int, tiles: int) -> int:
-    """rope (channel-major, tokens in the lanes): the header's count, ``tiles`` 128-token tiles."""
-    return 4 * heads * tiles * (head_dim // 2) + 5
+    """rope (channel-major, tokens in the lanes): 2 cycles an output row + 5, ``tiles`` 128-token tiles."""
+    return 2 * heads * head_dim * tiles + 5
 
 
-def gather_rows_cycles(tokens: int, dim: int) -> int:
-    """gather_rows with host-known indices, 15 a call."""
-    return cdiv(tokens, 15) * (3 + 15 * (cdiv(dim, LANES) + 1))
-
-
-def groupnorm_one_tile_cycles(rows: int, groups: int) -> int:
-    """groupnorm_mish_tm, one 128-channel tile, no film, ``rows`` >= 2: the kernel header's count."""
-    return 48 + 4 * rows + 7 * groups
+# --- cost formulas read from the kernels' own tests -------------------------------
 
 
 def embedding_cycles(tokens: int, dim: int) -> int:
@@ -99,7 +95,13 @@ def embedding_cycles(tokens: int, dim: int) -> int:
 
 def maxpool_ct_cycles(channels: int, h_out: int, w_out: int) -> int:
     """maxpool2d_tm_ct, 2x2 stride 2."""
-    return 2 + h_out * (cdiv(channels, LANES) * (4 * w_out + 3) + 3)
+    shape = {"channels": channels, "h_in": 2 * h_out, "w_in": 2 * w_out, "k": 2}
+    return cycles_of("pooling", "maxpool2d_tm_ct")(shape)
+
+
+def selective_scan_cycles(tokens: int, channels: int, d_state: int = 16, **carry: bool) -> int:
+    """selective_scan_tm; ``carry``: carry_in / carry_out."""
+    return cycles_of("elementwise", "selective_scan_tm")(tokens, channels, d_state, **carry)
 
 
 def pool_cycles(channels: int, h: int, w: int) -> int:
@@ -123,6 +125,34 @@ def convert_cycles(channels: int, h: int, w: int, to_cm: bool, pad: int = 1) -> 
 def gn_cycles(channels: int, rows: int, groups: int) -> int:
     """groupnorm_mish_tm, no FiLM, 1, 2 or 4 channel tiles: ``48 + 4 rows tiles + 7 groups + tile extra``."""
     return load("normalize/groupnorm_mish_tm/test_cosmos.py").formula(channels, rows, groups)
+
+
+#: groupnorm_mish_tm, 8 groups, at the UNet shapes the kernel does not pin: (channels, T, film) ->
+#: emulator cycles. TODO: pin them in ``test_act_and_cycles.DP3_CYCLES`` and delete this table.
+UNPINNED_UNET_GN = {
+    (1024, 4, 0): 269, (1024, 4, 1): 344, (512, 8, 0): 249, (512, 8, 1): 320,
+}  # fmt: skip
+
+
+def unet_gn_cycles(channels: int, t: int, film: bool) -> tuple[int, str]:
+    """(cycles, tag) of a UNet GroupNorm(8) + Mish: the kernel's pinned cycles where it pins them.
+
+    The pins are ``DP3_CYCLES`` of groupnorm_mish_tm's tests (512 x 16 with FiLM, 1024 x 8 and
+    2048 x 4 both ways) and the plain 512 x 16 from the one-to-four tile formula; the rest is
+    ``UNPINNED_UNET_GN``, tagged ``[E]`` (an emulator run no kernel test pins).
+    """
+    pins = load("normalize/groupnorm_mish_tm/test_act_and_cycles.py").DP3_CYCLES
+    flag = str(film).lower()
+    named = {
+        (512, 16): "default",
+        (1024, 8): f"dp3_t8[film={flag}]",
+        (2048, 4): f"dp3[channels=2048,film={flag}]",
+    }
+    if (channels, t) == (512, 16) and not film:
+        return gn_cycles(512, 16, 8), ""
+    if (channels, t) in named:
+        return pins[named[channels, t]], ""
+    return UNPINNED_UNET_GN[channels, t, int(film)], " [E]"
 
 
 # --- rows and the model accumulator ------------------------------------------
@@ -379,7 +409,7 @@ def window_parts(win: Win) -> dict:
 # --- convolution router --------------------------------------------------------
 
 
-def _taps(n: int, k: int, stride: int, pad: int) -> int:
+def taps(n: int, k: int, stride: int, pad: int) -> int:
     """Real (unclipped by padding) taps along one axis."""
     out = (n + 2 * pad - k) // stride + 1
     return sum(min(k, n - (i * stride - pad)) - max(0, -(i * stride - pad)) for i in range(out))
@@ -415,7 +445,7 @@ class Conv:
 
     @property
     def macs(self) -> int:
-        taps_h, taps_w = (_taps(n, self.k, self.stride, self.p) for n in (self.h, self.w))
+        taps_h, taps_w = (taps(n, self.k, self.stride, self.p) for n in (self.h, self.w))
         return self.cin * self.cout * taps_h * taps_w
 
     def tm(self) -> dict:
@@ -431,7 +461,9 @@ def _try(func, arg) -> int | None:
     """``func(arg)`` or None when the kernel refuses the shape."""
     try:
         return func(arg)
-    except Exception:  # noqa: BLE001 -- a kernel refusing a shape is not a candidate
+    except AssertionError:
+        # The kernels' cost formulas refuse a shape they do not take with an assert (the only
+        # exception the router meets over every model); any other error is a bug and propagates.
         return None
 
 

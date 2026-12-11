@@ -18,16 +18,13 @@ from pai_mapping.core import (
     Model,
     convert_cycles,
     cycles_of,
-    gather_rows_cycles,
+    embedding_cycles,
     kernel_test,
     pool_cycles,
 )
 
 ID = "rtdetr_r18"
 TITLE = "RT-DETR-R18 (640^2)"
-DOCS_M = 365.0
-PORTED_M = 363.4
-DOCS_NOTE = "the conv router now also takes conv2d_tm_agg / cm routes in the backbone and the CCFM (-1.6 M); the deform_attn_tm step matches the docs"
 
 BACKBONE, ENCODER, DECODER, HEADS = (
     "ResNet-vd18 backbone",
@@ -133,7 +130,7 @@ def _decoder(m: Model) -> None:
         "top-300 of 8400: HOST top-k, then gather_rows 300 rows",
         "gather_rows",
         1,
-        gather_rows_cycles(q, D),
+        embedding_cycles(q, D),
     )
     m.gemm(
         "enc bbox MLP 256->256->256->4 over 300 selected", (q, D, D), 2, has_bias=True, act_out=1

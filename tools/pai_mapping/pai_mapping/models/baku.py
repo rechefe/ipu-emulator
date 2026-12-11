@@ -25,9 +25,6 @@ from pai_mapping.core import (
 
 ID = "baku"
 TITLE = "BAKU (2 cameras 128x128, one control step)"
-DOCS_M = 9.92
-PORTED_M = 9.88
-DOCS_NOTE = "router: the 128 to 512 channel ResNet-18 convs on conv2d_tm_agg (-30 k), the causal trunk attention on the attn_*_tm pair (-5 k); -34 k (-0.3%) in all"
 VARIANTS = {"metaworld84": "MetaWorld 84x84 cameras"}
 
 NCAM = 2

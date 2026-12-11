@@ -12,17 +12,17 @@ from pai_mapping.registry import MODELS, build, variants
 
 
 def summary_rows() -> list[str]:
-    """One markdown row a model (default variant): cycles, runs/s, utilization, docs figure."""
+    """One markdown row a model (default variant): cycles, runs/s, utilization."""
     rows = [
-        "| Model | Cycles | M | Runs/s at 1 GHz | Utilization | Docs M |",
-        "|---|--:|--:|--:|--:|--:|",
+        "| Model | Cycles | M | Runs/s at 1 GHz | Utilization |",
+        "|---|--:|--:|--:|--:|",
     ]
-    for model_id, module in MODELS.items():
+    for model_id in MODELS:
         model = build(model_id)
         cycles = model.cycles()
         rows.append(
             f"| {model_id} | {cycles:,} | {cycles / 1e6:,.2f} | {CLOCK_HZ / cycles:.2f} "
-            f"| {100 * model.utilization():.1f}% | {module.DOCS_M} |"
+            f"| {100 * model.utilization():.1f}% |"
         )
     return rows
 

@@ -21,14 +21,11 @@ from pai_mapping.core import (
     Model,
     embedding_cycles,
     rope_cm_cycles,
-    rope_shift_cycles,
+    rope_tm_cycles,
 )
 
 ID = "smolvla"
 TITLE = "SmolVLA (3 cameras, action chunk of 50)"
-DOCS_M = 3299
-PORTED_M = 3299
-DOCS_NOTE = ""
 
 P, T, STEPS = 241, 50, 10
 _BR = dict(has_bias=True, has_residual=True)
@@ -62,7 +59,7 @@ def _vlm(m: Model) -> None:
     m.gemm("q_proj 960->960", (P, w, w), n)
     for c in "kv":
         m.gemm(f"{c}_proj 960->320, {c.upper()}^T (KV cache)", (P, w, 320), n, cm_out=True)
-    m.add("RoPE q (15 heads, in place)", "rope_tm", n, rope_shift_cycles(P, w))
+    m.add("RoPE q (15 heads, in place)", "rope_tm", n, rope_tm_cycles(P, w, 64))
     m.add("RoPE k (5 heads, channel-major)", "rope", n, rope_cm_cycles(5, 64, 2))
     m.attn("15/5 241x241 masked", Att(15, 64, P, P, masked=True, kv_heads=5), n)
     m.gemm("o_proj 960->960 +residual", (P, w, w), n, has_residual=True)
@@ -88,7 +85,7 @@ def _expert(m: Model) -> None:
     def common() -> None:
         m.rms("input RMSNorm (w folded)", n, T, w, weight=False)
         m.gemm("q_proj 720->960", (T, w, 960), n)
-        m.add("RoPE q (in place)", "rope_tm", n, rope_shift_cycles(T, 960))
+        m.add("RoPE q (in place)", "rope_tm", n, rope_tm_cycles(T, 960, 64))
 
     def tail() -> None:
         m.gemm("o_proj 960->720 +residual", (T, 960, w), n, has_residual=True)

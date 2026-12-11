@@ -19,9 +19,6 @@ from pai_mapping.core import Att, Conv, Model, cycles_of, gated_residual_cycles,
 
 ID = "hpt"
 TITLE = "HPT-Large (2 cameras, 7 proprio scalars)"
-DOCS_M = 43.0
-PORTED_M = 42.9
-DOCS_NOTE = "router improvement: the stage 2-4 3x3 convolutions and layer 1 take the cheapest route (channel-major s1 / s2 routes, conv2d_tm_agg), and the head-dim-64 attentions take attn_*_tm where cheaper (-0.13 M)"
 
 CAMS, PROP, IMG = 2, 7, 224
 D, NH, HD, NB, NLAT, MLPR, ADIM = 512, 8, 64, 16, 16, 4, 8 * 7

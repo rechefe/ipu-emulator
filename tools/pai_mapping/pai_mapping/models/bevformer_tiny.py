@@ -20,16 +20,13 @@ from pai_mapping.core import (
     cdiv,
     convert_cycles,
     cycles_of,
-    gather_rows_cycles,
+    embedding_cycles,
     kernel_test,
     load,
 )
 
 ID = "bevformer_tiny"
 TITLE = "BEVFormer-tiny, 6 cameras 480x800, ResNet-50, BEV 50x50"
-DOCS_M = 1834
-PORTED_M = 1835
-DOCS_NOTE = "the docs figure truncates 1,834.6 M (1,834,589,664 cycles)"
 
 CAMS, H, W, D, BEV_Q, OBJ_Q, HIT = 6, 480, 800, 256, 2500, 900, 800
 BB, FPN, TSA, SCA, FFN, DEC = (
@@ -137,9 +134,7 @@ def _encoder_layer(m: Model, i: int) -> None:
     m.ln(f"{t} LN", 1, BEV_Q, D)
     m.at(SCA)
     m.gemm(f"{t} SCA value_proj 6 cams x 375 tok", (CAMS * 375, D, D), has_bias=True, cm_out=True)
-    m.add(
-        f"{t} gather hit queries ({HIT} a camera)", "gather_rows", CAMS, gather_rows_cycles(HIT, D)
-    )
+    m.add(f"{t} gather hit queries ({HIT} a camera)", "gather_rows", CAMS, embedding_cycles(HIT, D))
     m.gemm(f"{t} SCA sampling_offsets 256->192(pad) x hit", (CAMS * HIT, D, 192), has_bias=True)
     m.gemm(f"{t} SCA attention_weights 256->96(pad) x hit", (CAMS * HIT, D, 96), has_bias=True)
     m.add(

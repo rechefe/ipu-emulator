@@ -19,9 +19,6 @@ from pai_mapping.core import Att, Model, cycles_of
 
 ID = "locomotion"
 TITLE = "Locomotion transformer policy (KV-cache step, batch 1)"
-DOCS_M = 0.0204
-PORTED_M = 0.0204
-DOCS_NOTE = ""
 VARIANTS = {
     "mlp_rough": "legged_gym MLP, 235 observations",
     "mlp_flat": "legged_gym MLP, 48 observations",

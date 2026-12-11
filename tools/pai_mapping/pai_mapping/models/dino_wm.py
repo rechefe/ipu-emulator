@@ -24,9 +24,6 @@ from pai_mapping.core import Att, Model
 
 ID = "dino_wm"
 TITLE = "DINO-WM CEM plan (300 samples x 30 iterations, key-tile skipping)"
-DOCS_M = 5929700
-PORTED_M = 5929678
-DOCS_NOTE = "same plan; the docs figure is the 5,929.7 G of the old script, rounded to 0.1 G. The encode (51.15 M against 51.37 M) and the no-skip masked attention (6,527 G against 6,564 G) now take the cheaper attn_*_tm pair"
 VARIANTS = {
     "noskip": "CEM plan without key-tile skipping",
     "encode": "one image through the DINOv2 encoder",

@@ -1,8 +1,10 @@
-"""Pins every mapped model's cycles exactly, and checks they round to the docs figure.
+"""Pins every mapped model's cycles exactly: a regression pin of the tool's own output.
 
-The totals are kernel formulas at the model's shapes (not emulator runs). A change that moves
-one is a model change: update the pin and the docs row together. ``PORTED_M`` is the figure the
-mapping gives; ``DOCS_M`` the figure the docs carried, with ``DOCS_NOTE`` saying why they differ.
+The totals are kernel formulas at the model's shapes (not emulator runs), and this file pins what
+the tool computes today, so it catches a change but cannot tell a wrong mapping from a right one:
+correctness is each layer's kernel formula (``core.py``, the kernels' own tests) and
+``test_docs_totals.py``, which holds every figure the docs show to these totals. A change that
+moves a pin is a model change: update the pin and the docs together.
 """
 
 from __future__ import annotations
@@ -88,17 +90,3 @@ def test_every_model_and_variant_is_pinned():
 @pytest.mark.parametrize(("model_id", "variant"), sorted(PINNED, key=str))
 def test_total_cycles_are_pinned(model_id, variant):
     assert build(model_id, variant).cycles() == PINNED[model_id, variant]
-
-
-@pytest.mark.parametrize("model_id", sorted(MODELS))
-def test_default_total_rounds_to_the_ported_figure(model_id):
-    module = MODELS[model_id]
-    text = str(module.PORTED_M)
-    digits = len(text.split(".")[1]) if "." in text else 0
-    assert round(PINNED[model_id, None] / 1e6, digits) == module.PORTED_M
-
-
-@pytest.mark.parametrize("model_id", sorted(MODELS))
-def test_a_figure_that_moved_from_the_docs_says_why(model_id):
-    module = MODELS[model_id]
-    assert module.DOCS_M == module.PORTED_M or module.DOCS_NOTE

@@ -25,14 +25,11 @@ from pai_mapping.core import (
     cycles_of,
     embedding_cycles,
     rope_cm_cycles,
-    rope_cycles,
+    rope_tm_cycles,
 )
 
 ID = "openvla"
 TITLE = "OpenVLA-7B (autoregressive, 1 image, 7 action tokens)"
-DOCS_M = 16672
-PORTED_M = 16613
-DOCS_NOTE = "docs AR figure predates the one-token K / V append by the row (cm_row, about 130 k cycles saved on each of the 448 decode K / V projections, -58 M); the ViT attentions now take attn_*_tm at head dim 64 (-1 M an image; OFT 19,145 M and 34,345 M against 19,146 M and 34,347 M)"
 VARIANTS = {"oft_1img": "OFT parallel decode, 1 image", "oft_2img": "OFT parallel decode, 2 images"}
 
 W, H, D, MLP, V = 4096, 32, 128, 11008, 32000
@@ -79,7 +76,7 @@ def _llama_layer(m: Model, n: int, lq: int, lk: int, off: int | None = None, mas
     m.gemm("q_proj 4096->4096", (lq, W, W), n)
     for c in "KV":
         m.gemm(f"{c.lower()}_proj 4096->4096, {c}^T{suffix}", (lq, W, W), n, cm_out=True, **kw)
-    m.add("RoPE q (32x128)", "rope_tm", n, rope_cycles(lq, W))
+    m.add("RoPE q (32x128)", "rope_tm", n, rope_tm_cycles(lq, W, D))
     m.add(f"RoPE k (32x128 cm, {tiles} tile(s))", "rope", n, rope_cm_cycles(H, D, tiles))
     m.attn(f"32x128 MHA, {lq}x{lk}" + (" masked" if masked else ""), Att(H, D, lq, lk, masked), n)
     m.gemm("o_proj 4096->4096 +res", (lq, W, W), n, has_residual=True)
