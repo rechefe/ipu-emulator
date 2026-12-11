@@ -1,15 +1,21 @@
 # conv_transpose1d_tm: time-major ConvTranspose1d(k 4, stride 2, pad 1), FP32:
 # DP3 / Diffusion Policy's Upsample1d, t_out = 2 t_in, split by output parity
 # into two 2-tap convs. One binary for every shape (conv_transpose1d_tm.asm).
+# Limits: the geometry is fixed at k 4, stride 2, pad 1 (no output_padding,
+# dilation 1, groups 1); k, stride and pad are parameters only so that a
+# query naming another value is refused with that reason.
 [kernel]
 op = "conv_transpose1d"
 formats = ["fp32"]
 tables = "tables.py:tables"              # the clipped end steps decide the walks
 
 [params]
-cin  = { type = "int", min = 1, max = 4096 }     # input channels, in the lanes of x
-cout = { type = "int", min = 1, max = 4096 }     # output channels, in the lanes of y
-t_in = { type = "int", min = 1, max = 512 }      # input time steps
+cin    = { type = "int", min = 1, max = 4096 }     # input channels, in the lanes of x
+cout   = { type = "int", min = 1, max = 4096 }     # output channels, in the lanes of y
+t_in   = { type = "int", min = 1, max = 512 }      # input time steps
+k      = { type = "int", choices = [4], default = 4 }   # fixed (conv1d_tm's names)
+stride = { type = "int", choices = [2], default = 2 }   # fixed
+pad    = { type = "int", choices = [1], default = 1 }   # fixed
 
 [derived]
 t_out   = "2 * t_in"

@@ -2,6 +2,11 @@
 # conv1d_tm. y[p, o] = act(b[o] + SUM w[o, i, dh, dw] x[tap(p, dh, dw), i]
 # (+ r[p, o])), zero padding. One binary for every shape, activation and
 # residual setting: every count is a CR (conv2d_tm.asm).
+# Limits: cin is 1..128, a multiple of 128, or any with kw = 1 (cin_ok: the
+# part-filled last x tile has bodies for kw = 1 only; split such a cin, or use
+# conv2d_tm_agg); pad < kernel (pad_ok). x and y one pixel a row: a query
+# routes here with x_p64 = y_p64 = 0 (the defaults); the P64 kernels require
+# them given.
 [kernel]
 op = "conv2d"
 formats = ["fp32"]
@@ -20,6 +25,8 @@ ph       = { type = "int", min = 0, max = 6, default = 0 }      # ph < kh (pad_o
 pw       = { type = "int", min = 0, max = 6, default = 0 }      # pw < kw
 act      = { type = "int", choices = [0, 1, 2], default = 0 }  # 0 none, 1 relu, 2 silu
 residual = { type = "bool", default = false }                  # y = act(conv + b + r)
+x_p64    = { type = "int", choices = [0], default = 0 }        # x one pixel a row (routing: P64 x is conv2d_tm_c64's)
+y_p64    = { type = "int", choices = [0], default = 0 }        # y one pixel a row (routing: P64 y is another kernel's)
 
 [derived]
 ct_in   = "ceil(cin / 128)"

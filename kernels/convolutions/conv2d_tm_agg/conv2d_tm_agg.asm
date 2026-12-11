@@ -22,10 +22,10 @@
           zero past cin); any cin (the last tile part-filled is fine: its
           weight rows are zero past cin).
       wb  ["cout", "cin kh kw + 1"]: conv2d_tm's logical tensor; stored
-          (pack.py) row 0 the bias (lanes o, and 64 + o when p64), row 1 +
+          (pack.py) row 0 the bias (lanes o, and 64 + o when y_p64), row 1 +
           ((dh kw + dw) ct + t) r + o = w[o, 128 t .., dh, dw] in the lanes.
-      r   (residual), y ["h_out", "w_out", "cout"]: p64 = 0 one pixel a row
-          (conv2d_tm's: lanes past cout 0); p64 = 1 (cout <= 64) P64,
+      r   (residual), y ["h_out", "w_out", "cout"]: y_p64 = 0 one pixel a row
+          (conv2d_tm's: lanes past cout 0); y_p64 = 1 (cout <= 64) P64,
           conv2d_tm_c64's (row h w2 + w // 2, lanes 64 (w % 2) + o; an odd
           width's pad pixel holds act(b)).
 
@@ -44,7 +44,7 @@
                + [khmin > 0] (1 + khmin) + [kwmin > 0] (1 + kwmin)
                + [kwr > 0] (1 + kwr) + [kwmin + kwr > 0] (nkh - 1)
              + per output row 3 + [bottom clipped], + 5 + mode
-             (mode = act + 3 residual + 6 p64; test_conv2d_tm_agg pins it).
+             (mode = act + 3 residual + 6 y_p64; test_conv2d_tm_agg pins it).
     That is conv2d_tm's count with cin + ct_in a tap replaced by ct (r + 1)
     and one output tile, so the saving is (cin - ct cout) a tap in range:
     DreamerV3's 96 -> 144 3x3 at 32 x 32 as conv2d_tm 96 -> 128 + this

@@ -1,10 +1,9 @@
-"""dwconv2d_tm_c64's layouts, loaded by path: ``pixels64`` (x, y) and the
-weight blocks (``dwconv2d_tm_c64_weights``).
+"""dwconv2d_tm_c64's weight blocks (``dwconv2d_tm_c64_weights``), loaded by path.
 
-``pixels64`` is conv2d_tm_c64's P64 (``c <= 64``): row ``h * w2 + w // 2``,
-lanes ``64 (w % 2) + c``, ``w2 = ceil(w / 2)``. An odd width's pad pixel is
-written as ``PAD_JUNK`` here (what an upstream kernel may leave there): the
-kernel must never weight it.
+x and y are the family's ``pixels64_pad_junk`` (``kernels/convolutions/pack.py``):
+conv2d_tm_c64's P64 (``c <= 64``) with an odd width's pad pixel written as
+``PAD_JUNK`` (what an upstream kernel may leave there): the kernel must never
+weight it.
 
 ``wb`` is the logical tensor ``[C, kh * kw + 1]`` (torch's ``[C, 1, kh, kw]``
 weight flattened, the bias last), stored::
@@ -27,30 +26,8 @@ import numpy as np
 
 LANES = 128
 HALF = 64
-PAD_JUNK = 3.0
 
 Array = Any
-
-
-class Pixels64:
-    """``[h, w, c]``, ``c <= 64``: two pixels a row."""
-
-    def rows(self, shape: tuple[int, ...], plan: Any = None) -> int:
-        h, w, _ = (int(n) for n in shape)
-        return h * ((w + 1) // 2)
-
-    def to_rows(self, a: Array, plan: Any = None) -> Array:
-        a = np.asarray(a, dtype=np.float64)
-        h, w, c = a.shape
-        out = np.zeros((h, 2 * ((w + 1) // 2), HALF))
-        out[:, :w, :c] = a
-        if w % 2:
-            out[:, w, :] = PAD_JUNK
-        return out.reshape(-1, LANES)
-
-    def from_rows(self, r: Array, plan: Any, shape: tuple[int, ...]) -> Array:
-        h, w, c = (int(n) for n in shape)
-        return np.asarray(r).reshape(h, -1, HALF)[:, :w, :c]
 
 
 def geometry(p: dict) -> dict:
@@ -127,5 +104,4 @@ class DwConv2dTmC64Weights:
         return np.concatenate([w.reshape(c, -1), r[0, :c, None]], axis=1)
 
 
-pixels64 = Pixels64()
 dwconv2d_tm_c64_weights = DwConv2dTmC64Weights()

@@ -10,7 +10,7 @@ declares each table with the smallest consistent ``jump_back``:
       horizontally clipped pixel, the row after each skip.
   x   per pixel and kernel row in range, the segment's x rows and one
       speculative row past them.
-  r   (residual) and y: one row per stored row (p64: per pair, at its first
+  r   (residual) and y: one row per stored row (y_p64: per pair, at its first
       pixel / at its store).
 """
 
@@ -25,7 +25,7 @@ def walks(p):
     """The x, wb, r and y rows the program touches, in its order."""
     cin, cout, h_in, w_in = p["cin"], p["cout"], p["h_in"], p["w_in"]
     kh, kw, sh, sw, ph, pw = p["kh"], p["kw"], p["sh"], p["sw"], p["ph"], p["pw"]
-    ct, p64 = _tiles(cin), p["p64"]
+    ct, y_p64 = _tiles(cin), p["y_p64"]
     tap = ct * cout
     h_out = (h_in + 2 * ph - kh) // sh + 1
     w_out = (w_in + 2 * pw - kw) // sw + 1
@@ -38,8 +38,8 @@ def walks(p):
             wlo = wo * sw - pw
             kwmin, kwend = max(0, -wlo), min(kw, w_in - wlo)
             nkw = kwend - kwmin
-            row = ho * w2 + wo // 2 if p64 else ho * w_out + wo
-            if not p64 or wo % 2 == 0:
+            row = ho * w2 + wo // 2 if y_p64 else ho * w_out + wo
+            if not y_p64 or wo % 2 == 0:
                 r.append(row)
             wp = 1 + (khmin * kw + kwmin) * tap
             w.append(wp)
@@ -51,7 +51,7 @@ def walks(p):
                 if s < khend - khmin - 1 and nkw < kw:
                     wp += (kw - nkw) * tap
                     w.append(wp)
-            if not p64 or wo % 2 == 1 or wo == w_out - 1:
+            if not y_p64 or wo % 2 == 1 or wo == w_out - 1:
                 y.append(row)
     return x, w, r, y
 

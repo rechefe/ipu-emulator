@@ -135,8 +135,9 @@ def test_the_64_channel_stage_stays_packed(size):
         want = np.maximum(
             torch_conv(np.maximum(torch_conv(want, wa, 1, 1), 0), wb_, 1, 1) + want, 0
         )
-    y_down = run(x, down, cout=128, act=1, **dict(geo3, sh=2, sw=2))
-    y_short = run(x, short, cout=128, h_in=h, w_in=w_, kh=1, kw=1, sh=2, sw=2)
+    # cout 128: y one pixel a row (the stage exit), so y_p64 = 0
+    y_down = run(x, down, cout=128, act=1, y_p64=0, **dict(geo3, sh=2, sw=2))
+    y_short = run(x, short, cout=128, y_p64=0, h_in=h, w_in=w_, kh=1, kw=1, sh=2, sw=2)
 
     np.testing.assert_allclose(np.asarray(out.result.outputs["y"]), want, rtol=1e-4, atol=1e-4)
     np.testing.assert_allclose(

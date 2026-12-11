@@ -5,7 +5,7 @@
 # activation and residual setting (conv2d_tm_c64b.asm).
 [kernel]
 op = "conv2d"
-cost = -1                                # wins over conv2d_tm_c64 wherever it applies (h, w >= 2)
+cost = -1                                # wins over conv2d_tm_c64 wherever it applies (h, w >= 2; test_routing_tm)
 formats = ["fp32"]
 tables = "tables.py:tables"              # the edge paths decide the walks
 
@@ -22,6 +22,9 @@ ph       = { type = "int", choices = [1], default = 1 }
 pw       = { type = "int", choices = [1], default = 1 }
 act      = { type = "int", choices = [0, 1, 2], default = 0 }  # 0 none, 1 relu, 2 silu
 residual = { type = "bool", default = false }                  # y = act(conv + b + r)
+# P64 x and y, which a routing query must ask for (conv2d_tm takes them one pixel a row).
+x_p64    = { type = "int", choices = [1], default = 1, query_required = true }
+y_p64    = { type = "int", choices = [1], default = 1, query_required = true }
 
 [derived]
 w2      = "(w_in + 1) // 2"                                   # x rows an image row

@@ -27,6 +27,11 @@ def _load(name):
 
 
 PACK = _load("pack")
+_SPEC = importlib.util.spec_from_file_location(
+    "dwconv2d_tm_c64_family_pack", HERE.parent / "pack.py"
+)
+FAMILY_PACK = importlib.util.module_from_spec(_SPEC)  # the family's P64 transforms
+_SPEC.loader.exec_module(FAMILY_PACK)
 
 
 def expected_cycles(p):
@@ -68,8 +73,8 @@ def test_the_pad_pixel_is_junk_and_never_weighted(kernel, cases):
     _, plan, ins = _case(kernel, cases, "default")
     p = plan.params
     assert p["w_in"] % 2
-    rows = PACK.pixels64.to_rows(ins["x"], plan)
-    assert np.all(rows.reshape(p["h_in"], -1, LANES)[:, -1, 64:] == PACK.PAD_JUNK)
+    rows = FAMILY_PACK.pixels64_pad_junk.to_rows(ins["x"], plan)
+    assert np.all(rows.reshape(p["h_in"], -1, LANES)[:, -1, 64:] == FAMILY_PACK.PAD_JUNK)
     wb = PACK.dwconv2d_tm_c64_weights.to_rows(PACK.pack_wb(np.ones((40, 1, 3, 3))), plan)
     g = PACK.geometry(p)
     for blk, jj in enumerate(g["e_pairs"]):

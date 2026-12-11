@@ -36,7 +36,8 @@ def _load(path, name):
 
 
 PACK = _load(HERE / "pack.py", "conv2d_tm_agg_pack")
-CONV2D_TM = _load(HERE.parent / "conv2d_tm" / "test_conv2d_tm.py", "conv2d_tm_agg_old")
+FAMILY_PACK = _load(HERE.parent / "pack.py", "conv2d_tm_agg_family_pack")  # P64 transforms
+CONV2D_TM = _load(HERE.parent / "conv2d_tm" / "test_conv2d_tm.py", "conv2d_tm_agg_conv2d_tm_test")
 conv2d = CONV2D_TM.conv2d
 check_not_degenerate = CONV2D_TM.check_not_degenerate
 
@@ -48,7 +49,7 @@ def _tiles(n):
 def shape(cin, cout, h_in, w_in, k=3, **geo):
     """A k x k stride-1 'same' conv's parameters unless ``geo`` says."""
     p = dict(cin=cin, cout=cout, h_in=h_in, w_in=w_in, kh=k, kw=k, sh=1, sw=1)
-    return p | dict(ph=k // 2, pw=k // 2, act=0, residual=False, p64=0) | geo
+    return p | dict(ph=k // 2, pw=k // 2, act=0, residual=False, y_p64=0) | geo
 
 
 def expected_cycles(p):
@@ -57,7 +58,7 @@ def expected_cycles(p):
     cin, cout, h_in, w_in, kh, kw = (p[k] for k in ("cin", "cout", "h_in", "w_in", "kh", "kw"))
     sh, sw, ph, pw, act = (p[k] for k in ("sh", "sw", "ph", "pw", "act"))
     ct = _tiles(cin)
-    mode = act + 3 * p["residual"] + 6 * p["p64"]
+    mode = act + 3 * p["residual"] + 6 * p["y_p64"]
     h_out = (h_in + 2 * ph - kh) // sh + 1
     w_out = (w_in + 2 * pw - kw) // sw + 1
     total = 0
@@ -78,7 +79,7 @@ def expected_cycles(p):
 
 def conv2d_tm_cycles(p):
     """conv2d_tm's pinned formula on the same conv (plain output)."""
-    return CONV2D_TM.expected_cycles({k: v for k, v in p.items() if k != "p64"})
+    return CONV2D_TM.expected_cycles({k: v for k, v in p.items() if k != "y_p64"})
 
 
 def _case(kernel, cases, name):
@@ -134,8 +135,8 @@ def test_the_stored_rows_are_the_layouts(kernel, cases, run_case):
         case, plan, ins = _case(kernel, cases, name)
         result = run_case(case, FP32)
         y = np.asarray(result.outputs["y"])
-        rows = PACK.pixels.to_rows(y, plan)
-        if plan.params["p64"]:
+        rows = FAMILY_PACK.pixels_y_p64.to_rows(y, plan)
+        if plan.params["y_p64"]:
             assert rows.shape[0] == y.shape[0] * ((y.shape[1] + 1) // 2)
             np.testing.assert_array_equal(rows[0, 64:128], y[0, 1])
         else:
@@ -154,13 +155,13 @@ def test_cycles_follow_the_header_formula(kernel, cases, run_case):
 
 def test_the_formula_is_conv2d_tm_with_ct_cout_a_tap():
     """Same program shape: the difference is (cin - ct cout) a tap in range,
-    + 2 (conv2d_tm's pass word) - 6 p64 (the P64 bodies' dispatch)."""
+    + 2 (conv2d_tm's pass word) - 6 y_p64 (the P64 bodies' dispatch)."""
     for cin, cout in ((96, 16), (128, 64), (64, 64), (5, 7), (256, 100)):
         for h, w in ((1, 1), (3, 4), (6, 5)):
             for k, s, pad in ((3, 1, 1), (4, 2, 1), (5, 1, 0), (2, 1, 1)):
-                for p64 in (0, 1):
-                    p = shape(cin, cout, h, w, k=k, sh=s, sw=s, ph=pad, pw=pad, p64=p64)
-                    if p64 and cout > 64:
+                for y_p64 in (0, 1):
+                    p = shape(cin, cout, h, w, k=k, sh=s, sw=s, ph=pad, pw=pad, y_p64=y_p64)
+                    if y_p64 and cout > 64:
                         continue
                     taps = sum(
                         (min(k, h - (ho * s - pad)) - max(0, pad - ho * s))
@@ -169,37 +170,41 @@ def test_the_formula_is_conv2d_tm_with_ct_cout_a_tap():
                         for wo in range((w + 2 * pad - k) // s + 1)
                     )
                     ct = _tiles(cin)
-                    diff = taps * (cin - ct * cout) + 2 - 6 * p64
+                    diff = taps * (cin - ct * cout) + 2 - 6 * y_p64
                     assert conv2d_tm_cycles(p) - expected_cycles(p) == diff, p
 
 
 def test_the_cost_routes_only_where_the_formula_wins(kernel):
-    """kernel.toml's cost is -1 only where this kernel's count is below
-    conv2d_tm's (or conv2d_tm refuses: cin > 128 not a multiple of 128):
-    exactly where it wins with p64 = 0 (cin > ct cout), conservatively with
-    p64 (the P64 bodies' 6 dispatch words against one tap a pixel)."""
+    """kernel.toml's cost is -1 exactly where this kernel's count is below
+    conv2d_tm's (or conv2d_tm refuses: cin > 128 not a multiple of 128): its
+    th * tw is the taps in range, counted here by brute force. With y_p64 the
+    layout alone routes (conv2d_tm writes no P64), but the sign still holds."""
     grid = itertools.product(
-        (1, 16, 64, 65, 96, 128, 192, 256, 384),
+        (1, 16, 63, 64, 65, 96, 128, 192, 256, 384),
         (1, 16, 63, 64, 96, 128),
-        ((1, 1), (2, 3), (8, 8)),
-        ((3, 1), (4, 2)),
+        ((1, 1), (2, 3), (5, 7), (8, 8)),
+        ((3, 1, 1), (4, 2, 1), (5, 1, 2), (3, 2, 0), (7, 2, 3), (2, 1, 1), (3, 3, 2)),
         (0, 1),
     )
-    for cin, cout, (h, w), (k, s), p64 in grid:
-        if (p64 and cout > 64) or (h + 2 - k) // s < 0 or (w + 2 - k) // s < 0:
+    for cin, cout, (h, w), (k, s, pad), y_p64 in grid:
+        if (y_p64 and cout > 64) or h + 2 * pad < k or w + 2 * pad < k:
             continue
-        p = shape(cin, cout, h, w, k=k, sh=s, sw=s, ph=1, pw=1, p64=p64)
+        p = shape(cin, cout, h, w, k=k, sh=s, sw=s, ph=pad, pw=pad, y_p64=y_p64)
         d = plan_case(kernel, p, FP32).derived
         assert d["refused"] == (cin > 128 and cin % 128 > 0)
+        taps = sum(
+            (min(k, h - (ho * s - pad)) - max(0, pad - ho * s))
+            * (min(k, w - (wo * s - pad)) - max(0, pad - wo * s))
+            for ho in range((h + 2 * pad - k) // s + 1)
+            for wo in range((w + 2 * pad - k) // s + 1)
+        )
+        assert d["th"] * d["tw"] == taps, p
         cost = evaluate(kernel.cost, {**p, **d})
         if d["refused"]:
             assert cost == -1
             continue
         new, old = expected_cycles(p), conv2d_tm_cycles(p)
-        if cost < 0:
-            assert new < old, (p, new, old)
-        if not p64 and cin != _tiles(cin) * cout:  # exact but for the 2-cycle tie
-            assert (cost < 0) == (new < old), (p, new, old)
+        assert (cost < 0) == (new < old), (p, new, old)
 
 
 def test_the_real_shapes():
@@ -243,7 +248,7 @@ def test_the_weight_layout_round_trips(kernel, cases):
             rows[1 + ((2 * 3 + 1) * 2 + 1) * 64 + 5, :64], w[5, 128:, 2, 1]
         )
         assert not rows[1 + ((2 * 3 + 1) * 2 + 1) * 64 + 5, 64:].any()
-        assert rows[0, 64:].any() == bool(p["p64"])
+        assert rows[0, 64:].any() == bool(p["y_p64"])
 
 
 def test_every_case_renders_one_program(kernel, cases):

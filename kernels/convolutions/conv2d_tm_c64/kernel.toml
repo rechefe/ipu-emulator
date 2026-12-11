@@ -22,9 +22,14 @@ ph       = { type = "int", min = 0, max = 6, default = 0 }      # ph < kh (pad_o
 pw       = { type = "int", min = 0, max = 6, default = 0 }      # pw < kw
 act      = { type = "int", choices = [0, 1, 2], default = 0 }  # 0 none, 1 relu, 2 silu
 residual = { type = "bool", default = false }                  # y = act(conv + b + r)
+# The layouts, which a routing query must give (conv2d_tm takes x and y one
+# pixel a row): x P64; y P64 when cout <= 64, else one pixel a row (y_ok).
+x_p64    = { type = "int", choices = [1], default = 1, query_required = true }
+y_p64    = { type = "int", choices = [0, 1], default = 1, query_required = true }
 
 [derived]
 g       = "2 - min(1, max(0, cout - 64))"                    # output pixels a row: 2 when cout <= 64
+y_ok    = "1 / (1 + max(y_p64 - g + 1, g - 1 - y_p64))"      # refused unless y_p64 = (cout <= 64)
 h_out   = "(h_in + 2 * ph - kh) // sh + 1"
 w_out   = "(w_in + 2 * pw - kw) // sw + 1"
 groups  = "(w_out + g - 1) // g"                             # output rows an image row
@@ -133,6 +138,7 @@ sw = 2
 ph = 1
 pw = 1
 act = 1
+y_p64 = 0                                # y one pixel a row (cout > 64)
 generator = "gen.py:fan_in"
 
 [cases.resnet_shortcut]                  # ... and its 1x1 s2 downsample
@@ -144,6 +150,7 @@ kh = 1
 kw = 1
 sh = 2
 sw = 2
+y_p64 = 0                                # y one pixel a row (cout > 64)
 generator = "gen.py:fan_in"
 
 [cases.part_g1]                          # 64 < cout < 128, + r, odd input width, stride 4
@@ -156,6 +163,7 @@ kw = 5
 sw = 4
 pw = 2
 residual = true
+y_p64 = 0                                # y one pixel a row (cout > 64)
 generator = "gen.py:fan_in"
 
 [cases.dreamer]                          # k4 s2 p1, 32 -> 64 SiLU: union 6 wide

@@ -1,13 +1,8 @@
-"""conv2d_tm_c64's layouts, loaded by path: ``pixels64`` (x, r, y) and the
-weight blocks (``conv2d_tm_c64_weights``).
+"""conv2d_tm_c64's weight blocks (``conv2d_tm_c64_weights``), loaded by path.
 
-``pixels64`` lays out a pixel-major image ``[h, w, c]``:
-
-* ``c <= 64`` (P64): two horizontally adjacent pixels a row, row
-  ``h * w2 + w // 2``, lanes ``64 (w % 2) + ch``, ``w2 = ceil(w / 2)``; an odd
-  width leaves each image row's last upper half a pad pixel. Zero past ``c``.
-* ``64 < c <= 128``: one pixel a row, row ``h * w + w``: conv2d_tm's layout
-  (the row-major default), the stage exit's output.
+x, r and y are the family's ``pixels64`` (``kernels/convolutions/pack.py``):
+P64 for ``c <= 64``; one pixel a row (conv2d_tm's layout, the stage exit's
+output) for ``64 < c <= 128``.
 
 ``wb`` is conv2d_tm's logical tensor ``[cout, cin * kh * kw + 1]`` (torch's
 weight flattened, the bias last). Stored for ``g`` output pixels a row
@@ -36,32 +31,6 @@ Array = Any
 def group(cout: int) -> int:
     """Output pixels an accumulator row: 2 when they fit in half the lanes."""
     return 2 if cout <= HALF else 1
-
-
-class Pixels64:
-    """``[h, w, c]``: two pixels a row when ``c <= 64``, else one."""
-
-    def rows(self, shape: tuple[int, ...], plan: Any = None) -> int:
-        h, w, c = (int(n) for n in shape)
-        return h * ((w + 1) // 2) if c <= HALF else h * w
-
-    def to_rows(self, a: Array, plan: Any = None) -> Array:
-        a = np.asarray(a, dtype=np.float64)
-        h, w, c = a.shape
-        if c > HALF:
-            out = np.zeros((h * w, LANES))
-            out[:, :c] = a.reshape(h * w, c)
-            return out
-        out = np.zeros((h, 2 * ((w + 1) // 2), HALF))
-        out[:, :w, :c] = a
-        return out.reshape(-1, LANES)
-
-    def from_rows(self, r: Array, plan: Any, shape: tuple[int, ...]) -> Array:
-        h, w, c = (int(n) for n in shape)
-        r = np.asarray(r)
-        if c > HALF:
-            return r[: h * w, :c].reshape(h, w, c)
-        return r.reshape(h, -1, HALF)[:, :w, :c]
 
 
 class Conv2dTmC64Weights:
@@ -103,5 +72,4 @@ def _geometry(plan: Any) -> tuple[int, int, int, int]:
     return int(p["cin"]), int(p["kh"]), int(p["kw"]), int(p["sw"])
 
 
-pixels64 = Pixels64()
 conv2d_tm_c64_weights = Conv2dTmC64Weights()

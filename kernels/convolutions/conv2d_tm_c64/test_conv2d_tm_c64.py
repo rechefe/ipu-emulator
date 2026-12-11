@@ -36,6 +36,9 @@ def _load(name):
 
 
 PACK = _load("pack")
+_SPEC = importlib.util.spec_from_file_location("conv2d_tm_c64_family_pack", HERE.parent / "pack.py")
+FAMILY_PACK = importlib.util.module_from_spec(_SPEC)  # the family's P64 transforms
+_SPEC.loader.exec_module(FAMILY_PACK)
 TABLES = _load("tables")
 
 
@@ -190,13 +193,13 @@ def test_the_layouts(kernel, cases):
     _, plan, ins = _case(kernel, cases, "odd")
     rng = np.random.default_rng(5)
     img = rng.normal(size=(3, 5, 7))
-    rows = PACK.pixels64.to_rows(img, plan)
-    assert rows.shape == (PACK.pixels64.rows(img.shape, plan), LANES) == (9, LANES)
+    rows = FAMILY_PACK.pixels64.to_rows(img, plan)
+    assert rows.shape == (FAMILY_PACK.pixels64.rows(img.shape, plan), LANES) == (9, LANES)
     assert rows[1 * 3 + 2, 2] == img[1, 4, 2] and rows[1 * 3 + 1, HALF + 6] == img[1, 3, 6]
     assert not rows[2::3, HALF:].any() and not rows[:, 7:HALF].any()
-    np.testing.assert_array_equal(PACK.pixels64.from_rows(rows, plan, img.shape), img)
+    np.testing.assert_array_equal(FAMILY_PACK.pixels64.from_rows(rows, plan, img.shape), img)
     wide = rng.normal(size=(2, 3, 100))
-    np.testing.assert_array_equal(PACK.pixels64.to_rows(wide, plan)[4, :100], wide[1, 1])
+    np.testing.assert_array_equal(FAMILY_PACK.pixels64.to_rows(wide, plan)[4, :100], wide[1, 1])
 
     p = plan.params
     wb = ins["wb"].astype(np.float64)

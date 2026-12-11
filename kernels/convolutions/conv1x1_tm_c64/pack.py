@@ -1,5 +1,5 @@
-"""conv1x1_tm_c64's layouts, loaded by path: ``pixels64`` (y, conv2d_tm_c64's
-P64) and the weight rows (``conv1x1_tm_c64_weights``).
+"""conv1x1_tm_c64's weight rows (``conv1x1_tm_c64_weights``), loaded by path.
+y is the family's ``pixels64`` (``kernels/convolutions/pack.py``, conv2d_tm_c64's P64).
 
 ``wb`` is conv2d_tm's logical tensor ``[cout, cin + 1]`` (torch's 1x1 weight
 flattened, the bias last). Stored one row per (input tile ``t``, output
@@ -14,8 +14,6 @@ zero past cin and for cout <= o < r.
 
 from __future__ import annotations
 
-import importlib.util
-from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -24,16 +22,6 @@ LANES = 128
 HALF = 64
 
 Array = Any
-
-
-def _load(path: Path, name: str) -> Any:
-    spec = importlib.util.spec_from_file_location(name, path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-_C64 = _load(Path(__file__).parent.parent / "conv2d_tm_c64" / "pack.py", "conv2d_tm_c64_pack")
 
 
 def _tiles(n: int) -> int:
@@ -75,5 +63,4 @@ class Conv1x1TmC64Weights:
         return np.concatenate([w[:, :cin], rows[ct * r + 1, :cout, None]], axis=1)
 
 
-pixels64 = _C64.pixels64
 conv1x1_tm_c64_weights = Conv1x1TmC64Weights()

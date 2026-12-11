@@ -1,5 +1,6 @@
 """conv2d_tm_c3's layouts, loaded by path: the pair patches (``c3_pairs``, x),
-the weight-load schedule (``c3_weights``, wb) and P64 (``pixels64``, y).
+the weight-load schedule (``c3_weights``, wb); y is the family's P64
+(``pixels64``, ``kernels/convolutions/pack.py``).
 
 A PAIR is output pixels A = (oh, 2j) and B = (oh, 2j + 1), pair index
 P = oh * groups + j. Its union window is kwu = kw + sw columns wide: union
@@ -162,25 +163,5 @@ class C3Weights:
         return np.concatenate([w.reshape(cout, -1), r[RA - 2, :cout, None]], axis=1)
 
 
-class Pixels64:
-    """``[h, w, c]``, c <= 64: two pixels a row (conv2d_tm_c64's P64)."""
-
-    def rows(self, shape: tuple[int, ...], plan: Any = None) -> int:
-        h, w, _ = (int(n) for n in shape)
-        return h * ((w + 1) // 2)
-
-    def to_rows(self, a: Array, plan: Any = None) -> Array:
-        a = np.asarray(a, dtype=np.float64)
-        h, w, c = a.shape
-        out = np.zeros((h, 2 * ((w + 1) // 2), HALF))
-        out[:, :w, :c] = a
-        return out.reshape(-1, LANES)
-
-    def from_rows(self, r: Array, plan: Any, shape: tuple[int, ...]) -> Array:
-        h, w, c = (int(n) for n in shape)
-        return np.asarray(r).reshape(h, -1, HALF)[:, :w, :c]
-
-
 c3_pairs = C3Pairs()
 c3_weights = C3Weights()
-pixels64 = Pixels64()

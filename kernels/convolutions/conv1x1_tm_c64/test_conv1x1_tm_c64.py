@@ -1,5 +1,5 @@
 """conv1x1_tm_c64: outputs a broken kernel could not produce, its cycle model,
-the cost claim against conv2d_tm, and the one-binary rule.
+its count against conv2d_tm's, and the one-binary rule.
 
 The golden comparison alone would pass a kernel whose output matches a
 reference that is trivial on the data; the guard fails an output that is
@@ -128,13 +128,13 @@ def test_cycles_follow_the_header_formula(kernel, cases, run_case):
 
 
 def cost(p):
-    """kernel.toml's cost: -1 where this kernel is strictly faster than conv2d_tm, else +1."""
+    """-1 where this kernel is strictly faster than conv2d_tm, else +1."""
     return -1 if expected_cycles(p) < conv2d_tm_cycles(p) else 1
 
 
-def test_the_cost_expression_is_the_two_pinned_formulas(kernel):
-    """kernel.toml's derived cycles / old are the two pinned formulas, so its
-    cost is -1 exactly where this kernel is faster than conv2d_tm."""
+def test_the_derived_counts_are_the_two_pinned_formulas(kernel):
+    """kernel.toml's derived cycles / old are the two pinned formulas: what a
+    caller choosing P64 y over conv2d_tm's layout compares."""
     for cin in (65, 128, 129, 256, 4096):
         for cout in (1, 3, 64):
             for h_in, w_in in ((1, 1), (1, 2), (3, 5), (8, 8)):
@@ -149,7 +149,7 @@ def test_it_wins_on_every_even_width():
     """An even w_out has no pad pixel: there it beats conv2d_tm on every
     cin > 64, cout <= 64, stride and act (both formulas grow per pair, so
     small images are the hardest case). A small odd w_out (the pad pixel's
-    MACs) can lose: the cost expression sends those to conv2d_tm."""
+    MACs) can lose to conv2d_tm."""
     for cin in (65, 100, 127, 128, 129, 192, 255, 256, 257, 384, 512, 1024, 2048, 4096):
         for cout in (1, 2, 3, 4, 32, 48, 63, 64):
             for h_in in (1, 2, 3, 5):

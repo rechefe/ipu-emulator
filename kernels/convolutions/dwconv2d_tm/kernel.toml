@@ -18,6 +18,8 @@ sw       = { type = "int", min = 1, max = 4, default = 1 }
 ph       = { type = "int", min = 0, max = 6, default = 0 }      # ph < kh (pad_ok)
 pw       = { type = "int", min = 0, max = 6, default = 0 }      # pw < kw
 act      = { type = "int", choices = [0, 1, 2], default = 0 }  # 0 none, 1 relu, 2 silu (swish)
+x_p64    = { type = "int", choices = [0], default = 0 }        # x one pixel a row (routing: P64 is dwconv2d_tm_c64's)
+y_p64    = { type = "int", choices = [0], default = 0 }        # y one pixel a row
 
 [derived]
 ct      = "ceil(channels / 128)"

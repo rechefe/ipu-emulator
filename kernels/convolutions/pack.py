@@ -39,6 +39,21 @@ each filter's weights and bias into 28-channel super-blocks
 row). The stride-2 depthwise kernels' outputs are ``chunk_interleaved``
 (``ipu_kernels.pack``), but ``depthwise_conv_stride2_16``'s, two 8x8 channels a
 row (``channel_pairs``).
+
+The token-major kernels' P64 (``conv2d_tm_c64``, ``conv2d_tm_c64b``,
+``conv2d_tm_c3``, ``conv1x1_tm_c64``, ``dwconv2d_tm_c64``, ``conv2d_tm_agg``)
+is one transform, :class:`Pixels64`, with its variants as parameters: a
+pixel-major image ``[h, w, c]`` with ``c <= 64`` two horizontally adjacent
+pixels a row, row ``h * w2 + w // 2``, lanes ``64 (w % 2) + ch``, ``w2 =
+ceil(w / 2)``; an odd width leaves each image row's last upper half a pad
+pixel. A wider image (``c > 64``), or a plan whose ``flag`` parameter is 0,
+is one pixel a row (conv2d_tm's layout).
+
+* ``pixels64``: the pad pixel zero (x, r and y of the P64 kernels).
+* ``pixels64_pad_junk``: the pad pixel ``PAD_JUNK``, what an upstream kernel
+  may leave there (``dwconv2d_tm_c64``, which must never weight it).
+* ``pixels_y_p64``: P64 only when the plan's ``y_p64`` is set
+  (``conv2d_tm_agg``'s r and y).
 """
 
 from __future__ import annotations
@@ -457,3 +472,58 @@ fpb28_filters = Fpb28Filters()
 pass0_bias = Pass0Bias()
 depthwise_filters = DepthwiseFilters()
 channel_pairs = ChannelPairs()
+
+
+#: The value ``pixels64_pad_junk`` writes into an odd width's pad pixel.
+PAD_JUNK = 3.0
+HALF = LANES // 2
+
+
+class Pixels64:
+    """``[h, w, c]``: two pixels a row (P64) when ``c <= 64``, else one.
+
+    Args:
+        pad: The value of an odd width's pad pixel.
+        flag: A plan parameter that must also be set for P64 (None: always).
+    """
+
+    def __init__(self, pad: float = 0.0, flag: str | None = None) -> None:
+        self.pad = pad
+        self.flag = flag
+
+    def _p64(self, c: int, plan: CasePlan | None) -> bool:
+        if c > HALF:
+            return False
+        return self.flag is None or bool(plan is not None and plan.params[self.flag])
+
+    def rows(self, shape: tuple[int, ...], plan: CasePlan | None = None) -> int:
+        """``h * ceil(w / 2)`` rows in P64, else ``h * w``."""
+        h, w, c = (int(n) for n in shape)
+        return h * ((w + 1) // 2) if self._p64(c, plan) else h * w
+
+    def to_rows(self, a: Array, plan: CasePlan | None = None) -> Array:
+        """``a`` as rows, zero past ``c`` (the pad pixel ``pad``)."""
+        a = np.asarray(a, dtype=np.float64)
+        h, w, c = a.shape
+        if not self._p64(c, plan):
+            out = np.zeros((h * w, LANES))
+            out[:, :c] = a.reshape(h * w, c)
+            return out
+        out = np.zeros((h, 2 * ((w + 1) // 2), HALF))
+        out[:, :w, :c] = a
+        if w % 2 and self.pad:
+            out[:, w, :] = self.pad
+        return out.reshape(-1, LANES)
+
+    def from_rows(self, r: Array, plan: CasePlan | None, shape: tuple[int, ...]) -> Array:
+        """The ``shape`` image ``r`` holds."""
+        h, w, c = (int(n) for n in shape)
+        r = np.asarray(r)
+        if not self._p64(c, plan):
+            return r[: h * w, :c].reshape(h, w, c)
+        return r.reshape(h, -1, HALF)[:, :w, :c]
+
+
+pixels64 = Pixels64()
+pixels64_pad_junk = Pixels64(pad=PAD_JUNK)
+pixels_y_p64 = Pixels64(flag="y_p64")

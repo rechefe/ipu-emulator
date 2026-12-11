@@ -1,6 +1,6 @@
-"""conv2d_tm_c64b's layouts, loaded by path: ``pixels64`` (x, r, y: conv2d_tm_c64's
-P64, the same object, so the two kernels chain) and the 2x2-block weight
-rows (``conv2d_tm_c64b_weights``).
+"""conv2d_tm_c64b's 2x2-block weight rows (``conv2d_tm_c64b_weights``), loaded
+by path. x, r and y are the family's ``pixels64`` (``kernels/convolutions/pack.py``),
+conv2d_tm_c64's P64, so the two kernels chain.
 
 ``wb`` is conv2d_tm's logical tensor ``[cout, cin * 9 + 1]`` (torch's weight
 flattened, the bias last), stored as::
@@ -17,8 +17,6 @@ zero past cin and cout.
 
 from __future__ import annotations
 
-import importlib.util
-from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -29,15 +27,6 @@ MACS = 1280
 ROWS = MACS + 2
 
 Array = Any
-
-_SPEC = importlib.util.spec_from_file_location(
-    "conv2d_tm_c64_pack_for_c64b",
-    Path(__file__).resolve().parent.parent / "conv2d_tm_c64" / "pack.py",
-)
-_C64 = importlib.util.module_from_spec(_SPEC)
-_SPEC.loader.exec_module(_C64)
-
-pixels64 = _C64.pixels64
 
 A, B, D, E = (0, 0), (0, 1), (1, 0), (1, 1)  # the block's pixels (row, column)
 

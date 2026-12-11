@@ -1,12 +1,12 @@
-"""conv2d_tm_agg's layouts, loaded by path: the weight rows
-(``conv2d_tm_agg_weights``) and y / r (``pixels``: one pixel a row, or P64
-when ``p64``).
+"""conv2d_tm_agg's weight rows (``conv2d_tm_agg_weights``), loaded by path. y and
+r are the family's ``pixels_y_p64`` (``kernels/convolutions/pack.py``): one
+pixel a row, or P64 when ``y_p64``.
 
 ``wb`` is conv2d_tm's logical tensor ``[cout, cin * kh * kw + 1]`` (torch's
 weight flattened, the bias last). Stored one row per MAC word, the input
 channels in the lanes (the dot orientation)::
 
-    row 0                                  lane o = b[o] (p64: and lane 64 + o)
+    row 0                                  lane o = b[o] (y_p64: and lane 64 + o)
     row 1 + ((dh * kw + dw) * ct + t) * r + o   lane i = w[o, 128 t + i, dh, dw]
 
 ``ct = ceil(cin / 128)``, ``r = cout``, zero past cin. A pixel's taps in
@@ -32,7 +32,7 @@ def _tiles(n: int) -> int:
 
 def _geometry(plan: Any) -> tuple[int, int, int, int]:
     p = plan.params
-    return int(p["cin"]), int(p["kh"]), int(p["kw"]), int(p["p64"])
+    return int(p["cin"]), int(p["kh"]), int(p["kw"]), int(p["y_p64"])
 
 
 class Conv2dTmAggWeights:
@@ -43,7 +43,7 @@ class Conv2dTmAggWeights:
         return 1 + kh * kw * _tiles(cin) * int(shape[0])
 
     def to_rows(self, a: Array, plan: Any) -> Array:
-        cin, kh, kw, p64 = _geometry(plan)
+        cin, kh, kw, y_p64 = _geometry(plan)
         a = np.asarray(a, dtype=np.float64)
         cout, ct = a.shape[0], _tiles(cin)
         w = np.zeros((cout, ct * LANES, kh, kw))
@@ -52,7 +52,7 @@ class Conv2dTmAggWeights:
         taps = w.reshape(cout, ct, LANES, kh, kw).transpose(3, 4, 1, 0, 2).reshape(-1, LANES)
         bias = np.zeros((1, LANES))
         bias[0, :cout] = a[:, -1]
-        if p64:
+        if y_p64:
             bias[0, HALF : HALF + cout] = a[:, -1]
         return np.concatenate([bias, taps])
 
@@ -65,32 +65,4 @@ class Conv2dTmAggWeights:
         return np.concatenate([w.reshape(cout, -1), rows[0, :cout, None]], axis=1)
 
 
-class Pixels:
-    """``[h, w, c]``: one pixel a row (lanes past c zero), or P64 (two pixels
-    a row, lanes 64 (w % 2) + o) when the plan's ``p64`` is set."""
-
-    def rows(self, shape: tuple[int, ...], plan: Any) -> int:
-        h, w, _ = (int(n) for n in shape)
-        return h * ((w + 1) // 2) if plan.params["p64"] else h * w
-
-    def to_rows(self, a: Array, plan: Any) -> Array:
-        a = np.asarray(a, dtype=np.float64)
-        h, w, c = a.shape
-        if plan.params["p64"]:
-            out = np.zeros((h, 2 * ((w + 1) // 2), HALF))
-            out[:, :w, :c] = a
-            return out.reshape(-1, LANES)
-        out = np.zeros((h * w, LANES))
-        out[:, :c] = a.reshape(h * w, c)
-        return out
-
-    def from_rows(self, r: Array, plan: Any, shape: tuple[int, ...]) -> Array:
-        h, w, c = (int(n) for n in shape)
-        r = np.asarray(r)
-        if plan.params["p64"]:
-            return r.reshape(h, -1, HALF)[:, :w, :c]
-        return r[: h * w, :c].reshape(h, w, c)
-
-
 conv2d_tm_agg_weights = Conv2dTmAggWeights()
-pixels = Pixels()

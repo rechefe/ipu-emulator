@@ -10,7 +10,9 @@
 op = "conv2d"
 formats = ["fp32"]
 tables = "tables.py:tables"              # the pair walk's speculative x rows
-cost = "2 * min(1, max(0, cycles - old + 1)) - 1"   # -1 exactly where it beats conv2d_tm (test_conv1x1_tm_c64), else +1
+# No cost: its y is P64 (y_p64 = 1, required in a query), so routing never
+# weighs it against conv2d_tm (y one pixel a row); cycles / old below are the
+# two counts a caller choosing the layout compares (test_conv1x1_tm_c64).
 
 [params]
 cin      = { type = "int", min = 65, max = 4096 }  # cin <= 64: conv2d_tm_c64 (P64 in)
@@ -25,6 +27,8 @@ ph       = { type = "int", min = 0, max = 0, default = 0 }
 pw       = { type = "int", min = 0, max = 0, default = 0 }
 act      = { type = "int", choices = [0, 1, 2], default = 0 }  # 0 none, 1 relu, 2 silu
 residual = { type = "bool", choices = [false], default = false }  # conv2d_tm has the residual
+x_p64    = { type = "int", choices = [0], default = 0 }        # x one pixel a row (conv2d_tm's)
+y_p64    = { type = "int", choices = [1], default = 1, query_required = true }   # y P64: a query must ask for it
 
 [derived]
 ct      = "ceil(cin / 128)"                                  # x rows a pixel
