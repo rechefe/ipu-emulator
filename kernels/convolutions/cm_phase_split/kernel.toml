@@ -1,0 +1,95 @@
+# cm_phase_split: a cm plane (pad 1) -> its four 2x2 phase planes, FP32:
+# X_ab[c, io, jo] = x[c, 2 io + a, 2 jo + b], stored as conv2d_cm_s2's x rows
+# (4 lead rows, phases 00, 01, 10, 11, each a cm plane of pitch wo + 1, pad 1,
+# ring zero). It feeds conv2d_cm_s2 from a C2f block's (or a stem's) cm
+# output. Two passes (cm_phase_split.asm): ACC.STRIDE decimation of the whole
+# stream into both parities, then masked MULT windows that re-pitch the rows.
+# The 4 lead rows of y are never written (pass 2's first store is row 4):
+# conv2d_cm_s2 reads them only in masked-off lanes (its LAYOUT), so they may
+# hold anything. The golden is the tensor itself (reference.py): only the
+# stored layout changes, and test_rows_are_conv2d_cm_s2_x_rows checks every
+# row from 4 on bit-equal to conv2d_cm_s2's own x pack.
+[kernel]
+op = "cm_phase_split"
+formats = ["fp32"]
+
+[params]
+channels = { type = "int", min = 1, max = 4096 }
+h        = { type = "int", min = 2, max = 1024 }    # even
+w        = { type = "int", min = 126, max = 514 }   # even; 64 <= wo + 1 <= 258
+
+[derived]
+pitch = "w + 1"
+nb    = "ceil(((h + 2) * (w + 1) + 1) / 128)"
+ho    = "h / 2"
+wo    = "w / 2"
+nbq   = "ceil(((h / 2 + 2) * (w / 2 + 1) + 1) / 128)"
+nz    = "ceil(channels * ceil(((h + 2) * (w + 1) + 1) / 128) / 2)"
+zr    = "4 * ceil((ceil(channels * ceil(((h + 2) * (w + 1) + 1) / 128) / 2) + 16) / 4)"   # rows a Z half
+dq    = "ceil((w / 2 + 1) / 128)"
+q1    = "ceil((w / 2 + 1) / 128) - 1"
+nbr   = "ceil((ceil(((h + 2) * (w + 1) + 1) / 128) + 1) / 2) - 1"
+c00   = "halves(4 - dq, 128 * dq - w / 2 - 1)"
+c01   = "halves(128 * (4 - dq), w / 2 + 1)"
+cq    = "halves(q1, w / 2 - 128 * q1)"
+cq2   = "halves(128 * q1, w / 2)"
+cnb   = "halves(nbr, 64 * (nb - 2 * nbr))"
+cnb2  = "halves(128 * (nbr - 4 * (ceil((nbr + 1) / 4) - 1)), channels)"
+cnz   = "halves(nbq, 3 + nz)"
+cm    = "halves(zr, min(1, max(0, 127 - w / 2)))"   # S = 2 + (wo + 1 < 128)
+fits  = "1 / (1 + max(0, 2 * zr - 65535) + max(0, 4 + nz + 4 - 65535))"
+
+[inputs.x]
+shape = ["channels", "h", "w"]
+pack = "cm_plane"                        # pack.py: dwconv2d_cm's cm plane at pad 1
+
+[outputs.y]
+shape = ["channels", "h", "w"]
+pack = "phase_split"                     # pack.py: conv2d_cm_s2's x rows
+
+[scratch.z]                              # Z0 (even elements) rows 0 .. zr - 1, Z1 (odd) rows zr ..
+shape = ["2 * zr", 128]
+
+[scratch.m]                              # R_MASK: slots 0..2 the rows of y block B, slot 7 every lane
+shape = ["nbq", 128]
+bytes = "pack.py:mask_bits"
+
+[abi]
+x    = "CR2"
+y    = "CR3"
+z    = "CR4"
+m    = "CR5"
+c00  = "CR6"
+c01  = "CR7"
+cq   = "CR8"
+cq2  = "CR9"
+cnb  = "CR10"
+cnb2 = "CR11"
+cnz  = "CR12"
+cm   = "CR13"
+
+[golden]
+reference = "reference.py:reference"
+tolerance = { fp32 = "EXACT" }           # every element moved through x 1.0 (+ exact zeros)
+
+[cases.default]                          # S 3 (wo + 1 < 128), odd nb
+channels = 3
+h = 6
+w = 160
+
+[cases.wide]                             # S 2 (the YOLOv8n 16 -> 32 pitch 161), lane carries
+channels = 2
+h = 4
+w = 320
+
+[cases.edges]                            # wo + 1 = 64 / 128 / 258
+channels = 1
+h = 4
+w = [126, 254, 514]
+
+[benchmark]
+per = "h"
+points = [
+    { channels = 16, h = 320, w = 320 },  # YOLOv8n stem -> 16 -> 32
+    { channels = 32, h = 160, w = 160 },  # YOLOv8n C2f(32) -> 32 -> 64
+]

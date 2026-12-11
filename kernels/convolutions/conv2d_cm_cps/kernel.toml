@@ -1,0 +1,106 @@
+# conv2d_cm_cps: channel-major stride-1 3x3 'same' Conv2d (padding 1) on
+# column-phase-split cm planes, FP32: y[o, i, j] = act(b[o] + SUM_{c, dh, dw}
+# w[o, c, dh, dw] x[c, i + dh - 1, j + dw - 1]), act none or ReLU. A [c, h, w]
+# image [c, h, 2 w] is held as 2 c pwconv2d_cm cm planes of [h, w] at pad 1:
+# the even columns (phase 0) of every channel, then the odd ones. That
+# is cm_tm_convert_bf's to_cm of a P64 tm image read as 2c channels (P64's
+# lanes 64 p + c = pixel 2 m + p), and its cm -> tm of 2c channels back is
+# conv2d_tm's one pixel a row. A ResNet-50 layer1 (64 channels at a width
+# 2 x 100, w = 100) stays cm between the stem pool and layer2: the 1x1 convs are
+# pwconv2d_cm calls per phase, the 3x3s this kernel (pitch w + 1 <= 127).
+# One binary for every shape and activation (conv2d_cm_cps.asm).
+[kernel]
+op = "conv2d_cm_cps"
+formats = ["fp32"]
+tables = "tables.py:tables"
+
+[params]
+cin  = { type = "int", min = 1, max = 4096 }
+cout = { type = "int", min = 1, max = 4096 }
+h    = { type = "int", min = 1, max = 1024 }
+w    = { type = "int", min = 1, max = 126 }       # columns a phase (the image is 2 w wide); pitch P = w + 1 <= 127
+pad  = { type = "int", choices = [1], default = 1 }   # the planes' ring (pack.py's geometry reads it)
+act  = { type = "int", choices = [0, 1], default = 1 }   # identity, relu
+
+[derived]
+pp     = "w + 1"                             # pitch P
+nb     = "ceil(((h + 2) * (w + 1) + 1) / 128)"   # rows a (channel, phase) plane
+nch    = "ceil(cin / 28)"                         # weight chunks (28 channels: R0 | R1)
+first  = "cin - 28 * (ceil(cin / 28) - 1)"
+xn     = "cin * ceil(((h + 2) * (w + 1) + 1) / 128)"   # rows a phase of x
+taps   = "halves(w + 1, 511)"                # LOW: P; HIGH: 511
+nbs    = "halves(ceil(((h + 2) * (w + 1) + 1) / 128), 251)"   # LOW: nb; HIGH: the chunk's loop bound
+chs    = "halves(2 * ceil(cin / 28), 2 * ceil(cin / 28) - 1)"
+wia    = "halves(252 - 9 * (cin - 28 * (ceil(cin / 28) - 1)), act)"   # chunk 0's first weight index (the bias lane); act
+yns    = "halves(cout * ceil(((h + 2) * (w + 1) + 1) / 128), 2 * cout * ceil(((h + 2) * (w + 1) + 1) / 128))"   # LOW: phase 0's y rows; HIGH: y's
+bases  = "halves((cin * ceil(((h + 2) * (w + 1) + 1) / 128) - ceil(((h + 2) * (w + 1) + 1) / 128) - 1 + 65536) % 65536, (65535 - ceil(((h + 2) * (w + 1) + 1) / 128)) % 65536)"   # LOW: X - nb - 1; HIGH: -nb - 1
+# every row index fits an LR (x read nb + 1 rows past its end)
+fits   = "1 / (1 + max(0, (2 * cin + 1) * ceil(((h + 2) * (w + 1) + 1) / 128) + 1 - 32767) + max(0, 2 * cout * ceil(((h + 2) * (w + 1) + 1) / 128) - 32767) + max(0, 4 * cout * ceil(cin / 28) + 1 - 32767))"
+
+[inputs.x]
+shape = ["2 * cin", "h", "w"]            # [p cin + c, i, m] = image[c, i, 2 m + p] (pack.py split)
+pack = "cm_plane"                        # pwconv2d_cm's / cm_tm_convert_bf's cm plane, pad 1
+
+[inputs.wb]
+shape = ["cout", "cin * 9 + 1"]          # torch's weight flattened, then the bias
+pack = "cps_weights"                     # pack.py: 2 rows a (phase, o, chunk)
+
+[outputs.y]
+shape = ["2 * cout", "h", "w"]           # x's layout: [p cout + o, i, m]
+pack = "cm_plane"                        # the pad rings are stored zero (test_conv2d_cm_cps)
+
+[scratch.m]                              # R_MASK slot 0 of each block (both phases); row nb = row 0
+shape = ["nb + 1", 128]
+bytes = "pack.py:mask_bits"
+
+[abi]
+x     = "CR2"
+wb    = "CR3"
+y     = "CR4"
+m     = "CR5"
+taps  = "CR6"
+nbs   = "CR7"
+chs   = "CR8"
+wia   = "CR9"
+yns   = "CR10"
+bases = "CR11"
+
+[golden]
+reference = "reference.py:reference"
+tolerance = { fp32 = "FP32_LONG" }       # up to 9 cin + 1 fp32 ACC.ADD terms a lane
+
+[cases.default]                          # two weight chunks, a few blocks a plane, ReLU
+cin = 30
+cout = 3
+h = 6
+w = 13
+generator = "gen.py:fan_in"
+
+[cases.wide]                             # P 127 (the widest window), act 0
+cin = 3
+cout = 2
+h = 3
+w = 126
+act = 0
+generator = "gen.py:fan_in"
+
+[cases.chunks]                           # three chunks (28 + 28 + 1)
+cin = 57
+cout = 2
+h = 2
+w = 20
+generator = "gen.py:fan_in"
+
+[cases.small]                            # one block, one channel; 1-row and 2-wide images
+cin = [1, 28]
+cout = 1
+h = [1, 4]
+w = [1, 2]
+generator = "gen.py:fan_in"
+
+[cases.resnet]                           # a ResNet-50 layer1 3x3 (64 -> 64, ReLU) on a small image
+cin = 64
+cout = 4
+h = 5
+w = 9
+generator = "gen.py:fan_in"
