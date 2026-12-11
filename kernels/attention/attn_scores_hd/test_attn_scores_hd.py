@@ -5,6 +5,7 @@ formula in torch."""
 from __future__ import annotations
 
 import math
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -12,11 +13,13 @@ import torch
 
 from ipu_harness.assembly import AssemblyCache, assemble
 from ipu_harness.chain import Chain
+from ipu_harness.manifest import load_manifest
 from ipu_harness.params import plan_case
 from ipu_isa.formats import ElementFormat
 
 FP32 = ElementFormat.FP32
 LANES = 128
+_SOFTMAX = Path(__file__).resolve().parent.parent / "attn_softmax_tm"  # BUILD: uses
 
 
 def expected_cycles(  # noqa: PLR0913 -- one argument per shape parameter
@@ -118,7 +121,7 @@ def test_softcap_is_gemma2s(kernel):
     assert scores.result.passed, scores.result.describe()
     exp2_scale = float(np.float32(cap * math.log2(math.e)))
     soft = chain.run(
-        "attn_softmax_tm",
+        load_manifest(_SOFTMAX),
         {"heads": heads, "lq": lq, "lk": lk, "exp2_scale": exp2_scale},
         {"s": scores.resident["s"]},
         check=True,
