@@ -86,7 +86,7 @@ Per-layer map:
 
 | Layer | Kernel | Note |
 |---|---|---|
-| SigLIP patch embedding | `gemm_tm`, bias | host im2col of the 16 x 16 patches: Conv2d 16 stride 16 is a 1024 x 768 GEMM |
+| SigLIP patch embedding | `gemm_tm`, bias, seed | host im2col of the 16 x 16 patches: Conv2d 16 stride 16 is a 1024 x 768 GEMM; the learned position embedding rides in as the seed (`has_residual`, seed = `pos_emb` + bias): 6,144 cycles a camera, no extra call |
 | SigLIP LayerNorms | `layernorm_rows` | features 768 |
 | SigLIP q, k, v | `gemm_tm`, bias; q token-major, k and v `cm_out` | SigLIP has no RoPE, so K needs no rotation |
 | SigLIP attention | `attn_scores_tm` (`masked = false`), `attn_softmax_tm`, `attn_v_tm` | plain MHA, 12 heads, 1024 keys |

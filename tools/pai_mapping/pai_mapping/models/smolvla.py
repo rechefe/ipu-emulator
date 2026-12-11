@@ -37,7 +37,8 @@ _BR = dict(has_bias=True, has_residual=True)
 def _siglip(m: Model) -> None:
     t, w, n = 1024, 768, 12 * 3
     m.at("SigLIP (3 cameras)")
-    m.gemm("patch embed (im2col on host) 768->768 +b", (t, w, w), 3, has_bias=True)
+    # the learned position embedding rides in as the seed: pos_emb + b (has_residual)
+    m.gemm("patch embed (im2col on host) 768->768 +b +pos_emb", (t, w, w), 3, **_BR)
     m.ln("LayerNorm 1", n, t, w)
     m.gemm("q_proj 768->768 +b", (t, w, w), n, has_bias=True)
     for nm in ("k_proj (bias folded), K^T", "v_proj (bias folded), V^T"):

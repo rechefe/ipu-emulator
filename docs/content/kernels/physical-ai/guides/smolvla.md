@@ -222,7 +222,7 @@ call group, then a total. A few real lines (`Util` is SOL over cycles):
 | SigLIP (3 cameras) | fc1 768->3072 +b, gelu_tanh | gemm_tm | 36 | 19,048,459 | 685,744,524 | 99% |
 | Expert, 10 steps x 16 la | scores self 15/5, 50x291, causal + prefix | attn_scores_tm | 80 | 146,769 | 11,741,520 | 74% |
 
-3,299,133,166 cycles = 3,299.1 M, 0.30 runs/s at 1 GHz, SOL 3,240,090,632 cycles, utilization 98.2% (414.73 GMAC)
+3,299,151,598 cycles = 3,299.2 M, 0.30 runs/s at 1 GHz, SOL 3,240,090,632 cycles, utilization 98.2% (414.73 GMAC)
 ```
 
 To add a model, copy the shape of `smolvla.py`: a module with `ID`, `TITLE`,
