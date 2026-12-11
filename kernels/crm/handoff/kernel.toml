@@ -1,0 +1,69 @@
+# handoff: two consecutive kernels, mid = x * s then y = relu(mid * u), where
+# the first kernel's output table mid is the second's input, read in place
+# (issue #327). Every table of the default case is 16512 rows, larger than the
+# hardware's 16384-row XMEM, so the Cache Unit must write mid's pages back in
+# stage 1 and bring them in again in stage 2. The emulator's NX8 reaches only
+# 16384 rows, so that case runs in FP32 (a row is 128 elements in both
+# modes); the fits case runs the same programs in E4 inside XMEM.
+[kernel]
+op = "crm_handoff"
+formats = ["fp32", "e4"]
+asm = "produce.asm"                               # the first stage's; stages.py runs both
+stages = "stages.py:run"
+
+[params]
+rows = { type = "int", min = 1, unit = "rows" }  # rows of x, mid and y
+s    = { type = "float" }                         # stage 1's MULT constant
+u    = { type = "float" }                         # stage 2's MULT constant
+
+[derived]
+qf = "case_qf"                                    # the MULT's and the store's QF half
+
+[inputs.x]
+shape = ["rows", 128]
+range = { nx8 = [-4, 4] }
+
+[outputs.mid]                                     # stage 1's output, stage 2's input
+shape = ["rows", 128]
+
+[outputs.y]
+shape = ["rows", 128]
+
+[abi]
+x    = "CR2"
+mid  = "CR3"
+y    = "CR4"
+rows = "CR5"
+s    = "CR6"
+u    = "CR7"
+qf   = "CR14"                                     # read as CR14.L
+
+# Each stage reads its input once and writes its output once, in rising row
+# order; mid is a table of both.
+[tables.stage1]
+x = {}
+mid = {}
+
+[tables.stage2]
+mid = {}
+y = {}
+
+[golden]
+# Integer data (../gen.py) and constants NX8 holds exactly: every value is
+# exact, so both outputs match the reference bit for bit.
+reference = "reference.py:reference"
+tolerance = { fp32 = "EXACT", nx8 = "EXACT" }
+
+[cases.default]                                   # 16512 rows: larger than XMEM
+rows = 16512
+s = 2.0
+u = -0.5
+formats = ["fp32"]
+generator = "../gen.py:small_integers"
+
+[cases.fits]                                      # 1024 rows: one bank, in E4
+rows = 1024
+s = 2.0
+u = -0.5
+formats = ["e4"]
+generator = "../gen.py:small_integers"
