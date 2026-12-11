@@ -1,5 +1,5 @@
 {#- ==========================================================================
-    attn_scores_hd.asm -- token-major attention scores for any even head_dim D (16..256), keys in the lanes: S[h, i, keys] = SUM_c Q[i, D h + c] * K^T[(D g + c), keys] + M[i, keys], g = h // group, optional tanh softcap, FP32.
+    attn_scores_hd.asm -- token-major attention scores for head_dim D in {16, 32, 48, 64, 72, 96, 128, 256}, keys in the lanes: S[h, i, keys] = SUM_c Q[i, D h + c] * K^T[(D g + c), keys] + M[i, keys], g = h // group, optional tanh softcap, FP32.
 
     The general-head_dim twin of attn_scores_tm (which stays the D = 64
     head-pair kernel of SmolVLA). One binary for every shape, MHA / GQA /
@@ -15,10 +15,11 @@
     - s ["heads * np * T * 2", 128] attn_scores_tm's pair-interleaved rows:
       ((h np + p) T + kt) 2 + m for query 2 p + m; phantom query of an odd
       lq = 0. attn_softmax_tm reads it unchanged.
-    - softcap (Gemma-2): softcap_inv = 1 / cap (0.0 = off). Then s = tanh(q
-      k / cap) [+ m / cap]; attn_softmax_tm's exp2_scale must carry cap *
-      scale * log2(e), so softmax sees cap tanh(qk / cap) + m (mask added
-      after the cap, as Gemma-2 does).
+    - softcap (Gemma-2: w = cap tanh(scale q k / cap)): softcap_inv = scale
+      / cap (0.0 = off). Then s = tanh(q k scale / cap) [+ m scale / cap];
+      attn_softmax_tm's exp2_scale = cap log2(e), so the softmax sees
+      cap tanh(scale q k / cap) + m scale (mask added after the cap, as
+      Gemma-2 does; m scale is still -1e30-sized).
 
     Program. Loop nest head > token > kt > c. Per (head, token) the two Q
     row tiles holding the head (j0 = D h // 128 and j0 + 1) go to R0 / R1 (2
@@ -26,8 +27,8 @@
     element off + c of R0|R1, off = D h - 128 j0. One output row = D MAC
     words (K^T rows T apart through R_CYCLIC slots 0 / 128, c loop unrolled
     by 2) [+ 1 mask seed word], the last word stores. Softcap: a pre-pass
-    writes qs = q / cap (one word a Q row) and the rows store tanh; with a
-    mask, a post-pass adds m / cap (2 words a score row).
+    writes qs = q softcap_inv (one word a Q row) and the rows store tanh; with a
+    mask, a post-pass adds m softcap_inv (2 words a score row).
 
     Cycles (pinned by test_attn_scores_hd.py) ~ heads lq (2 + T (D +
     masked)) + lq tq (softcap) + per head ~12. Floor: D MACs per (unit,
@@ -132,7 +133,7 @@
     ADD {{ skt }} {{ sun }} {{ TS }} ; SET {{ pos }} CR0 ; SET {{ off }} CR0 ;;
     SUB {{ op }} {{ ZERO }} CR1 ; SUB {{ qp }} {{ ZERO }} {{ TQM1 }} ; ADD {{ sun }} {{ sun }} {{ DTS }} ;
     BZ {{ SCI }} head_start ;;
-# softcap pre-pass: qs = q / cap, one word a Q row (ti = row, mp = store row).
+# softcap pre-pass: qs = q * softcap_inv, one word a Q row (ti = row, mp = store row).
     SET {{ ti }} CR0 ; SUB {{ mp }} {{ ZERO }} CR1 ; SET {{ kt }} {{ cr.qrew }} ;
     LD.MULT.CYCLIC {{ ti }} {{ cr.q }} {{ ZERO }} ;;
     DEC {{ kt }} 1 ;;
@@ -178,7 +179,7 @@ tile_step:
 heads_left:
     BLT.S {{ op }} {{ cr.slast }} head_start ;;
 
-# -- softcap with a mask: s += m / cap, 2 words a score row. Rows (h, p, kt, m)
+# -- softcap with a mask: s += m * softcap_inv, 2 words a score row. Rows (h, p, kt, m)
 # read mask rows (2 p + m) Ts + kt: two pointers Ts apart (ti for m = 0, mp for 1).
     BZ {{ SCI }} done ;;
     BZ {{ MSKD }} done ;;

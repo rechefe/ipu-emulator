@@ -8,7 +8,11 @@ def reference(
 ) -> dict[str, torch.Tensor]:
     """``s[h, i, s] = SUM_c q[i, D h + c] k[D g + c, s]`` (g = h // group), then with
     softcap_inv > 0 ``tanh(s * softcap_inv)``, then ``+ m * (softcap_inv or 1)``;
-    in the pair-interleaved rows (attn_scores_tm/gen.py), phantom query 0."""
+    in the pair-interleaved rows (attn_scores_tm/gen.py), phantom query 0.
+
+    Softcap: softcap_inv = scale / cap, so that attn_softmax_tm with exp2_scale
+    = cap log2(e) gives Gemma-2's ``softmax(cap tanh(scale q k / cap) + m scale)``
+    (test_attn_scores_hd.py checks that against torch)."""
     heads, kv, d, lq, lk = p["heads"], p["kv_heads"], p["head_dim"], p["lq"], p["lk"]
     sci = p["softcap_inv"]
     t, npairs = -(-lk // LANES), -(-lq // 2)

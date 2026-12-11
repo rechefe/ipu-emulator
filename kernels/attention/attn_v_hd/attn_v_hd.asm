@@ -1,5 +1,5 @@
 {#- ==========================================================================
-    attn_v_hd.asm -- token-major attention output for any even head_dim D (16..256): O[i, D h + c] = rv[h, i] * SUM_keys e[h, i, keys] * V^T[(D g + c), keys], lane dot products, FP32.
+    attn_v_hd.asm -- token-major attention output for head_dim D in {16, 32, 48, 64, 72, 96, 128, 256}: O[i, D h + c] = rv[h, i] * SUM_keys e[h, i, keys] * V^T[(D g + c), keys], lane dot products, FP32.
 
     The general-head_dim twin of attn_v_tm (the D = 64 query-pair kernel of
     SmolVLA), after attn_softmax_tm. MHA / GQA / MQA, one binary: every count

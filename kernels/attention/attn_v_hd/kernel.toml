@@ -1,4 +1,4 @@
-# attn_v_hd: token-major attention output for any head_dim (16, 32, 48, 64, 72, 96,
+# attn_v_hd: token-major attention output for head_dim in (16, 32, 48, 64, 72, 96,
 # 128, 256), FP32: o[i, D h + c] = rv[h, i] SUM_s e[h, i, s] v^T[(D g + c), s],
 # e and rv from attn_softmax_tm, V^T channel-major (gemm_tm cm_out), O
 # token-major with heads at stride D. MHA / GQA / MQA, one binary

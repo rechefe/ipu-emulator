@@ -1,5 +1,5 @@
 # attn_decode_hd: one-query (decode) attention over a K/V cache, all heads,
-# any head_dim (16, 32, 48, 64, 72, 96, 128, 256), FP32: scores, softmax (scale
+# head_dim in (16, 32, 48, 64, 72, 96, 128, 256), FP32: scores, softmax (scale
 # folded into exp2) and P V in one call. K^T / V^T channel-major (gemm_tm
 # cm_out / cm_row's cache, capacity kv_tiles), q and o token-major. MHA /
 # GQA / MQA, one binary (attn_decode_hd.asm). Replaces attn_scores_hd +

@@ -1,6 +1,7 @@
-# attn_scores_hd: token-major attention scores for any head_dim (16, 32, 48,
+# attn_scores_hd: token-major attention scores for head_dim in (16, 32, 48,
 # 64, 72, 96, 128, 256), keys in the lanes, FP32: s[h, i, keys] = q_h . k^T_g (+ m), or
-# tanh(q_h . k^T_g / cap) (+ m / cap) with a softcap. MHA / GQA / MQA. One
+# tanh(q_h . k^T_g scale / cap) (+ m scale / cap) with a softcap (Gemma-2's
+# cap tanh(scale q k / cap) once the softmax multiplies by cap). MHA / GQA / MQA. One
 # binary for every shape and variant (attn_scores_hd.asm). attn_scores_tm is
 # the faster head-pair kernel for head_dim 64.
 [kernel]
@@ -16,7 +17,7 @@ lq          = { type = "int", min = 1, max = 2048 }
 lk          = { type = "int", min = 1, max = 8192 }
 q_tiles     = { type = "int", min = 0, max = 128, default = 0 }   # q row tiles a token (0: ceil(heads head_dim / 128))
 masked      = { type = "bool", default = true }
-softcap_inv = { type = "float", default = 0.0 }         # 1 / cap (Gemma-2: 0.02), 0 = no softcap
+softcap_inv = { type = "float", default = 0.0 }         # scale / cap (Gemma-2 9B: 1 / (16 * 50)), 0 = no softcap; attn_softmax_tm exp2_scale = cap log2(e)
 kv_tiles    = { type = "int", min = 0, max = 64, default = 0 }    # K^T / mask row tiles Ts (0: ceil(lk / 128)): a call over the first lk keys of a longer layout
 mask_kind   = { type = "str", choices = ["prefix", "self", "cross", "random", "causal", "prefix_lm"], default = "random" }   # generator only
 
@@ -49,7 +50,7 @@ when = "masked"
 [outputs.s]
 shape = ["heads * np * ktiles * 2", 128] # row ((h * np + p) * ktiles + kt) * 2 + m, query 2 p + m
 
-[scratch.qs]                             # q / cap (softcap only)
+[scratch.qs]                             # q * softcap_inv (softcap only)
 shape = ["lq", "128 * tq"]
 
 [scratch.no_mask]
@@ -133,13 +134,13 @@ lk = 300
 mask_kind = "causal"
 generator = "gen.py:qkm"
 
-[cases.softcap]                          # Gemma-2: cap 50, GQA 2, masked and not
+[cases.softcap]                          # Gemma-2: cap 50, scale 1 / 16 (query_pre_attn_scalar 256), GQA 2, masked and not
 heads = 4
 kv_heads = 2
 head_dim = 256
 lq = 3
 lk = 70
-softcap_inv = 0.019999999552965164   # fp32(1 / 50)
+softcap_inv = 0.0012499999720603228  # fp32(scale / cap) = fp32(1 / (16 * 50))
 masked = [true, false]
 mask_kind = "causal"
 generator = "gen.py:qkm"
@@ -171,7 +172,7 @@ head_dim = 64
 lq = 3
 lk = 140
 kv_tiles = 3
-softcap_inv = 0.019999999552965164
+softcap_inv = 0.0024999999441206455  # fp32(scale / cap) = fp32(1 / (8 * 50))
 mask_kind = "causal"
 generator = "gen.py:qkm"
 
