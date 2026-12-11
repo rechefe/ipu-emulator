@@ -4,6 +4,11 @@
 # ring zero). It feeds conv2d_cm_s2 from a C2f block's (or a stem's) cm
 # output. Two passes (cm_phase_split.asm): ACC.STRIDE decimation of the whole
 # stream into both parities, then masked MULT windows that re-pitch the rows.
+# The 4 lead rows of y are never written (pass 2's first store is row 4):
+# conv2d_cm_s2 reads them only in masked-off lanes (its LAYOUT), so they may
+# hold anything. The golden is the tensor itself (reference.py): only the
+# stored layout changes, and test_rows_are_conv2d_cm_s2_x_rows checks every
+# row from 4 on bit-equal to conv2d_cm_s2's own x pack.
 [kernel]
 op = "cm_phase_split"
 formats = ["fp32"]

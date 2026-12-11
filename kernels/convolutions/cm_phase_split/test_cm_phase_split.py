@@ -59,7 +59,7 @@ def test_rows_are_conv2d_cm_s2_x_rows(kernel, cases, run_case, name):
     want = PACK.phase_split.to_rows(x, plan).astype(np.float32)
     raw = np.frombuffer(result.raw_outputs["y"], dtype=np.float32)
     got = raw[: want.size].reshape(want.shape)
-    lead = 4  # never written; conv2d_cm_s2 reads them only in masked lanes
+    lead = 4  # never written (kernel.toml); conv2d_cm_s2 reads them only in masked lanes
     np.testing.assert_array_equal(got[lead:], want[lead:])
 
 
