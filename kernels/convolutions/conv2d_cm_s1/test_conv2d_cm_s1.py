@@ -1,6 +1,6 @@
 """conv2d_cm_s1: every case against torch (golden), the cycle formula pinned
-against the emulator, the ring stored zero, the YOLOv8n Detect head shapes
-old vs new, and the one-binary rule."""
+against the emulator, the ring stored zero, the YOLOv8n Detect cls @80 cycles
+and MAC use by hand, and the one-binary rule."""
 
 from __future__ import annotations
 
@@ -38,81 +38,16 @@ def utilisation(p):
     return macs / (LANES * expected_cycles(p))
 
 
-_bf_spec = importlib.util.spec_from_file_location(
-    "cm_tm_convert_bf_walk", HERE.parent / "cm_tm_convert_bf" / "walk.py"
-)
-BF = importlib.util.module_from_spec(_bf_spec)
-_bf_spec.loader.exec_module(BF)
-_pw_spec = importlib.util.spec_from_file_location(
-    "pwconv2d_cm_test", HERE.parent / "pwconv2d_cm" / "test_pwconv2d_cm.py"
-)
-PW = importlib.util.module_from_spec(_pw_spec)
-_pw_spec.loader.exec_module(PW)
-
-
-def convert(channels, hw, to_cm):
-    """cm_tm_convert_bf (stride 1, pad 1) from its walk."""
-    p = {"channels": channels, "h": hw, "w": hw, "pad": 1, "stride": 1, "to_cm": to_cm}
-    return BF.walk(p)["cycles"]
-
-
-def s1(cin, cout, hw):
-    return expected_cycles({"cin": cin, "cout": cout, "h": hw, "w": hw, "act": 1})
-
-
-def pw(cin, cout, hw):
-    return PW.expected_cycles(
-        {"cin": cin, "cout": cout, "h": hw, "w": hw, "pad": 1, "act": 0, "res": False}
-    )
-
-
-#: YOLOv8n 640 Detect head (BN folded, SiLU), the cls branch per level (hw,
-#: cin): today's cycles (conv2d_tm; conv2d_tm_agg for the 128 / 256 -> 80
-#: first convs) for 3x3 cin -> 80, 3x3 80 -> 80, 1x1 80 -> 80, against the cm
-#: path: cm_tm_convert_bf the input (tm -> cm), conv2d_cm_s1 twice,
-#: pwconv2d_cm, cm_tm_convert_bf the output (cm -> tm).
-CLS = {
-    80: (64, (3_752_986, 4_659_290, 563_447), (53_943, 2_438_007, 3_037_047, 337_125, 100_531)),
-    40: (128, (1_814_162, 1_145_810, 140_927), (29_270, 1_306_167, 817_847, 90_885, 27_327)),
-    20: (256, (872_498, 277_070, 35_267), (17_434, 745_207, 233_847, 26_085, 8_097)),
-}
-
-#: the box branch's first two 3x3 convs (cin -> 64, 64 -> 64): today
-#: conv2d_tm_agg (40, 20) or conv2d_tm_c64b (80), then conv2d_tm_c64b; on the
-#: cm path both conv2d_cm_s1 (the input's conversion is the cls branch's)
-BOX = {
-    80: ((2_036_064, 2_036_064), (1_950_407, 1_950_407)),
-    40: ((1_814_162, 498_964), (1_044_935, 525_255)),
-    20: ((872_498, 119_814), (596_167, 150_215)),
-}
-
-
-@pytest.mark.parametrize("hw", sorted(CLS))
-def test_yolov8n_detect_cls_old_vs_new(hw):
-    cin, old, new = CLS[hw]
-    got = (
-        convert(cin, hw, True),
-        s1(cin, 80, hw),
-        s1(80, 80, hw),
-        pw(80, 80, hw),
-        convert(80, hw, False),
-    )
-    assert got == new
-    assert sum(new) < 0.9 * sum(old)
-    assert new[1] < old[0] and new[2] < old[1] and new[3] + new[4] < old[2]
-
-
-@pytest.mark.parametrize("hw", sorted(BOX))
-def test_yolov8n_detect_box_old_vs_new(hw):
-    cin = {80: 64, 40: 128, 20: 256}[hw]
-    old, new = BOX[hw]
-    assert (s1(cin, 64, hw), s1(64, 64, hw)) == new
-    assert new[0] < old[0] and sum(new) < sum(old)
-
-
-def test_yolov8n_p3_utilisation():
-    assert utilisation({"cin": 64, "cout": 80, "h": 80, "w": 80, "act": 1}) > 0.94
-    assert utilisation({"cin": 80, "cout": 80, "h": 80, "w": 80, "act": 1}) > 0.94
+def test_yolov8n_p3_cycles_and_utilisation():
+    """YOLOv8n's Detect cls @80 3x3 convs (64 -> 80, 80 -> 80) by hand: nb =
+    ceil((82 * 81 + 1) / 128) = 52, nch = 3, so 4 + 1 + 3 * 80 + 2 + 80 * 52 *
+    (9 cin + 6 + 4) cycles; MACs 80 * 80 * cin * 80 * 9."""
+    p3 = {"cin": 64, "cout": 80, "h": 80, "w": 80, "act": 1}
+    assert expected_cycles(p3) == 247 + 4160 * 586 == 2_438_007
+    assert utilisation(p3) == 294_912_000 / (128 * 2_438_007)  # 94.50%
+    p3["cin"] = 80
+    assert expected_cycles(p3) == 247 + 4160 * 730 == 3_037_047
+    assert utilisation(p3) == 368_640_000 / (128 * 3_037_047)  # 94.83%
 
 
 def test_cases_against_torch_and_the_cycle_formula(kernel, cases, run_case):

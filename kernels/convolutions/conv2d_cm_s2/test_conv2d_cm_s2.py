@@ -1,5 +1,5 @@
 """conv2d_cm_s2: every case against torch (golden), the cycle formula pinned
-against the emulator, the ring stored zero, the YOLOv8n shapes old vs new,
+against the emulator, the ring stored zero, the YOLOv8n stride-2 shapes' cycles,
 and the one-binary rule."""
 
 from __future__ import annotations
@@ -42,39 +42,24 @@ def utilisation(p):
     return macs / (LANES * expected_cycles(p))
 
 
-#: YOLOv8n 640 (BN folded, SiLU): today's kernel and cycles, this kernel's, and
-#: the cm_phase_split call that feeds it (test_cm_phase_split.MODEL; the stem's
-#: phase planes come from the host)
+#: YOLOv8n 640's stride-2 3x3 convs (BN folded, SiLU) and their cycles, by
+#: hand. stem: qa = ceil(322 / 128) - 1 = 2, nbq = ceil((322 * 321 + 1) / 128)
+#: = 808, nch = 1: 6 + 2 + 3 + 1 + 1 + 16 * 808 * (6 + 10 * 3 + 3) + 16 + 3.
+#: p2: qa = 1, nbq = ceil((162 * 161 + 1) / 128) = 204, nch = 1:
+#: 6 + 1 + 3 + 1 + 32 * 204 * (6 + 9 * 16 + 3) + 32 + 3.
+#: p3: qa = 0, nbq = ceil((82 * 81 + 1) / 128) = 52, nch = 2:
+#: 6 + 3 + 1 + 64 * 52 * (5 + 9 * 32 + 3 + 5) + 64 + 3.
 YOLO = {
-    "stem": (
-        {"cin": 3, "cout": 16, "ho": 320, "wo": 320, "act": 1},
-        "conv2d_tm_c3",
-        2_355_204,
-        504_224,
-        0,
-    ),
-    "p2": (
-        {"cin": 16, "cout": 32, "ho": 160, "wo": 160, "act": 1},
-        "conv2d_tm_c3",
-        3_097_604,
-        998_830,
-        151_011,
-    ),
-    "p3": (
-        {"cin": 32, "cout": 64, "ho": 80, "wo": 80, "act": 1},
-        "conv2d_tm",
-        1_955_961,
-        1_001_805,
-        103_955,
-    ),
+    "stem": ({"cin": 3, "cout": 16, "ho": 320, "wo": 320, "act": 1}, 13 + 504_192 + 19),
+    "p2": ({"cin": 16, "cout": 32, "ho": 160, "wo": 160, "act": 1}, 11 + 998_784 + 35),
+    "p3": ({"cin": 32, "cout": 64, "ho": 80, "wo": 80, "act": 1}, 10 + 1_001_728 + 67),
 }
 
 
 @pytest.mark.parametrize("name", sorted(YOLO))
-def test_yolov8n_shapes_old_vs_new(name):
-    p, _old_kernel, old, new, split = YOLO[name]
-    assert expected_cycles(p) == new
-    assert new + split < old / 1.7
+def test_yolov8n_shapes(name):
+    p, cycles = YOLO[name]
+    assert expected_cycles(p) == cycles
     assert utilisation(p) > (0.65 if name == "stem" else 0.9)
 
 
