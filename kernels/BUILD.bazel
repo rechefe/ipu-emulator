@@ -8,6 +8,7 @@ load("@rules_python_pytest//python_pytest:defs.bzl", "py_pytest_test")
 load("//tools:lint.bzl", "ruff_test")
 load(":defs.bzl", "ipu_kernel_tree")
 load("//kernels/convolutions:registry.bzl", CONVOLUTIONS = "ENTRIES")
+load("//kernels/crm:registry.bzl", CRM = "ENTRIES")
 load("//kernels/elementwise:registry.bzl", ELEMENTWISE = "ENTRIES")
 load("//kernels/matmul:registry.bzl", MATMUL = "ENTRIES")
 load("//kernels/normalize:registry.bzl", NORMALIZE = "ENTRIES")
@@ -30,6 +31,7 @@ exports_files([
 # "ENTRIES") above and "<family>": <FAMILY> here. test_kernel_tree checks it.
 REGISTRIES = {
     "convolutions": CONVOLUTIONS,
+    "crm": CRM,
     "elementwise": ELEMENTWISE,
     "matmul": MATMUL,
     "normalize": NORMALIZE,
