@@ -81,6 +81,7 @@ __all__ = [
     "table_row",
     "table_row_check",
     "xmem_row_fault",
+    "xmem_table_row_fault",
     "xmem_row_size_bytes",
 ]
 
@@ -306,20 +307,10 @@ def cr_scalar(state: IpuState, cr_idx: int, word: int | None = None) -> float:
     return constant_value(cr_idx, value)
 
 
-def xmem_row_fault(state: IpuState, row: int) -> str | None:
-    """Why *row* is no XMEM row of the active mode (fault F-6), or ``None``.
-
-    A pure check of the row itself; :func:`xmem_row_addr` raises on it, and
-    the precise-fault check phase (E04-20) evaluates it before the word runs.
-    """
+def _allocation_fault(state: IpuState, row: int) -> str | None:
+    """Why *row* lies outside the XMEM allocation in the active mode, or ``None``."""
     if row < 0:
         return f"XMEM row must be non-negative; got {row}"
-    if not _is_wide(state) and row >= EIGHT_BIT_ROWS:
-        return (
-            f"XMEM row {row} is out of range in NX8 mode "
-            f"(rows 0..{EIGHT_BIT_ROWS - 1}, the first "
-            f"{EIGHT_BIT_ROWS * xmem_row_size_bytes(state) >> 20} MB of XMEM)"
-        )
     addr = row * xmem_row_size_bytes(state)
     if addr >= XMEM_SIZE_BYTES:
         return (
@@ -327,6 +318,32 @@ def xmem_row_fault(state: IpuState, row: int) -> str | None:
             f"the {XMEM_SIZE_BYTES}-byte allocation"
         )
     return None
+
+
+def xmem_row_fault(state: IpuState, row: int) -> str | None:
+    """Why *row* is no flat XMEM row of the active mode (fault F-6), or ``None``.
+
+    A pure check of the row itself; :func:`xmem_row_addr` raises on it, and
+    the precise-fault check phase (E04-20) evaluates it before the word runs.
+    Flat addressing in NX8 reaches only the first ``EIGHT_BIT_ROWS`` rows
+    (2 MB); a table's row is checked by :func:`xmem_table_row_fault`.
+    """
+    if row >= EIGHT_BIT_ROWS and row >= 0 and not _is_wide(state):
+        return (
+            f"XMEM row {row} is out of range in NX8 mode "
+            f"(rows 0..{EIGHT_BIT_ROWS - 1}, the first "
+            f"{EIGHT_BIT_ROWS * xmem_row_size_bytes(state) >> 20} MB of XMEM)"
+        )
+    return _allocation_fault(state, row)
+
+
+def xmem_table_row_fault(state: IpuState, row: int) -> str | None:
+    """Why *row*, a table's first row plus an offset, is no XMEM row, or ``None``.
+
+    A table's rows reach the whole allocation in every format (2.3.0), so the
+    flat NX8 limit of :func:`xmem_row_fault` does not apply.
+    """
+    return _allocation_fault(state, row)
 
 
 def _table_fault(state: IpuState, table: int, offset: int) -> str | None:
@@ -369,14 +386,15 @@ def table_row_check(state: IpuState, table: int, offset: int) -> tuple[FaultId, 
     """F-6 and why, when *table* and *offset* name no legal XMEM row.
 
     The table (bound set only: its ID is bound, the offset inside it), then the
-    row it resolves to (:func:`xmem_row_fault`).
+    row it resolves to (:func:`xmem_table_row_fault`).
     """
     if state.table_map is None:
         return xmem_row_check(state, table + offset)
     detail = _table_fault(state, table, offset)
     if detail is not None:
         return FaultId.F6, detail
-    return xmem_row_check(state, table_row(state, table, offset))
+    detail = xmem_table_row_fault(state, table_row(state, table, offset))
+    return None if detail is None else (FaultId.F6, detail)
 
 
 def xmem_row_check(state: IpuState, row: int) -> tuple[FaultId, str] | None:
@@ -392,7 +410,8 @@ def xmem_row_addr(state: IpuState, row: int) -> int:
     addresses — one row is LANES elements, so the same row number reaches
     the same logical row in every format at different byte offsets. XMEM is
     allocated at XMEM_SIZE_BYTES unconditionally; an 8-bit format may only
-    *address* the first EIGHT_BIT_ROWS rows (2 MB) of that allocation.
+    *address* the first EIGHT_BIT_ROWS rows (2 MB) of that allocation in flat
+    mode, and all of it through a bound table set (2.3.0).
 
     This only translates and range-checks the row itself; the resulting
     address's actual payload is bounds-checked by
@@ -405,7 +424,9 @@ def xmem_row_addr(state: IpuState, row: int) -> int:
         EmulatorError: The row is not legal: a handler ran on a word no
             check phase saw (a direct call).
     """
-    detail = xmem_row_fault(state, row)
+    detail = (
+        xmem_row_fault(state, row) if state.table_map is None else xmem_table_row_fault(state, row)
+    )
     if detail is not None:
         raise EmulatorError(f"{detail} (an unchecked word)")
     return row * xmem_row_size_bytes(state)
