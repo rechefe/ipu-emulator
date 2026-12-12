@@ -145,7 +145,10 @@ case's QF where the kernel asks for it (`case_qf`).
 An XMEM operand in assembly (`offset + base`) is a row number in both modes.
 A row is 128 elements, so its width depends on the mode: row r starts at byte
 r × 128 in NX8 and r × 512 in FP32. A program reaches the same row in both
-modes. NX8 addresses only the first 16384 rows of XMEM.
+modes. Flat NX8 addressing reaches only the first 16384 rows of XMEM (2 MB). With a
+table set bound (`ReferenceModel.bind_tables`), a table's rows may go past row
+16383 in NX8, up to the end of the allocation: a row is table first row plus
+offset, and only a flat row is held to 2 MB.
 
 - **`LD.MULT`** reads one row (128 elements, and its metadata) into `R0` or
   `R1`.

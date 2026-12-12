@@ -1,0 +1,10 @@
+# The crm family: reference kernels whose XMEM tables are larger than the
+# hardware's 2 MB XMEM (16 banks x 1024 rows of 128 B = 16384 rows), the
+# golden vectors for the Cache Unit's replacement block (issue #327). The
+# registry.toml entries fix window_matmul's shape for each access pattern;
+# gen.py, beside them, is the family's case generator (data, loaded by path).
+
+load("//kernels:defs.bzl", "ipu_kernel_family")
+load(":registry.bzl", "ENTRIES")
+
+ipu_kernel_family(entries = ENTRIES)

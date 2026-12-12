@@ -38,7 +38,6 @@ from dataclasses import dataclass, field
 from types import MappingProxyType
 
 from ipu_emu.errors import ConfigurationError
-from ipu_emu.geometry import EIGHT_BIT_ROWS
 from ipu_harness.params import CasePlan
 from ipu_harness.placement import Placement
 from ipu_harness.tables import declares_tables
@@ -54,11 +53,9 @@ PINNED: Mapping[str, int] = MappingProxyType({"CR0": 0, "CR1": 1})
 
 
 def _model_rows(mode: ElementFormat) -> int:
-    """The XMEM rows the reference model lets a table reach in ``mode``: NX8
-    reaches the first ``EIGHT_BIT_ROWS`` (the model's NX8 XMEM is smaller than
-    the byte address space), FP32 all of it."""
-    rows = addressable_rows(mode)
-    return min(rows, EIGHT_BIT_ROWS) if mode is not ElementFormat.FP32 else rows
+    """The XMEM rows a table may reach in ``mode``: all of the allocation, in
+    NX8 too (a table set lifts the flat mode's 2 MB limit)."""
+    return addressable_rows(mode)
 
 
 @dataclass(frozen=True)

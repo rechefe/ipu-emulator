@@ -1,0 +1,72 @@
+# scratchpad: y[i] = relu(u * s * x[(i * step) % rows]) through pad, a
+# scratch table the kernel writes in rising order and then reads back in a
+# scattered order, within one program (issue #327). A scratchpad table's pages
+# are kept until its kernel ends, so pad must fit the 16 banks of XMEM: the
+# default case is the largest that does, 16384 rows, and the fits case is one
+# bank. A table larger than XMEM is the other kernels' job (a read or write
+# table, not a scratchpad). The default case runs in FP32 and the fits case in
+# E4 (a row is 128 elements in both modes).
+[kernel]
+op = "crm_scratchpad"
+formats = ["fp32", "e4"]
+
+[params]
+rows = { type = "int", min = 2, unit = "rows" }   # rows of x, pad and y
+step = { type = "int", min = 1, unit = "rows" }   # read order: (i * step) % rows; less than rows
+s    = { type = "float" }                         # the write loop's MULT constant
+u    = { type = "float" }                         # the read loop's MULT constant
+
+[derived]
+minus_rows = "-rows"                              # the read row's wrap
+step_check = "1 / max(0, min(1, rows - step))"    # an error unless step < rows
+qf         = "case_qf"                            # the MULT's and the store's QF half
+
+[inputs.x]
+shape = ["rows", 128]
+range = { nx8 = [-4, 4] }
+
+[scratch.pad]
+shape = ["rows", 128]
+
+[outputs.y]
+shape = ["rows", 128]
+
+[abi]
+x          = "CR2"
+pad        = "CR3"
+y          = "CR4"
+rows       = "CR5"
+step       = "CR6"
+minus_rows = "CR7"
+s          = "CR8"
+u          = "CR9"
+qf         = "CR14"                               # read as CR14.L
+
+# x is read once and y written once, in rising row order; pad is written, then
+# read in any order: needed from start to end.
+[tables]
+x = {}
+pad = { whole_run = true }
+y = {}
+
+[golden]
+# Integer data (../gen.py) and constants NX8 holds exactly: y matches the
+# reference bit for bit.
+reference = "reference.py:reference"
+tolerance = { fp32 = "EXACT", nx8 = "EXACT" }
+
+[cases.default]                                   # 16384 rows: every bank of XMEM
+rows = 16384
+step = 4099                                       # odd, so every row of pad is read once
+s = 2.0
+u = -0.5
+formats = ["fp32"]
+generator = "../gen.py:small_integers"
+
+[cases.fits]                                      # 1024 rows: one bank, in E4
+rows = 1024
+step = 409
+s = 2.0
+u = -0.5
+formats = ["e4"]
+generator = "../gen.py:small_integers"
