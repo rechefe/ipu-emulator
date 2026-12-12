@@ -219,8 +219,8 @@ def test_unbinding_returns_to_flat_rows():
 # -- binding ----------------------------------------------------------------
 
 
-def test_the_api_version_is_2_2_0():
-    assert API_VERSION == "2.2.0"
+def test_the_api_version_is_2_3_0():
+    assert API_VERSION == "2.3.0"
 
 
 def test_tables_returns_a_copy_of_what_was_bound():

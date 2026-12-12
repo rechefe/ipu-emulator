@@ -41,7 +41,7 @@ from ipu_emu.errors import ConfigurationError
 from ipu_harness.params import CasePlan
 from ipu_harness.placement import Placement
 from ipu_harness.tables import declares_tables
-from ipu_isa.formats import ElementFormat, addressable_rows
+from ipu_isa.formats import addressable_rows
 
 __all__ = ["MAX_TABLES", "PINNED", "TableBinder", "TableSet"]
 
@@ -50,12 +50,6 @@ MAX_TABLES = 16
 
 #: The hardwired CRs a table may be pinned to, and the ID each one reads.
 PINNED: Mapping[str, int] = MappingProxyType({"CR0": 0, "CR1": 1})
-
-
-def _model_rows(mode: ElementFormat) -> int:
-    """The XMEM rows a table may reach in ``mode``: all of the allocation, in
-    NX8 too (a table set lifts the flat mode's 2 MB limit)."""
-    return addressable_rows(mode)
 
 
 @dataclass(frozen=True)
@@ -219,7 +213,7 @@ class TableBinder:
         return {i for n, i in self.ids.items() if n != name}
 
     def _storage(self, ids: Mapping[str, int]) -> dict[int, tuple[int, int]]:
-        capacity = _model_rows(self.plan.format.mode)
+        capacity = addressable_rows(self.plan.format.mode)
         bounded = declares_tables(self.plan.manifest)
         out: dict[int, tuple[int, int]] = {}
         for name, table_id in ids.items():

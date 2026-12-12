@@ -43,7 +43,7 @@ from ipu_emu.emulator import DebugCallback
 from ipu_emu.emulator import load_program as _load_program
 from ipu_emu.emulator import run_with_debug as _run_with_debug
 from ipu_emu.errors import ConfigurationError, EmulatorFault
-from ipu_emu.geometry import xmem_row_fault
+from ipu_emu.geometry import xmem_table_row_fault
 from ipu_emu.ipu import Ipu as _Ipu
 from ipu_emu.ipu_state import INST_MEM_SIZE
 from ipu_emu.ipu_state import IpuState as _IpuState
@@ -73,7 +73,7 @@ __all__ = [
 ]
 
 #: The version of this API (Q11).
-API_VERSION = "2.2.0"
+API_VERSION = "2.3.0"
 
 
 #: The table IDs a CR can hold: 0 .. 15.
@@ -414,8 +414,8 @@ class ReferenceModel:
         Args:
             tables: Table ID -> ``(first_row, row_count)``, or ``None`` to
                 unbind. IDs are 0-15; a table's rows lie inside XMEM in the
-                running element format (in NX8 a table may pass row 16383, up
-                to the allocation: only flat addressing is held to 2 MB), and
+                running element format (from 2.3.0 in NX8 too, up to the
+                allocation: only flat addressing is held to 2 MB), and
                 tables may overlap. The mapping is copied.
 
         Raises:
@@ -434,8 +434,8 @@ class ReferenceModel:
             detail = (
                 "has no rows"
                 if rows < 1
-                else xmem_row_fault(self._state, first_row, tabled=True)
-                or xmem_row_fault(self._state, last_row, tabled=True)
+                else xmem_table_row_fault(self._state, first_row)
+                or xmem_table_row_fault(self._state, last_row)
             )
             if detail is not None:
                 raise ConfigurationError(

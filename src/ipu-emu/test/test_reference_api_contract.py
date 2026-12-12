@@ -541,6 +541,10 @@ SNAPSHOTS["2.2.0"] = {
     "XmemAccess": {**SNAPSHOTS["2.1.0"]["XmemAccess"], "storage_row": "int | None"},
 }
 
+# 2.3.0: the surface is 2.2.0's. bind_tables() accepts what it refused (an NX8
+# table past row 16383). An addition: no call that worked before behaves differently.
+SNAPSHOTS["2.3.0"] = SNAPSHOTS["2.2.0"]
+
 _RECORD_TYPES = (CommitRecord, SlotOp, RegWrite, XmemWrite, XmemMetaWrite, FaultInfo, XmemAccess)
 
 
