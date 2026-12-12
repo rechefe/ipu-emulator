@@ -6276,7 +6276,7 @@ where row = row LR[table_offset] of table CR[table_id]</code></p>
 <tr>
 <td><code>activation_fn</code></td>
 <td><a href="../operand-types/#activationfn"><code>ActivationFn</code></a></td>
-<td>activation_fn: one of identity, relu, relu6, sigmoid, tanh, gelu, softplus, elu, exp2, reciprocal, rsqrt, silu, window (see ACTIVATION_FN_NAMES)</td>
+<td>activation_fn: one of identity, relu, relu6, sigmoid, tanh, gelu, softplus, elu, exp2, reciprocal, rsqrt, silu, window, mish, gelu_tanh (see ACTIVATION_FN_NAMES)</td>
 </tr>
 <tr>
 <td><code>ds</code></td>
@@ -6300,7 +6300,7 @@ Emulator-only. Apply the exact Python activation to the active elements of the f
 <p><strong>Pseudo code:</strong>
 <code>row = row LR[table_offset] of table CR[table_id]
 Memory[row] = activation(R_ACC[i]) as FP32 for active i, 0 for inactive i
-rsqrt(x) = 0 for x &lt;= 0; window(x) = 1 for a &lt;= x &lt; b, else 0. α for elu and the window bounds are emulator settings (docs/content/reference/isa/activate-quantize.md).</code></p>
+rsqrt(x) = 0 for x &lt;= 0; window(x) = 1 for a &lt;= x &lt; b, else 0; mish(x) = x * tanh(softplus(x)); gelu_tanh(x) = 0.5 * x * (1 + tanh(sqrt(2/pi) * (x + 0.044715 * x^3))). α for elu and the window bounds are emulator settings (docs/content/reference/isa/activate-quantize.md).</code></p>
 <p><strong>Example of usage:</strong>
 <div class="language-asm highlight"><pre><span></span><code><span id="__span-33-1"><a id="__codelineno-33-1" name="__codelineno-33-1" href="#__codelineno-33-1"></a><span class="nf">ACTIVATE.EXACT</span><span class="w"> </span><span class="no">relu</span><span class="w"> </span><span class="no">CR15.L</span><span class="w"> </span><span class="no">CR2</span><span class="w"> </span><span class="no">LR0</span><span class="c1">;;</span>
 </span></code></pre></div></p>
