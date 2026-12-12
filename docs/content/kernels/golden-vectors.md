@@ -63,9 +63,9 @@ stage's numbers; the rows and the table ID are the same in each.
 XMEM. With a table set bound, the emulator reaches any row of the allocation, so
 the replay test (`kernels/crm/test_replay_golden_vectors.py`) writes an input's
 rows at `first_row` and reads an output's from there, in `e4` too. In hardware
-a table past row 16383 is the Cache Unit's: the rows live in external DRAM
+a table past row 16383 is the Cache Unit's: the rows live in external memory
 (the table's backing store) and pass through the XMEM banks as the program
-walks them, so a bench puts them in the DRAM model at `first_row + i` and
+walks them, so a bench puts them in the external-memory model at `first_row + i` and
 reads the outputs back from there, and does not write XMEM past its 16 banks.
 Rows `0..16383` of a small case are in XMEM as is.
 
