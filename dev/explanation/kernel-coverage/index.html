@@ -3027,7 +3027,7 @@ query the kernel computes wrongly. These tests guard it:</p>
 <h2 id="current-coverage">Current coverage<a class="headerlink" href="#current-coverage" title="Permanent link">&para;</a></h2>
 <p>Generated from <code>default_registry()</code> when the docs are built; it is the report
 <code>bazel run //kernels:query</code> prints.</p>
-<p>107 kernels, 27 operations.</p>
+<p>111 kernels, 31 operations.</p>
 <table>
 <thead>
 <tr>
@@ -3292,6 +3292,13 @@ query the kernel computes wrongly. These tests guard it:</p>
 <td></td>
 </tr>
 <tr>
+<td><code>global_avgpool</code></td>
+<td><code>global_avgpool_tm</code></td>
+<td><code>//kernels/pooling/global_avgpool_tm</code></td>
+<td>fp32</td>
+<td></td>
+</tr>
+<tr>
 <td><code>identity</code></td>
 <td><code>identity</code></td>
 <td><code>//kernels/reshape/identity</code></td>
@@ -3477,6 +3484,27 @@ query the kernel computes wrongly. These tests guard it:</p>
 <td><code>maxpool2d</code></td>
 <td><code>maxpool2d_window</code></td>
 <td><code>//kernels/pooling/maxpool2d_window</code></td>
+<td>fp32</td>
+<td></td>
+</tr>
+<tr>
+<td><code>maxpool2d_tm</code></td>
+<td><code>maxpool2d_tm</code></td>
+<td><code>//kernels/pooling/maxpool2d_tm</code></td>
+<td>fp32</td>
+<td></td>
+</tr>
+<tr>
+<td><code>maxpool2d_tm_ct</code></td>
+<td><code>maxpool2d_tm_ct</code></td>
+<td><code>//kernels/pooling/maxpool2d_tm_ct</code></td>
+<td>fp32</td>
+<td></td>
+</tr>
+<tr>
+<td><code>maxpool_points</code></td>
+<td><code>maxpool_points</code></td>
+<td><code>//kernels/pooling/maxpool_points</code></td>
 <td>fp32</td>
 <td></td>
 </tr>

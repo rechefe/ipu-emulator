@@ -4181,6 +4181,18 @@ To run other values, add a case (<a href="../../how-to/write-a-kernel/">Write a 
 <td>e4, e5</td>
 </tr>
 <tr>
+<td><code>global_avgpool_tm</code></td>
+<td><code>default</code></td>
+<td><code>pixels=361</code>, <code>channels=288</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>global_avgpool_tm</code></td>
+<td><code>shapes</code></td>
+<td><code>pixels=(1, 2, 3, 49)</code>, <code>channels=(1, 128, 200)</code></td>
+<td>fp32</td>
+</tr>
+<tr>
 <td><code>identity</code></td>
 <td><code>default</code></td>
 <td><code>rows=3</code></td>
@@ -4391,6 +4403,60 @@ To run other values, add a case (<a href="../../how-to/write-a-kernel/">Write a 
 <td>fp32</td>
 </tr>
 <tr>
+<td><code>maxpool2d_tm</code></td>
+<td><code>default</code></td>
+<td><code>channels=64</code>, <code>h_in=7</code>, <code>w_in=9</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>maxpool2d_tm</code></td>
+<td><code>widths</code></td>
+<td><code>channels=20</code>, <code>h_in=(1, 2)</code>, <code>w_in=(1, 2, 3, 4, 6, 7, 8)</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>maxpool2d_tm</code></td>
+<td><code>resnet</code></td>
+<td><code>channels=64</code>, <code>h_in=8</code>, <code>w_in=8</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>maxpool2d_tm</code></td>
+<td><code>wide</code></td>
+<td><code>channels=(100, 128)</code>, <code>h_in=5</code>, <code>w_in=(1, 6, 7)</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>maxpool2d_tm</code></td>
+<td><code>p64</code></td>
+<td><code>channels=(64, 20)</code>, <code>h_in=5</code>, <code>w_in=(2, 3, 4, 5, 6, 7, 9)</code>, <code>x_p64=1</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>maxpool2d_tm_ct</code></td>
+<td><code>default</code></td>
+<td><code>channels=192</code>, <code>h_in=6</code>, <code>w_in=6</code>, <code>k=2</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>maxpool2d_tm_ct</code></td>
+<td><code>k2</code></td>
+<td><code>channels=(96, 144, 288)</code>, <code>h_in=(2, 5)</code>, <code>w_in=(3, 4)</code>, <code>k=2</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>maxpool2d_tm_ct</code></td>
+<td><code>k3</code></td>
+<td><code>channels=(100, 200)</code>, <code>h_in=(1, 2, 5)</code>, <code>w_in=(1, 2, 7)</code>, <code>k=3</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>maxpool2d_tm_ct</code></td>
+<td><code>dreamer</code></td>
+<td><code>channels=(96, 144, 192)</code>, <code>h_in=8</code>, <code>w_in=8</code>, <code>k=2</code></td>
+<td>fp32</td>
+</tr>
+<tr>
 <td><code>maxpool2d_window</code></td>
 <td><code>default</code></td>
 <td><code>channels=1</code>, <code>height=4</code>, <code>width=16</code>, <code>kernel_size=3</code>, <code>stride=1</code>, <code>padding=1</code></td>
@@ -4430,6 +4496,36 @@ To run other values, add a case (<a href="../../how-to/write-a-kernel/">Write a 
 <td><code>maxpool2d_window</code></td>
 <td><code>nms9</code></td>
 <td><code>channels=1</code>, <code>height=3</code>, <code>width=123</code>, <code>kernel_size=9</code>, <code>stride=1</code>, <code>padding=4</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>maxpool_points</code></td>
+<td><code>default</code></td>
+<td><code>channels=256</code>, <code>frames=2</code>, <code>points=512</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>maxpool_points</code></td>
+<td><code>points</code></td>
+<td><code>channels=70</code>, <code>frames=2</code>, <code>points=(1, 2, 127, 128, 129, 300)</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>maxpool_points</code></td>
+<td><code>channels</code></td>
+<td><code>channels=(1, 128, 129)</code>, <code>frames=3</code>, <code>points=200</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>maxpool_points</code></td>
+<td><code>one_frame</code></td>
+<td><code>channels=40</code>, <code>frames=1</code>, <code>points=640</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>maxpool_points</code></td>
+<td><code>negative</code></td>
+<td><code>channels=33</code>, <code>frames=2</code>, <code>points=300</code></td>
 <td>fp32</td>
 </tr>
 <tr>
