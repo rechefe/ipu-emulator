@@ -541,6 +541,20 @@ py_pytest_test(
     ],
 )
 
+# A bound table set (2.2.0): a CR names a table by ID, and the access lands in
+# its storage, in NX8 too past the flat mode's 2 MB.
+py_pytest_test(
+    name = "test_table_map",
+    size = "small",
+    srcs = ["test/test_table_map.py"],
+    imports = ["src"],
+    deps = [
+        ":emu_test_support",
+        ":ipu_emu_lib",
+        requirement("pytest"),
+    ],
+)
+
 # The conformance suite (E04-31). The runner reads only the case files
 # (//src/ipu-isa:conformance) through the reference-model API; the
 # catalog and the generator build them. `bazel run :update_conformance`
