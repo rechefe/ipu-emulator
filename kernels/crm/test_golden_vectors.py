@@ -17,7 +17,10 @@ ROW_BYTES = 128
 
 
 def _tar_path() -> Path:
-    for parent in Path(__file__).resolve().parents:
+    # The runfiles link this file to the source tree, so look from the working
+    # directory (the runfiles root under Bazel) and from the unresolved path.
+    here = Path(__file__)
+    for parent in (Path.cwd(), *here.parents):
         candidate = parent / "kernels/crm/golden_vectors.tar"
         if candidate.exists():
             return candidate

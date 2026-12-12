@@ -36,13 +36,14 @@ from types import MappingProxyType
 from typing import Any
 
 from ipu_emu.errors import ConfigurationError
+from ipu_harness._codec import Array
 from ipu_harness.abi import register_writes
 from ipu_harness.assembly import assemble
 from ipu_harness.cases import Case, expand, inputs_for
 from ipu_harness.family import load_kernel
 from ipu_harness.manifest import KernelManifest
 from ipu_harness.packing import pack
-from ipu_harness.params import plan_case
+from ipu_harness.params import CasePlan, plan_case
 from ipu_harness.runner import RunOptions, RunResult, run_kernel
 from ipu_harness.stages import stage_programs
 from ipu_harness.table_ids import TableSet
@@ -64,7 +65,7 @@ def _write(folder: Path, name: str, data: bytes) -> str:
     return name
 
 
-def _programs(plan, folder: Path) -> list[dict[str, Any]]:
+def _programs(plan: CasePlan, folder: Path) -> list[dict[str, Any]]:
     """The case's programs, written: the kernel's own, or each stage's."""
     manifest = plan.manifest
     if manifest.stages is None:
@@ -85,7 +86,9 @@ def _programs(plan, folder: Path) -> list[dict[str, Any]]:
     ]
 
 
-def _regions(plan, result: RunResult, inputs, folder: Path) -> list[dict[str, Any]]:
+def _regions(
+    plan: CasePlan, result: RunResult, inputs: Mapping[str, Array], folder: Path
+) -> list[dict[str, Any]]:
     """Every input and output region: its rows in XMEM and the files holding them."""
     assert result.placement is not None  # a run that halted placed its tensors
     out: list[dict[str, Any]] = []
@@ -116,7 +119,7 @@ def _regions(plan, result: RunResult, inputs, folder: Path) -> list[dict[str, An
     return out
 
 
-def _tables(plan, result: RunResult) -> list[dict[str, Any]]:
+def _tables(plan: CasePlan, result: RunResult) -> list[dict[str, Any]]:
     assert result.tables is not None  # run with RunOptions(tables=True)
     roles = {name: tensor.role for name, tensor in plan.manifest.tensors.items()}
     return [
