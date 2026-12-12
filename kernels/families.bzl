@@ -53,10 +53,14 @@ KERNELS = {
     "mobilevit": [],
     "normalize": ["l2_normalize_channels", "layernorm", "packed_layernorm"],
     "pooling": [
+        "global_avgpool_tm",
         "maxpool2d_nms",
         "maxpool2d_stride2",
         "maxpool2d_stride2_tail",
+        "maxpool2d_tm",
+        "maxpool2d_tm_ct",
         "maxpool2d_window",
+        "maxpool_points",
     ],
     "projections": [
         "packed_output_linear",
