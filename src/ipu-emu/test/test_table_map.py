@@ -13,7 +13,7 @@ from emu_support import QF_E4, ElementFormat, assemble_program
 
 from ipu_emu.errors import ConfigurationError
 from ipu_emu.geometry import EIGHT_BIT_ROWS, table_row_check
-from ipu_emu.reference import API_VERSION, ReferenceModel, RunState
+from ipu_emu.reference import API_VERSION, TABLE_MAX_ROWS, ReferenceModel, RunState
 from ipu_emu.xmem import XMEM_SIZE_BYTES
 from ipu_emu.xmem_access import XmemAccess
 from ipu_isa.codec.word import DecodedWord
@@ -253,6 +253,8 @@ def test_reset_unbinds_and_load_program_keeps_the_set():
         ({0: (-1, 2)}, "table 0"),
         ({0: (XMEM_NX8_ROWS - 1, 2)}, "inside XMEM"),  # the allocation's last row is the end
         ({0: (XMEM_NX8_ROWS, 1)}, "inside XMEM"),
+        ({0: (0, TABLE_MAX_ROWS + 1)}, "20-bit offset"),  # the offset field is 20 bits
+        ({0: (5, XMEM_NX8_ROWS - 5)}, "20-bit offset"),  # the allocation's rest is ~4M rows
     ],
 )
 def test_a_table_set_that_does_not_fit_is_refused(tables, match):
@@ -307,6 +309,47 @@ def test_a_table_past_the_allocation_still_faults_at_binding():
     with pytest.raises(ConfigurationError, match="inside XMEM"):
         model.bind_tables({0: (XMEM_NX8_ROWS - 4, 8)})
     model.bind_tables({0: (XMEM_NX8_ROWS - 8, 8)})  # exactly to the end is fine
+
+
+def test_a_table_of_the_most_rows_a_20_bit_offset_names_binds():
+    model = ReferenceModel()
+    model.bind_tables({0: (0, TABLE_MAX_ROWS), 1: (XMEM_NX8_ROWS - TABLE_MAX_ROWS, TABLE_MAX_ROWS)})
+    assert model.tables() == {
+        0: (0, TABLE_MAX_ROWS),
+        1: (XMEM_NX8_ROWS - TABLE_MAX_ROWS, TABLE_MAX_ROWS),
+    }
+
+
+def test_a_read_one_row_past_a_far_table_faults():
+    model = _model("INC LR0 4 ;;\nLD.MULT R0 LR0 CR5 ;;\nHALT ;;")
+    model.write_xmem((FAR_ROW + 4) * NX8_ROW, bytes([200]) * NX8_ROW)  # the row exists
+    model.bind_tables({0: (FAR_ROW, 4)})
+    model.write_register("cr", 0, 5)
+    _faults_f6(model)
+    assert model.read_register("r", 0) == bytes(NX8_ROW)
+
+
+def test_a_read_of_the_allocations_last_row_works():
+    last = XMEM_NX8_ROWS - 1
+    model = _model("INC LR0 7 ;;\nLD.MULT R0 LR0 CR5 ;;\nHALT ;;")
+    model.write_xmem(last * NX8_ROW, bytes([77]) * NX8_ROW)
+    model.bind_tables({0: (last - 7, 8)})
+    model.write_register("cr", 0, 5)
+    assert model.run().status.state is RunState.HALTED
+    assert model.read_register("r", 0) == bytes([77]) * NX8_ROW
+
+
+def test_a_store_into_a_far_table_lands_at_the_right_address():
+    program = "INC LR0 2 ;;\nACTIVATE.QUANTIZE identity CR15.L CR14.L CR5 LR0 ;;\nHALT ;;"
+    model = _model(program)
+    for row in (FAR_ROW + 1, FAR_ROW + 2, FAR_ROW + 3):
+        model.write_xmem(row * NX8_ROW, bytes([200]) * NX8_ROW)
+    model.bind_tables({0: (FAR_ROW, 8)})
+    model.write_register("cr", 0, 5)
+    assert model.run().status.state is RunState.HALTED
+    assert model.read_xmem((FAR_ROW + 1) * NX8_ROW, NX8_ROW) == bytes([200]) * NX8_ROW
+    assert model.read_xmem((FAR_ROW + 2) * NX8_ROW, NX8_ROW) != bytes([200]) * NX8_ROW  # written
+    assert model.read_xmem((FAR_ROW + 3) * NX8_ROW, NX8_ROW) == bytes([200]) * NX8_ROW
 
 
 # -- the access observer -----------------------------------------------------

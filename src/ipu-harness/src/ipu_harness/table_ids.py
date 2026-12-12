@@ -38,6 +38,7 @@ from dataclasses import dataclass, field
 from types import MappingProxyType
 
 from ipu_emu.errors import ConfigurationError
+from ipu_emu.reference import TABLE_MAX_ROWS
 from ipu_harness.params import CasePlan
 from ipu_harness.placement import Placement
 from ipu_harness.tables import declares_tables
@@ -221,7 +222,7 @@ class TableBinder:
             # A kernel that declares no tables has no sizes to hold its program to: its
             # tables reach the end of XMEM, so a run can still measure them (--tables).
             rows = region.rows + region.overhead_rows if bounded else capacity
-            rows = min(rows, capacity - region.base_row)
+            rows = min(rows, capacity - region.base_row, TABLE_MAX_ROWS)
             first, count = out.get(table_id, (region.base_row, rows))
             out[table_id] = (first, max(count, rows))
         return out
