@@ -559,6 +559,20 @@
   "blank-line-range": "893a607f999cda9f160c84f2604bb2578b343526516abc78c61ece862c1beda5",
   "mangled/blank-line-range": "2104b92b8babeafbbbe5ad7aab8600ef9798caa2ee8b4ff9c49c73d9d2874a24"
  },
+ "kernels/pooling/global_avgpool_tm/global_avgpool_tm.asm": {
+  "input": "4d4d0cbe34e534294b4c034eca2c28d11e12a8c8e0537b3ba9bad22d77ddcf88",
+  "mangled": "0883c45b916ba22bfba12925d8becbfe784f7c17dc50eadc6898b4442ff8f2a4",
+  "default": "4d4d0cbe34e534294b4c034eca2c28d11e12a8c8e0537b3ba9bad22d77ddcf88",
+  "mangled/default": "4d4d0cbe34e534294b4c034eca2c28d11e12a8c8e0537b3ba9bad22d77ddcf88",
+  "blank-line": "38d9de8a9ec5d2705f7d1245a082d6cd56118e20c293cd457abd015d73687149",
+  "mangled/blank-line": "38d9de8a9ec5d2705f7d1245a082d6cd56118e20c293cd457abd015d73687149",
+  "indent-tab": "aedd344ecb45137130cc560b9ee12e12ca5483bc25f9c23a0f189566dc8aa04a",
+  "mangled/indent-tab": "aedd344ecb45137130cc560b9ee12e12ca5483bc25f9c23a0f189566dc8aa04a",
+  "indent-2-range": "f134f291b85276e850290f0acca3dbffedc40f761b0f432ea0e683e55cb1b325",
+  "mangled/indent-2-range": "077d16eba63f5e6a0c5b5946f72fcf3abef79a08154089e42c1ed40b4fbe2f36",
+  "blank-line-range": "e2046b379138ac68bb8c3d9cc5431958e39b0cae39f7604778b4984a815f813f",
+  "mangled/blank-line-range": "84caaba9ea6e5a5d799d4162e72b227aefd12e2a0dd109a25d02ad24bc11e4d8"
+ },
  "kernels/pooling/maxpool2d_nms/maxpool2d_nms.asm": {
   "input": "394fb0cd3ff1ad3de61687ce3358d937543921703db98974ef55beb44973ae11",
   "mangled": "6980a9ece56e530ca3560fba37a7c02b676964176325ac1f0c00108970f94971",
@@ -601,6 +615,34 @@
   "blank-line-range": "4d9b0c898e11f19b9240775f87438b49d7a191e76d1ccc9f7b26ded404528cda",
   "mangled/blank-line-range": "579e9d009316eccd4b2fe1c8e36e6e8258ae5d41089dd861ec96a2d43edff172"
  },
+ "kernels/pooling/maxpool2d_tm/maxpool2d_tm.asm": {
+  "input": "b83b41ddc221b936a276ee37988033cdb4a54faa783c1bb7cf7dcfdbea315252",
+  "mangled": "bab95ef5bc0c2e861fe74ce18c01e45941f0531b0f757e1c14be8e9f152611b2",
+  "default": "22115f3a5dbbd9dad54eaf9a2e20abf0323619d1692d63df51d04d18bb58b069",
+  "mangled/default": "22115f3a5dbbd9dad54eaf9a2e20abf0323619d1692d63df51d04d18bb58b069",
+  "blank-line": "1d17757f19d555bd3b855946682195f25865bf86cdf8ce41d16e03d48f49ab58",
+  "mangled/blank-line": "1d17757f19d555bd3b855946682195f25865bf86cdf8ce41d16e03d48f49ab58",
+  "indent-tab": "077d48ebc83b45b917ff4cd0e8eaad0af03fdc8c1308ee0c7a1b9bbc457f0c05",
+  "mangled/indent-tab": "077d48ebc83b45b917ff4cd0e8eaad0af03fdc8c1308ee0c7a1b9bbc457f0c05",
+  "indent-2-range": "767372b806738a2dda78e5f4286df700358d6f1fbf95fbda63f471ecea5297b9",
+  "mangled/indent-2-range": "c3775b18650fedf9f3686bf16251efe2a30525da4f5178b6cb4fd4cfc49ffeb3",
+  "blank-line-range": "361dbaaa290b3dcea11e741204c8d668ce93ab7bc12834e531a6899004360928",
+  "mangled/blank-line-range": "62858915ced151d95d317fe429a9abb6827a3a30ac50a105f1ec29e9797eb156"
+ },
+ "kernels/pooling/maxpool2d_tm_ct/maxpool2d_tm_ct.asm": {
+  "input": "c9af282cf3d9e407af600ffbedf0f2fa5452c1c9e18d3b0b660c4713adea6748",
+  "mangled": "29315a2cc805ac43a2791bbbb89f1c13fb416a9600ce07ecbd5669af61118ed9",
+  "default": "d9ad9421a5ca73a3b4858030aaf5d3eaa72a3288199c10e823b2a56f7ce18703",
+  "mangled/default": "d9ad9421a5ca73a3b4858030aaf5d3eaa72a3288199c10e823b2a56f7ce18703",
+  "blank-line": "405e79744361f0ff9d7d7825621340fc02487c2bbeaa1555392cabd685b08fa0",
+  "mangled/blank-line": "405e79744361f0ff9d7d7825621340fc02487c2bbeaa1555392cabd685b08fa0",
+  "indent-tab": "abe3d437ce0b948c963a799e4451eee63b79ab259b2a899cb54d9209b3d8cd3b",
+  "mangled/indent-tab": "abe3d437ce0b948c963a799e4451eee63b79ab259b2a899cb54d9209b3d8cd3b",
+  "indent-2-range": "eac2556e18304c7d03a31c4ebb4af5801be5beddb351ce97d8bfa90f72220ff9",
+  "mangled/indent-2-range": "a2ba6c8a934cb4b1fc977832a1031f35dd31a15b9a2e0f8a2c298664833926b2",
+  "blank-line-range": "98c5e2c40f208a3cea408b9a1a08461d90029abd020c49345e1c52810edcfd43",
+  "mangled/blank-line-range": "95ad647b75e3a84aebbf95a5168dd34282c36769281a43f5954a49335e8f7085"
+ },
  "kernels/pooling/maxpool2d_window/maxpool2d_window.asm": {
   "input": "4017c573350f22d6e481d1eca109ea062f50e17da28c34ec19537fc7f63881c2",
   "mangled": "c994ae1d886b6f9a75999d02c3e255d3650f79b7e281b1f5513ac4fb8b9cff08",
@@ -614,6 +656,20 @@
   "mangled/indent-2-range": "6a7dae4676f53368742cdaf3aba61459078b3e8c1a4de60ff5234e65e35f3905",
   "blank-line-range": "244ecb1194ab64bd26ce668fbf75143c55ff9c3575e01a299b3f482f623a1132",
   "mangled/blank-line-range": "c516274217311250b2d54cf3dc996d8aad5f94baa09f109eb60813b9411807a1"
+ },
+ "kernels/pooling/maxpool_points/maxpool_points.asm": {
+  "input": "67823037b32b1d1cb78a97cd46fb68bd58192bf1ed0f49a69f23245371a09f9e",
+  "mangled": "75b0f32a09a3d2ae893e756d1b8ec76d270bfc814207a18e5541049dee17f5ee",
+  "default": "67823037b32b1d1cb78a97cd46fb68bd58192bf1ed0f49a69f23245371a09f9e",
+  "mangled/default": "67823037b32b1d1cb78a97cd46fb68bd58192bf1ed0f49a69f23245371a09f9e",
+  "blank-line": "cb2ea8fc529c913fa781d1b33d23547902c929b61e5e3db0907d1e677e54e1c5",
+  "mangled/blank-line": "cb2ea8fc529c913fa781d1b33d23547902c929b61e5e3db0907d1e677e54e1c5",
+  "indent-tab": "873073cdb4b9343bc7b322decc97180bbeb17525835e24566794fd4c469422cf",
+  "mangled/indent-tab": "873073cdb4b9343bc7b322decc97180bbeb17525835e24566794fd4c469422cf",
+  "indent-2-range": "517b3072b0d82f73b51c49a73ca8a4a48482ea9ad7190be4e8661cf88997f3ca",
+  "mangled/indent-2-range": "c659552c212db1109b9cc6da18aa81bda8419bc503d32e40279de180b60318b5",
+  "blank-line-range": "898be9981ab579d01b374fe8e9f02f373b3a2d9b4d59bdc34ee39fad0c159bb9",
+  "mangled/blank-line-range": "832d61dc5ae3fda19d29c733c2fbd7e9259762674b999f33b2ad44418237a1a8"
  },
  "kernels/projections/packed_output_linear/packed_output_linear.asm": {
   "input": "a349551b40eea89f58bd8b34130e122a2b8862e24c34dc3767896ea331ca5d3d",
