@@ -226,6 +226,8 @@ class RunResult:
         raw_outputs: Each output region's XMEM bytes, before unpacking.
         raw_metadata: Each output region's metadata words, one per row, in NX8
             (empty in FP32, which has none).
+        plan: The checked case the run used (``None`` if the user quit the
+            debugger), so a caller does not plan it a second time.
         comparisons: Each output held to its golden; empty without one.
         fault: The fault the run stopped on, if it faulted.
         alias_profile: The run's ``AliasProfile``, when it was profiled.
@@ -261,6 +263,7 @@ class RunResult:
     raw_metadata: Mapping[str, tuple[int, ...]] = field(
         default_factory=lambda: MappingProxyType({})
     )
+    plan: CasePlan | None = None
     alias_profile: AliasProfile | None = None
     quit: bool = False
     halted: bool = True
@@ -852,6 +855,7 @@ def run_kernel(
         outputs=MappingProxyType(outputs),
         raw_outputs=MappingProxyType(raw),
         raw_metadata=MappingProxyType(metadata),
+        plan=plan,
         comparisons=comparisons,
         fault=fault,
         alias_profile=ran.profile,

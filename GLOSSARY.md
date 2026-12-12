@@ -110,7 +110,7 @@ A region a program reaches through a table ID held in a CR and a row offset in a
 _Avoid_: buffer (for a table), cache line
 
 **Scratchpad table**:
-A table the program writes and reads back in any order within one kernel. Its rows stay in XMEM until the kernel ends, so it must fit XMEM: 16 banks of 1024 rows, 16384 rows in NX8 (2 MB). A table larger than XMEM is a read or write table, not a scratchpad table.
+A table the program writes and reads back in any order within one kernel. Its rows stay in XMEM until the kernel ends, so it must fit the banks XMEM has left after the kernel's other tables (a bank is 1024 rows; a kernel that streams one input and one output through a bank each leaves 14 of the 16). A table larger than those banks is a read or write table, not a scratchpad table.
 
 **LR (loop register)**:
 One of LR0–LR15, the 32-bit scalar registers that Control-stage instructions compute with: loop counters, row indices, addresses.

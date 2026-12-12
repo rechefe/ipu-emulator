@@ -1,6 +1,9 @@
 """The crm golden vectors (:golden_vectors, issue #327), read as a bench reads them:
 the tar, ``json`` and raw bytes, no harness.
 
+This is the nightly tier's: the tar holds every E4 case (40 MB, minutes to
+write). The default tier replays three small cases in test_replay_golden_vectors.py.
+
 The tar is data of this target: if it is missing, collection fails rather than
 the tests silently checking nothing.
 """
@@ -14,6 +17,7 @@ import pytest
 #: XMEM's rows in NX8 flat addressing (16 banks x 1024 rows); a table past it must spill.
 XMEM_ROWS = 16384
 ROW_BYTES = 128
+BANK_ROWS = 1024
 
 
 def _tar_path() -> Path:
@@ -99,10 +103,11 @@ def test_the_big_cases_have_a_table_larger_than_xmem(vectors, folder, table):
     assert big and all(t["rows"] > XMEM_ROWS for t in big)
 
 
-def test_the_scratchpad_default_fills_xmem_and_stays_resident(vectors):
+def test_the_scratchpad_default_leaves_banks_for_x_and_y_and_stays_resident(vectors):
     _, manifests = vectors
     (pad,) = (t for t in manifests["scratchpad/default"]["tables"] if t["name"] == "pad")
-    assert pad["rows"] == XMEM_ROWS and pad["whole_run"]
+    assert pad["whole_run"]
+    assert pad["rows"] == 14 * BANK_ROWS  # x and y stream through the other two banks
 
 
 def test_a_streamed_table_declares_its_reach_back(vectors):

@@ -5,7 +5,11 @@
 # gen.py, beside them, is the family's case generator (data, loaded by path).
 #
 # :golden_vectors writes every case's inputs, table set, program and expected
-# output as files (docs/content/kernels/golden-vectors.md); :tests checks them.
+# output as files (docs/content/kernels/golden-vectors.md), 40 MB from every E4
+# case; it is manual (`bazel build //kernels/crm:golden_vectors`) and only the
+# nightly tier's :tests_nightly (test_full_golden_vectors.py) reads it.
+# :golden_vectors_small is three small cases, which the default tier's :tests
+# replays on the reference model (test_replay_golden_vectors.py).
 
 load("@ipu_deps//:requirements.bzl", "requirement")
 load("@rules_python//python:defs.bzl", "py_binary")
@@ -14,7 +18,8 @@ load(":registry.bzl", "ENTRIES")
 
 ipu_kernel_family(
     entries = ENTRIES,
-    tests_data = [":golden_vectors"],
+    tests_data = [":golden_vectors_small"],
+    tests_nightly_data = [":golden_vectors"],
 )
 
 _TOOL = "//src/ipu-harness:src/ipu_harness/golden_vectors.py"
@@ -43,6 +48,25 @@ genrule(
     outs = ["golden_vectors.tar"],
     cmd = "$(execpath :golden_vectors_tool) $@ kernels/crm/handoff kernels/crm/scratchpad " +
           " ".join(["$(execpath registry.toml)::" + e["name"] for e in ENTRIES]),
+    tags = ["manual"],
     tools = [":golden_vectors_tool"],
     visibility = ["//visibility:public"],
+)
+
+# The default tier's three small cases (1024, 1024 and 2560 rows: a staged
+# kernel, a scratchpad one and a repeated read).
+genrule(
+    name = "golden_vectors_small",
+    srcs = [
+        "registry.toml",
+        ":files",
+        "//kernels/crm/handoff:handoff_files",
+        "//kernels/crm/scratchpad:scratchpad_files",
+        "//kernels/crm/window_matmul:window_matmul_files",
+    ],
+    outs = ["golden_vectors_small.tar"],
+    cmd = "$(execpath :golden_vectors_tool) --case handoff/fits --case scratchpad/fits " +
+          "--case crm_repeat_fits/default $@ kernels/crm/handoff kernels/crm/scratchpad " +
+          "$(execpath registry.toml)::crm_repeat_fits",
+    tools = [":golden_vectors_tool"],
 )

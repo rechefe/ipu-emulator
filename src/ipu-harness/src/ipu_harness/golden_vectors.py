@@ -1,6 +1,6 @@
 """Golden vectors: a kernel's cases as files a bench can read without this repo.
 
-    golden_vectors.py [--format e4] OUT.tar KERNEL...
+    golden_vectors.py [--format e4] [--case KERNEL/CASE ...] OUT.tar KERNEL...
 
 KERNEL is a ``kernel.toml``, a kernel folder, or ``<registry.toml>::<name>``
 (:func:`ipu_harness.family.split_ref`). For each case of each kernel that runs
@@ -17,7 +17,7 @@ in the format (NX8 by default: ``e4``), the tar holds a folder
 The manifest (``schema`` :data:`SCHEMA`) lists the files, where each region
 sits in XMEM, the table set (table ID to first row and rows, with each table's
 ``jump_back``, ``repetitions`` and role) and the registers the program starts
-with. The format is documented in ``docs/content/kernels/golden-vectors.md``.
+with, and the case's parameters. The format is documented in ``docs/content/kernels/golden-vectors.md``.
 Nothing here needs torch: only the harness that made the vectors does.
 
 A case's vectors are written only when the case passes: a vector is a golden.
@@ -30,7 +30,7 @@ import json
 import sys
 import tarfile
 import tempfile
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any
@@ -43,7 +43,7 @@ from ipu_harness.cases import Case, expand, inputs_for
 from ipu_harness.family import load_kernel
 from ipu_harness.manifest import KernelManifest
 from ipu_harness.packing import pack
-from ipu_harness.params import CasePlan, plan_case
+from ipu_harness.params import CasePlan
 from ipu_harness.runner import RunOptions, RunResult, run_kernel
 from ipu_harness.stages import stage_programs
 from ipu_harness.table_ids import TableSet
@@ -141,15 +141,23 @@ def _tables(plan: CasePlan, result: RunResult) -> list[dict[str, Any]]:
 
 
 def _table_set(tables: Sequence[Mapping[str, Any]]) -> dict[str, dict[str, int]]:
-    """Table ID to the XMEM rows it names: its rows and its overhead rows."""
-    return {
-        str(table["table_id"]): {
-            "first_row": table["first_row"],
-            "rows": table["rows"] + table["overhead_rows"],
-        }
-        for table in tables
-        if table["table_id"] is not None
-    }
+    """Table ID to the XMEM rows it names: its rows and its overhead rows.
+
+    One set for the whole case: a staged kernel lists a table once for each
+    stage that uses it, and the set holds it once, with the most rows any stage
+    gives it (a table keeps its ID and first row across the stages).
+    """
+    merged: dict[str, dict[str, int]] = {}
+    for table in tables:
+        if table["table_id"] is None:
+            continue
+        rows = table["rows"] + table["overhead_rows"]
+        entry = merged.setdefault(
+            str(table["table_id"]), {"first_row": table["first_row"], "rows": rows}
+        )
+        assert entry["first_row"] == table["first_row"], table["name"]  # one ID, one first row
+        entry["rows"] = max(entry["rows"], rows)
+    return merged
 
 
 def export_case(manifest: KernelManifest, case: Case, fmt: Variant, folder: Path) -> Path:
@@ -170,7 +178,8 @@ def export_case(manifest: KernelManifest, case: Case, fmt: Variant, folder: Path
     result = run_kernel(manifest, case, fmt, RunOptions(tables=True))
     if not result.passed:
         raise ConfigurationError(f"{result.describe()}: a case that fails has no golden vectors")
-    plan = plan_case(manifest, case.values, fmt, case=case.decl)
+    assert result.plan is not None  # a run that halted kept its plan
+    plan = result.plan
     inputs = inputs_for(case, plan).tensors
     folder.mkdir(parents=True, exist_ok=True)
     tables = _tables(plan, result)
@@ -183,6 +192,7 @@ def export_case(manifest: KernelManifest, case: Case, fmt: Variant, folder: Path
         "case": case.name,
         "format": fmt.value,
         "row_bytes": fmt.row_bytes,
+        "params": dict(plan.params),
         "programs": _programs(plan, folder),
         "registers": [
             {"register": w.register, "value": w.value, "source": w.source} for w in registers
@@ -197,13 +207,17 @@ def export_case(manifest: KernelManifest, case: Case, fmt: Variant, folder: Path
     return path
 
 
-def export_kernel(ref: str, fmt: Variant, out_dir: Path) -> list[Path]:
+def export_kernel(
+    ref: str, fmt: Variant, out_dir: Path, only: Collection[str] | None = None
+) -> list[Path]:
     """Every case of kernel ``ref`` that runs in ``fmt``, written under ``out_dir``.
 
     Args:
         ref: A kernel reference (:func:`ipu_harness.family.split_ref`).
         fmt: The element format.
         out_dir: The root; each case goes to ``<kernel>/<case>``.
+        only: ``<kernel>/<case>`` names; when given, only these cases are
+            written (a small bench set, or a test's).
 
     Returns:
         The manifests written.
@@ -215,7 +229,9 @@ def export_kernel(ref: str, fmt: Variant, out_dir: Path) -> list[Path]:
     return [
         export_case(manifest, case, fmt, out_dir / manifest.name / _folder_name(case.name))
         for case in expand(manifest)
-        if fmt in case.formats and case.tier == "default"
+        if fmt in case.formats
+        and case.tier == "default"
+        and (only is None or f"{manifest.name}/{case.name}" in only)
     ]
 
 
@@ -241,6 +257,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     """The command line. Returns the exit code."""
     parser = argparse.ArgumentParser(prog="golden_vectors.py", description=__doc__.splitlines()[0])
     parser.add_argument("--format", default="e4", help="the element format (default: e4, NX8)")
+    parser.add_argument(
+        "--case",
+        action="append",
+        metavar="KERNEL/CASE",
+        help="write only this case (repeatable); default: every default-tier case",
+    )
     parser.add_argument("output", type=Path, help="the .tar file to write")
     parser.add_argument("kernels", nargs="+", help="kernel.toml, a folder, or REGISTRY.toml::NAME")
     args = parser.parse_args(argv)
@@ -248,7 +270,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         fmt = as_variant(args.format)
         with tempfile.TemporaryDirectory() as work:
             for ref in args.kernels:
-                export_kernel(ref, fmt, Path(work))
+                export_kernel(ref, fmt, Path(work), args.case)
             _pack_tar(Path(work), args.output)
     except (IpuError, ConfigurationError, OSError) as error:
         print(f"error: {error}", file=sys.stderr)
