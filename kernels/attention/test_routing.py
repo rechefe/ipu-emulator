@@ -12,7 +12,9 @@ tells them apart. Each kernel takes exactly its layer's ``(n_tok, d)``;
 
 The family's other kernels (``OTHERS``: any-shape token-major, windowed,
 per-frame, GQA and decode attention) are named here too, so a kernel added to
-the family is pinned: each takes an op of its own, never a chain's.
+the family is pinned: each takes an op of its own, never a chain's. ``OTHERS``
+may name a kernel the tree does not hold yet (the PR series adds the family a
+PR at a time); a family kernel it does not name fails.
 """
 
 from __future__ import annotations
@@ -59,7 +61,7 @@ def test_every_chain_kernel_is_one_op_of_one_chain(registry):
     names = [m.name for op in OPS for m in registry.kernels(op)]
     assert sorted(names) == sorted(kernel_name(op, la) for op in OPS for la in LAYERS)
     assert set(names) <= family
-    assert family - set(names) == OTHERS
+    assert family - set(names) <= OTHERS
     assert not {m.op for m in registry.kernels() if m.name in OTHERS} & set(OPS)
 
 
