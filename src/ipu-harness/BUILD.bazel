@@ -369,9 +369,21 @@ py_binary(
     deps = [":ipu_harness_lib"],
 )
 
+# The golden vectors of a small kernel, read back with numpy only (no torch).
+py_pytest_test(
+    name = "test_golden_vectors",
+    srcs = ["test/test_golden_vectors.py"],
+    deps = [
+        ":ipu_harness_lib",
+        ":scale_kernel",
+        requirement("pytest"),
+    ],
+)
+
 # What every ipu_kernel() target runs (E06-13, kernels/defs.bzl): the entry, the
 # generated case x format tests and their fixtures (pytest, so not in the library).
 exports_files([
+    "src/ipu_harness/golden_vectors.py",
     "src/ipu_harness/kernel_test.py",
     "src/ipu_harness/manifest_json.py",
     "src/ipu_harness/registry_bzl.py",

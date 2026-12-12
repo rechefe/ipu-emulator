@@ -1,0 +1,20 @@
+{#- rows.asm.j2 -- the loop the crm kernels share: one row in, one row out.
+
+    scaled_rows(label, src, scale, activation, dst, rows, qf) writes
+        dst[i] = activation(src[i] * scale)    for i in 0 .. rows - 1,
+    one XMEM row (128 elements) per iteration, src read once and dst written
+    once, both in rising row order. src and dst name the CRs that hold the two
+    tables; scale the CR with the MULT constant; qf the CR whose low half holds
+    the case's QF (the MULT's and the store's). The caller sets LR0 and LR1 to 0
+    before the loop: LR0 is the MULT element and mask shift, LR1 the row.
+    Used by handoff (produce.asm, consume.asm) and scratchpad (its write loop).
+-#}
+{%- macro scaled_rows(label, src, scale, activation, dst, rows, qf) %}
+{{ label }}:
+    LD.MULT             R0 LR1 {{ src }} ;;
+    MULT.VE             LR0 {{ scale }} 0 LR0 CR15.L {{ qf }}.L ;
+    ACC.ADD.FIRST ;;
+    ACTIVATE.QUANTIZE   {{ activation }} CR15.L {{ qf }}.L {{ dst }} LR1 ;;
+    INC                 LR1 1 ;;
+    BLT.S               LR1 {{ rows }} {{ label }} ;;
+{%- endmacro %}

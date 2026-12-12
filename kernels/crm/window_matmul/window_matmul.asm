@@ -1,4 +1,4 @@
-{#- window_matmul.asm -- y[i * tiles + t] = a[i, :k] @ w[t * stride : t * stride + k], in NX8.
+{#- window_matmul.asm -- y[i * tiles + t] = a[i, :k] @ w[t * stride : t * stride + k], in NX8 and FP32.
 
     The template of the crm registry entries (issue #327): one program whose
     weight table w is streamed through MULT.RC.VE window by window, so the

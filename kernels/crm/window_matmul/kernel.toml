@@ -25,7 +25,7 @@ shape = ["m", "k"]
 range = { nx8 = [-4, 4] }
 
 [inputs.w]
-shape = ["(tiles - 1) * stride + k", 128]
+shape = ["rows_w", 128]
 range = { nx8 = [-4, 4] }
 
 [outputs.y]

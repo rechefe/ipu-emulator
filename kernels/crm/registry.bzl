@@ -5,4 +5,6 @@ ENTRIES = [
     {"name": "crm_repeat_fits", "template": "window_matmul"},
     {"name": "crm_repeat_spills", "template": "window_matmul"},
     {"name": "crm_strided_pages", "template": "window_matmul"},
+    {"name": "crm_stream_2x", "template": "window_matmul"},
+    {"name": "crm_repeat_2x", "template": "window_matmul"},
 ]

@@ -1,10 +1,11 @@
 # handoff: two consecutive kernels, mid = x * s then y = relu(mid * u), where
 # the first kernel's output table mid is the second's input, read in place
-# (issue #327). Every table of the default case is 16512 rows, larger than the
-# hardware's 16384-row XMEM, so the Cache Unit must write mid's pages back in
-# stage 1 and bring them in again in stage 2. The emulator's NX8 reaches only
-# 16384 rows, so that case runs in FP32 (a row is 128 elements in both
-# modes); the fits case runs the same programs in E4 inside XMEM.
+# (issue #327). The default case's tables are 16512 rows each, larger than the
+# hardware's 16384-row XMEM, and the twice case's are twice that, so the Cache
+# Unit must write mid's pages back in stage 1 and bring them in again in stage
+# 2. Both run in E4 (NX8), the hardware's format, and the default one also in
+# FP32 (a row is 128 elements in both modes); the fits case runs the same
+# programs inside XMEM.
 [kernel]
 op = "crm_handoff"
 formats = ["fp32", "e4"]
@@ -58,7 +59,14 @@ tolerance = { fp32 = "EXACT", nx8 = "EXACT" }
 rows = 16512
 s = 2.0
 u = -0.5
-formats = ["fp32"]
+formats = ["fp32", "e4"]
+generator = "../gen.py:small_integers"
+
+[cases.twice]                                     # 32768 rows: twice XMEM, in E4
+rows = 32768
+s = 2.0
+u = -0.5
+formats = ["e4"]
 generator = "../gen.py:small_integers"
 
 [cases.fits]                                      # 1024 rows: one bank, in E4
