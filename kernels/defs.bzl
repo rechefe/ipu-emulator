@@ -136,7 +136,8 @@ def ipu_kernel_family(
         tests_size = "medium",
         tests_shard_count = None,
         tests_nightly_shard_count = None,
-        tests_data = []):
+        tests_data = [],
+        tests_nightly_data = []):
     """Declare one family, //kernels/<family> (E06-18), and its registry entries (E06-17).
 
     * :lib: the family's Python, ipu_kernels.<family> (packs, stages, layer
@@ -177,6 +178,7 @@ def ipu_kernel_family(
         tests_shard_count: shards of :tests (pytest_shard_plugin splits the collected tests).
         tests_nightly_shard_count: shards of :tests_nightly.
         tests_data: more data of :tests.
+        tests_nightly_data: more data of :tests_nightly (a heavy file the default tier must not build).
     """
     package = native.package_name()
     family = package.rpartition("/")[2]
@@ -203,16 +205,16 @@ def ipu_kernel_family(
     )
     # A template is also one of the family's KERNELS: list each folder once.
     folders = {k: None for k in KERNELS.get(family, []) + [e["template"] for e in entries]}
-    for target, srcs, test_size, shards, tags in [
-        ("tests", family_tests, tests_size, tests_shard_count, []),
-        ("tests_nightly", full_tests, "enormous", tests_nightly_shard_count, ["nightly"]),
+    for target, srcs, test_size, shards, tags, extra_data in [
+        ("tests", family_tests, tests_size, tests_shard_count, [], tests_data),
+        ("tests_nightly", full_tests, "enormous", tests_nightly_shard_count, ["nightly"], tests_nightly_data),
     ]:
         if not srcs:
             continue
         py_pytest_test(
             name = target,
             srcs = srcs,
-            data = [":files"] + ["//%s/%s:%s_files" % (package, k, k) for k in sorted(folders.keys())] + tests_data,
+            data = [":files"] + ["//%s/%s:%s_files" % (package, k, k) for k in sorted(folders.keys())] + extra_data,
             deps = _test_deps(package) + (["//kernels:all_kernels"] if tests_tree else []) + extra_deps +
                    (["//tools:pytest_shard_plugin"] if shards else []),
             args = ["-p", "pytest_shard_plugin"] if shards else [],

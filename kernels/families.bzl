@@ -38,6 +38,7 @@ KERNELS = {
         "depthwise_conv_tpl",
         "pointwise_conv_tpl",
     ],
+    "crm": ["handoff", "scratchpad", "window_matmul"],
     "detect": ["channel_peak", "score_threshold"],
     "elementwise": ["residual_add", "residual_add_rows", "scale"],
     "linear": ["fully_connected"],
