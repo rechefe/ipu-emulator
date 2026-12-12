@@ -208,9 +208,9 @@ constant also takes a vector register and an XMEM row.
 The hardware activations (`ACTIVATE.QUANTIZE`, the architecture spec's list)
 are `identity`, `relu`, `relu6`, `reciprocal`, `rsqrt`, `exp2` and `generic`,
 which evaluates the table `LD.LUT` loaded. The emulator-only
-`ACTIVATE.EXACT` (FP32 mode only) has the 13 exact functions of
+`ACTIVATE.EXACT` (FP32 mode only) has the 15 exact functions of
 `activations.py`: `identity`, `relu`, `relu6`, `sigmoid`, `tanh`, `gelu`,
-`softplus`, `elu`, `exp2`, `reciprocal`, `rsqrt`, `silu` and `window`.
+`softplus`, `elu`, `exp2`, `reciprocal`, `rsqrt`, `silu`, `window`, `mish` and `gelu_tanh`.
 Neither has `exp`, `log`, `sqrt`, `abs`, `sign`, `clamp` or `pow`.
 `reciprocal` and `rsqrt` are native, so no kernel needs a Newton-Raphson
 divide.
