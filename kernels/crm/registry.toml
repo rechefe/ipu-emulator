@@ -1,16 +1,16 @@
 # The crm family's registry entries (issue #327): window_matmul at the shapes
 # whose weight table w walks XMEM as the Cache Unit's replacement block must
 # handle. XMEM holds 16 banks x 1024 rows = 16384 rows of 128 B; each table
-# below but crm_repeat_fits's is larger. The emulator lets NX8 address only
-# those 16384 rows (ipu_emu.geometry.EIGHT_BIT_ROWS), so an entry with a
-# larger table runs in FP32, whose 512 B rows reach its whole 512 MiB XMEM: a
-# row is 128 elements in both modes, so the rows each access names, which the
-# Cache Unit sees, are the same. `bazel test //kernels/crm:<name>` runs one.
+# below but crm_repeat_fits's is larger. A flat NX8 address reaches only those
+# 16384 rows (ipu_emu.geometry.EIGHT_BIT_ROWS), but a table's rows go on to the
+# end of the allocation (table mode, ISA 2.2.0: the CR holds a table ID and the
+# LR a row offset), so each entry runs in both e4 (NX8) and fp32. A row is 128
+# elements in both modes, so the rows each access names, which the Cache Unit
+# sees, are the same. `bazel test //kernels/crm:<name>` runs one.
 
 [[kernel]]
 name = "crm_stream_matmul"
 template = "window_matmul"
-formats = ["fp32"]
 params = { m = 1, k = 128, stride = 96, tiles = 171 }
 doc = "w of 16448 rows, read once in rising order, jump_back 32"
 
@@ -23,13 +23,11 @@ doc = "w of 2560 rows (3 banks), read 3 times"
 [[kernel]]
 name = "crm_repeat_spills"
 template = "window_matmul"
-formats = ["fp32"]
 params = { m = 2, k = 128, stride = 128, tiles = 129 }
 doc = "w of 16512 rows, read 2 times"
 
 [[kernel]]
 name = "crm_strided_pages"
 template = "window_matmul"
-formats = ["fp32"]
 params = { m = 1, k = 128, stride = 2048, tiles = 9 }
 doc = "w of 16512 rows: the first 129 rows of every other 1024-row page"
