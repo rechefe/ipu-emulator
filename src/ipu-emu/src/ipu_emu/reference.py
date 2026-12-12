@@ -78,6 +78,9 @@ API_VERSION = "2.3.0"
 
 #: The table IDs a CR can hold: 0 .. 15.
 _TABLE_IDS = 16
+# ARCH-ipu-top section 9: the offset of a table row address is 20 bits.
+TABLE_OFFSET_BITS = 20
+TABLE_MAX_ROWS = 1 << TABLE_OFFSET_BITS
 
 
 class RunState(str, enum.Enum):
@@ -415,12 +418,14 @@ class ReferenceModel:
             tables: Table ID -> ``(first_row, row_count)``, or ``None`` to
                 unbind. IDs are 0-15; a table's rows lie inside XMEM in the
                 running element format (from 2.3.0 in NX8 too, up to the
-                allocation: only flat addressing is held to 2 MB), and
-                tables may overlap. The mapping is copied.
+                allocation: only flat addressing is held to 2 MB), a table
+                has at most 2**20 rows (the offset is 20 bits, ARCH-ipu-top
+                section 9), and tables may overlap. The mapping is copied.
 
         Raises:
             ConfigurationError: The model is running or faulted, an ID is not
-                0-15, a table has no rows or reaches outside XMEM.
+                0-15, a table has no rows or more than 2**20, or reaches outside
+                XMEM.
         """
         self._writable()
         if tables is None:
@@ -434,6 +439,8 @@ class ReferenceModel:
             detail = (
                 "has no rows"
                 if rows < 1
+                else f"has {rows} rows, more than the {TABLE_MAX_ROWS} a {TABLE_OFFSET_BITS}-bit offset reaches"
+                if rows > TABLE_MAX_ROWS
                 else xmem_table_row_fault(self._state, first_row)
                 or xmem_table_row_fault(self._state, last_row)
             )

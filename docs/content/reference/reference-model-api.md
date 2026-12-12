@@ -69,7 +69,8 @@ a separate promise.
   With none bound, the reset state, a CR holds a flat row as before. 2.2.0
   also added the field `XmemAccess.storage_row` (default `None`); 2.3.0
   changed no signature: `bind_tables()` accepts an NX8 table whose rows pass
-  row 16383, up to the end of the allocation, which 2.2.0 refused. A flat row
+  row 16383, up to the end of the allocation, which 2.2.0 refused, and
+  refuses a table of more than 2^20 rows (the offset is 20 bits). A flat row
   is still held to 16383 in NX8, and a table reaching past the allocation is
   still refused.
   Nothing earlier changed.

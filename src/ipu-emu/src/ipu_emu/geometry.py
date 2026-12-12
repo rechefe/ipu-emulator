@@ -386,7 +386,7 @@ def table_row_check(state: IpuState, table: int, offset: int) -> tuple[FaultId, 
     """F-6 and why, when *table* and *offset* name no legal XMEM row.
 
     The table (bound set only: its ID is bound, the offset inside it), then the
-    row it resolves to (:func:`xmem_row_fault`).
+    row it resolves to (:func:`xmem_table_row_fault`).
     """
     if state.table_map is None:
         return xmem_row_check(state, table + offset)
