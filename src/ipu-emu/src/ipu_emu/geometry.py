@@ -306,15 +306,28 @@ def cr_scalar(state: IpuState, cr_idx: int, word: int | None = None) -> float:
     return constant_value(cr_idx, value)
 
 
-def xmem_row_fault(state: IpuState, row: int) -> str | None:
+def xmem_row_fault(state: IpuState, row: int, *, tabled: bool | None = None) -> str | None:
     """Why *row* is no XMEM row of the active mode (fault F-6), or ``None``.
 
     A pure check of the row itself; :func:`xmem_row_addr` raises on it, and
     the precise-fault check phase (E04-20) evaluates it before the word runs.
+
+    Flat addressing in NX8 reaches only the first ``EIGHT_BIT_ROWS`` rows
+    (2 MB). In table mode (2.2.0) the row is a table's first row plus an
+    offset and reaches the whole allocation, so the NX8 limit does not apply.
+
+    Args:
+        state: The state, for its mode and its table set.
+        row: The row.
+        tabled: Whether the row is a table mode's; ``None`` takes it from the
+            state (a table set is bound). ``bind_tables`` passes ``True``
+            before the set is bound.
     """
     if row < 0:
         return f"XMEM row must be non-negative; got {row}"
-    if not _is_wide(state) and row >= EIGHT_BIT_ROWS:
+    if tabled is None:
+        tabled = state.table_map is not None
+    if not tabled and not _is_wide(state) and row >= EIGHT_BIT_ROWS:
         return (
             f"XMEM row {row} is out of range in NX8 mode "
             f"(rows 0..{EIGHT_BIT_ROWS - 1}, the first "
@@ -392,7 +405,8 @@ def xmem_row_addr(state: IpuState, row: int) -> int:
     addresses — one row is LANES elements, so the same row number reaches
     the same logical row in every format at different byte offsets. XMEM is
     allocated at XMEM_SIZE_BYTES unconditionally; an 8-bit format may only
-    *address* the first EIGHT_BIT_ROWS rows (2 MB) of that allocation.
+    *address* the first EIGHT_BIT_ROWS rows (2 MB) of that allocation in flat
+    mode, and all of it through a bound table set.
 
     This only translates and range-checks the row itself; the resulting
     address's actual payload is bounds-checked by

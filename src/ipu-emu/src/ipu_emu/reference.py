@@ -414,8 +414,9 @@ class ReferenceModel:
         Args:
             tables: Table ID -> ``(first_row, row_count)``, or ``None`` to
                 unbind. IDs are 0-15; a table's rows lie inside XMEM in the
-                running element format, and tables may overlap. The mapping is
-                copied.
+                running element format (in NX8 a table may pass row 16383, up
+                to the allocation: only flat addressing is held to 2 MB), and
+                tables may overlap. The mapping is copied.
 
         Raises:
             ConfigurationError: The model is running or faulted, an ID is not
@@ -433,7 +434,8 @@ class ReferenceModel:
             detail = (
                 "has no rows"
                 if rows < 1
-                else xmem_row_fault(self._state, first_row) or xmem_row_fault(self._state, last_row)
+                else xmem_row_fault(self._state, first_row, tabled=True)
+                or xmem_row_fault(self._state, last_row, tabled=True)
             )
             if detail is not None:
                 raise ConfigurationError(
