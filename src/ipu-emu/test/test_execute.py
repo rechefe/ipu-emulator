@@ -2727,6 +2727,59 @@ class TestActivateExact:
     def test_sigmoid_is_exact(self):
         assert self._exact("sigmoid", [0.0], 1)[0] == 0.5
 
+    # Expected values below were computed once with torch 2.11 in float64, then rounded to FP32:
+    #   F.mish(torch.tensor(xs, dtype=torch.float64)).numpy().astype(numpy.float32)
+    #   F.gelu(torch.tensor(xs, dtype=torch.float64), approximate="tanh").numpy().astype(numpy.float32)
+    # They are literals so the test does not share a formula (or a typo'd constant) with the code.
+    _MISH_TORCH = (
+        (-100.0, -3.7204474227823893e-42),
+        (-20.0, -4.122307117881974e-08),
+        (-3.0, -0.14564746618270874),
+        (-1.0, -0.30340147018432617),
+        (-0.5, -0.22074377536773682),
+        (-1e-3, -0.0005996800027787685),
+        (0.0, 0.0),
+        (1e-3, 0.0006003199960105121),
+        (0.5, 0.37524521350860596),
+        (1.0, 0.8650984168052673),
+        (3.0, 2.98653507232666),
+        (20.0, 20.0),
+        (100.0, 100.0),
+    )
+    _GELU_TANH_TORCH = (
+        (-1e30, -0.0),
+        (-100.0, -0.0),
+        (-20.0, -0.0),
+        (-3.0, -0.003637392073869705),
+        (-1.0, -0.15880800783634186),
+        (-0.5, -0.1542859971523285),
+        (-1e-3, -0.0004996010684408247),
+        (0.0, 0.0),
+        (1e-3, 0.0005003989208489656),
+        (0.5, 0.3457140028476715),
+        (1.0, 0.8411920070648193),
+        (3.0, 2.9963626861572266),
+        (20.0, 20.0),
+        (100.0, 100.0),
+        (1e30, 1.0000000150474662e30),
+    )
+
+    def _check_against_torch(self, fn: str, table) -> None:
+        xs = [x for x, _ in table]
+        stored = self._exact(fn, xs, len(xs))
+        for (x, expected), y in zip(table, stored[: len(xs)], strict=True):
+            # Relative 1e-6 (FP32 rounding), the sign of zero and of the tails included.
+            assert y == pytest.approx(expected, rel=1e-6, abs=0.0), (fn, x)
+            assert math.copysign(1.0, y) == math.copysign(1.0, expected), (fn, x)
+
+    def test_mish_matches_torch(self):
+        """mish(x) = x * tanh(softplus(x)), finite at both tails (DP3's UNet activation)."""
+        self._check_against_torch("mish", self._MISH_TORCH)
+
+    def test_gelu_tanh_matches_torch(self):
+        """gelu_tanh is torch's F.gelu(approximate="tanh"), finite at both tails (SigLIP)."""
+        self._check_against_torch("gelu_tanh", self._GELU_TANH_TORCH)
+
     def test_the_handler_refuses_nx8_mode(self):
         """load_program refuses the program in NX8 mode; a word written into IMEM
         directly still meets the handler's guard."""
