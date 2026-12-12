@@ -9,16 +9,21 @@
       kernel.toml declares it whole_run.
     - Each row: LD.MULT into R0, MULT.VE by a MULT constant with ACC.ADD.FIRST,
       then ACTIVATE.QUANTIZE stores the accumulator (quantized to the case's QF
-      in NX8). The write loop is ../rows.asm.j2's scaled_rows.
+      in NX8).
     - The read row LR2 steps by step (< rows) and wraps by adding -rows once.
 
     LRs (each set by the program): LR0 = 0 (MULT element and mask shift);
     LR1 = the row written (pad, then y); LR2 = the row of pad read.
 -#}
-{% import "rows.asm.j2" as loops -%}
     SET                 LR0 CR0 ;
     SET                 LR1 CR0 ;;
-{{ loops.scaled_rows("write_loop", cr.x, cr.s, "identity", cr.pad, cr.rows, cr.qf) }}
+write_loop:
+    LD.MULT             R0 LR1 {{ cr.x }} ;;
+    MULT.VE             LR0 {{ cr.s }} 0 LR0 CR15.L {{ cr.qf }}.L ;
+    ACC.ADD.FIRST ;;
+    ACTIVATE.QUANTIZE   identity CR15.L {{ cr.qf }}.L {{ cr.pad }} LR1 ;;
+    INC                 LR1 1 ;;
+    BLT.S               LR1 {{ cr.rows }} write_loop ;;
 
     SET                 LR1 CR0 ;
     SET                 LR2 CR0 ;;

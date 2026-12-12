@@ -2,8 +2,7 @@
 # hardware's 2 MB XMEM (16 banks x 1024 rows of 128 B = 16384 rows), the
 # golden vectors for the Cache Unit's replacement block (issue #327). The
 # registry.toml entries fix window_matmul's shape for each access pattern;
-# gen.py, beside them, is the family's case generator (data, loaded by path),
-# and rows.asm.j2 the loop handoff and scratchpad share (a macro).
+# gen.py, beside them, is the family's case generator (data, loaded by path).
 #
 # :golden_vectors writes every case's inputs, table set, program and expected
 # output as files (docs/content/kernels/golden-vectors.md); :tests checks them.
