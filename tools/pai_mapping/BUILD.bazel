@@ -17,6 +17,7 @@ py_library(
         "//kernels:all_kernels",
         "//src/ipu-harness:ipu_harness_lib",
         "//src/ipu-isa:ipu_isa_lib",
+        requirement("tomli"),  # tomllib before Python 3.11
         # Those test files import torch (the reference each formula is checked against).
         requirement("torch"),
     ],
