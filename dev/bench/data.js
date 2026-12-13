@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797184087653,
+  "lastUpdate": 1797184090119,
   "repoUrl": "https://github.com/rechefe/ipu-emulator",
   "entries": {
     "Times and memory (smaller is better)": [
@@ -6146,6 +6146,64 @@ window.BENCHMARK_DATA = {
             "value": 6432.313448,
             "unit": "cycles/s",
             "extra": "default case; cycles=179282 run=27.872 s"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "name": "Eyal Rechef",
+            "username": "rechefe",
+            "email": "103856782+rechefe@users.noreply.github.com"
+          },
+          "committer": {
+            "name": "GitHub",
+            "username": "web-flow",
+            "email": "noreply@github.com"
+          },
+          "id": "44633d6c8a080ed67c18012f938e8cf25fc144ea",
+          "message": "Merge pull request #317 from rechefe/pr/02-pooling-tm-kernels\n\npooling: token-major pooling kernels (global_avgpool_tm, maxpool2d_tm, maxpool2d_tm_ct, maxpool_points)",
+          "timestamp": "2026-12-12T15:15:36Z",
+          "url": "https://github.com/rechefe/ipu-emulator/commit/44633d6c8a080ed67c18012f938e8cf25fc144ea"
+        },
+        "date": 1797184089810,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "assemble/words_per_s",
+            "value": 11338.204895,
+            "unit": "words/s",
+            "extra": "files=133 words=8378"
+          },
+          {
+            "name": "emulator/faithful/matmul_384x192_x128.default/cycles_per_s",
+            "value": 7732.844981,
+            "unit": "cycles/s",
+            "extra": "cycles=77186 best of 5: 9.982 s"
+          },
+          {
+            "name": "emulator/faithful/fully_connected.e4/cycles_per_s",
+            "value": 10887.695961,
+            "unit": "cycles/s",
+            "extra": "cycles=2674 best of 5: 0.246 s"
+          },
+          {
+            "name": "emulator/faithful/fully_connected.dynamic/cycles_per_s",
+            "value": 10488.528186,
+            "unit": "cycles/s",
+            "extra": "cycles=2674 best of 5: 0.255 s"
+          },
+          {
+            "name": "kernel/identity/cycles_per_s",
+            "value": 9659.502536,
+            "unit": "cycles/s",
+            "extra": "default case; cycles=17 run=0.002 s"
+          },
+          {
+            "name": "kernel/matmul_720x240_x128/cycles_per_s",
+            "value": 7685.649627,
+            "unit": "cycles/s",
+            "extra": "default case; cycles=179282 run=23.327 s"
           }
         ]
       }
