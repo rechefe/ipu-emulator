@@ -27,7 +27,6 @@ OWN_CR = [
     "projections/packed_output_linear_p4",
     "projections/proj_p4",
     "projections/proj_p4_2tg",
-    "projections/proj_p4_2tg_silu",
     "reshape/packed_pack",
     "reshape/packed_unpack",
     "softmax/softmax_columns_packed",

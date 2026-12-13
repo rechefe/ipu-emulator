@@ -318,9 +318,8 @@ emit a flat binary artifact consumed by the integration harness.
 
 ## 9. Implementation Plan
 
-The work is tracked as an **epic** plus focused sub-issues. Drafts of every
-issue live under `planning/riscv-host-integration/` in this repository and are
-ready to file.
+The work is planned as an **epic** plus focused sub-issues, summarized below.
+The issues are not filed yet.
 
 | # | Issue | Summary |
 |---|-------|---------|

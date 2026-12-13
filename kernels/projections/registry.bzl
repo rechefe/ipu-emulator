@@ -3,7 +3,7 @@
 ENTRIES = [
     {"name": "proj_qkv_144_p4", "template": "proj_p4_2tg"},
     {"name": "proj_outproj_144_p4", "template": "proj_p4_2tg"},
-    {"name": "proj_ffn1_144_p4", "template": "proj_p4_2tg_silu"},
+    {"name": "proj_ffn1_144_p4", "template": "proj_p4_2tg"},
     {"name": "proj_ffn2_144_p4", "template": "proj_p4_2tg"},
     {"name": "proj_qkv_192_p4", "template": "proj_p4"},
     {"name": "proj_outproj_192_p4", "template": "proj_p4"},

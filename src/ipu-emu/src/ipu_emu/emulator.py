@@ -151,7 +151,7 @@ def run_with_debug(
     clock.begin_run(reset_stats=reset_stats)
 
     # TODO: express this loop over the steppable engine
-    # (planning/riscv-host-integration/03-steppable-engine.md).
+    # (docs/content/specs/riscv-host-integration.md, issue 3).
     control = control if control is not None else RunControl()
     control.last_completed_pc = None
     control.last_completed_instruction = None

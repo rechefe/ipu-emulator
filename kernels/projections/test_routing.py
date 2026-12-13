@@ -42,15 +42,15 @@ def registry():
     return loaded
 
 
-def test_the_family_is_twelve_entries_over_three_templates(registry):
+def test_the_family_is_twelve_entries_over_two_templates(registry):
     assert {m.name for m in registry.kernels("projection")} == set(KERNELS)
     template = {name: registry.kernel(name).directory.name for name in KERNELS}
     assert sorted(n for n, t in template.items() if t == "proj_p4_2tg") == [
+        "proj_ffn1_144_p4",
         "proj_ffn2_144_p4",
         "proj_outproj_144_p4",
         "proj_qkv_144_p4",
     ]
-    assert [n for n, t in template.items() if t == "proj_p4_2tg_silu"] == ["proj_ffn1_144_p4"]
     assert sum(t == "proj_p4" for t in template.values()) == 8
     assert set(template.values()) <= set(registry.templates)  # run and tested, not routed
 

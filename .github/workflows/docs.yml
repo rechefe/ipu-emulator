@@ -155,5 +155,5 @@ jobs:
       - name: Check the giscus widget on master
         run: |
           if [ "${{ needs.build.outputs.giscus_rendered }}" != "true" ]; then
-            echo "::warning::index.html has no giscus widget; set repo_id/category_id in docs/mkdocs.yml (or GISCUS_* overrides) and build with --config=docs. See planning/architecture-deepening/00-verified-fixes/13-giscus-category-id.md."
+            echo "::warning::index.html has no giscus widget; set repo_id/category_id in docs/mkdocs.yml (or GISCUS_* overrides) and build with --config=docs. The id (DIC_...) of the Announcements category comes from https://giscus.app."
           fi

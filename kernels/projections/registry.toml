@@ -19,7 +19,7 @@ doc = "Layer 3 OutProj"
 
 [[kernel]]
 name = "proj_ffn1_144_p4"
-template = "proj_p4_2tg_silu"
+template = "proj_p4_2tg"
 params = { k = 144, n_out = 288, n_tok = 128, n_tg = 2, activation = "silu" }
 doc = "Layer 3 FFN1 (fused SiLU)"
 
