@@ -1,0 +1,125 @@
+# conv2d_cm_smallcout: channel-major (pixels in the lanes) stride-1 'same'
+# Conv2d for small cout, FP32: y[o, q] = b[o] (or y_in[o, q]) + SUM w[o, c,
+# dh, dw] xp[c, q + dh pitch + dw] over the zero-padded, pitch-strided
+# plane. One binary for every shape: k picks an unrolled body at run time.
+[kernel]
+op = "conv2d_cm"
+formats = ["fp32"]
+tables = "tables.py:tables"
+
+[params]
+cin   = { type = "int", min = 1, max = 1024 }
+cout  = { type = "int", min = 1, max = 64 }      # meant for 1..8 (conv2d_tm fills lanes above)
+h     = { type = "int", min = 1, max = 1024 }
+w     = { type = "int", min = 1, max = 1024 }
+k     = { type = "int", choices = [3, 5, 7] }    # square, odd; padding (k - 1) / 2
+extra = { type = "int", min = 0, max = 127, default = 0 }   # pad columns past p (fixes off_ok)
+acc   = { type = "bool", default = false }       # y = y_in + conv (no bias): 3-D depth taps
+
+[derived]
+pitch  = "w + (k - 1) // 2 + extra"
+nb     = "ceil(h * pitch / 128)"                 # y rows an output channel
+ps     = "nb + ((k - 1) * pitch) // 128 + 1"      # x rows a channel
+psm1   = "ps - 1"
+cinm1  = "cin - 1"
+kcin   = "k * cin"
+ylast  = "cout * nb - 1"
+kc     = "(k - 3) // 2"
+pstep  = "halves(pitch % 128, pitch // 128)"
+# a unit's window (dh pitch) % 128 + k - 1 lanes must stay in two rows (R1's lanes)
+off_ok = "1 / (1 + max(0, pitch % 128 + k - 128) + max(0, (2 * pitch) % 128 + k - 128) + max(0, (3 * pitch) % 128 + k - 128) * min(1, max(0, k - 3)) + max(0, (4 * pitch) % 128 + k - 128) * min(1, max(0, k - 4)) + max(0, (5 * pitch) % 128 + k - 128) * min(1, max(0, k - 5)) + max(0, (6 * pitch) % 128 + k - 128) * min(1, max(0, k - 6)))"
+
+[inputs.x]
+shape = ["cin", "h", "w"]
+pack = "conv2d_cm_x"                     # pack.py: a padded, pitch-strided block of ps rows a channel
+
+[inputs.wb]
+shape = ["cout", "cin * k * k + 1"]      # torch's weight flattened, then the bias
+pack = "conv2d_cm_weights"               # pack.py: one row a (o, dh, c) unit
+
+[inputs.y_in]
+shape = ["cout", "nb * 128"]
+when = "acc"
+
+[outputs.y]
+shape = ["cout", "nb * 128"]             # pixel (i, j) at i * pitch + j; columns >= w are pad sums
+
+[scratch.no_y_in]                        # placeholder: the one binary names CR5 in every case
+shape = [1, 128]
+when = "not acc"
+
+[abi]
+x       = "CR2"
+wb      = "CR3"
+y       = "CR4"
+y_in    = { register = "CR5", when = "acc" }
+no_y_in = { register = "CR5", when = "not acc" }
+cinm1   = "CR6"
+psm1    = "CR7"
+pstep   = "CR8"
+nb      = "CR9"
+ylast   = "CR10"
+kcin    = "CR11"
+kc      = "CR12"
+acc     = "CR13"
+
+[golden]
+reference = "reference.py:reference"
+tolerance = { fp32 = "FP32_LONG" }       # up to k * k * cin fp32 ACC.ADD terms a lane
+
+[cases.default]                          # Dreamer-like k 5, two output rows a channel
+cin = 4
+cout = 3
+h = 8
+w = 16
+k = 5
+generator = "gen.py:fan_in"
+
+[cases.dreamer_strip]                    # DreamerV3 decoder output conv 96 -> 3 k 5 at w 64, 4 rows
+cin = 96
+cout = 3
+h = 4
+w = 64
+k = 5
+generator = "gen.py:fan_in"
+
+[cases.k3_acc]                           # PerAct-like 3x3 depth tap added into y_in, cout 1
+cin = 3
+cout = 1
+h = 5
+w = 20
+k = 3
+acc = true
+generator = "gen.py:fan_in"
+
+[cases.k7]
+cin = 2
+cout = 2
+h = 6
+w = 10
+k = 7
+generator = "gen.py:fan_in"
+
+[cases.carry]                            # pitch 101 / 201: the window's row carries (pitch // 128 = 0 / 1)
+cin = 2
+cout = 2
+h = 3
+w = [100, 200]
+k = 3
+generator = "gen.py:fan_in"
+
+[cases.edges]                            # one input channel, eight outputs; one output row
+cin = 1
+cout = 8
+h = 1
+w = 3
+k = 3
+extra = 2
+generator = "gen.py:fan_in"
+
+[benchmark]
+per = "h"
+points = [
+    { cin = 96, cout = 3, h = 64, w = 64, k = 5 },
+    { cin = 64, cout = 1, h = 100, w = 100, k = 3, acc = true },
+]

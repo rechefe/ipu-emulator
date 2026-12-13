@@ -1,0 +1,107 @@
+# conv2d_cm_s2: channel-major (pixels in the lanes) stride-2 3x3 'same'
+# Conv2d (padding 1), FP32: y[o, io, jo] = act(b[o] + SUM_{c, dh, dw}
+# w[o, c, dh, dw] x[c, 2 io + dh - 1, 2 jo + dw - 1]) as a stride-1 conv over
+# x's four 2x2 phase planes (pack.py "phase_split"); y is the cm plane (pad 1)
+# a C2f block reads, ring stored zero. One binary for every shape: the
+# kernel-row reach qa = ceil((wo + 2) / 128) - 1 picks one of three bodies.
+[kernel]
+op = "conv2d_cm_s2"
+formats = ["fp32"]                       # ACTIVATE.EXACT silu
+
+[params]
+cin  = { type = "int", min = 1, max = 1024 }
+cout = { type = "int", min = 1, max = 1024 }
+ho   = { type = "int", min = 1, max = 1024 }      # output rows: x is [cin, 2 ho, 2 wo]
+wo   = { type = "int", min = 1, max = 382 }       # Q = wo + 1 <= 383: windows reach <= 3 rows up
+act  = { type = "int", choices = [0, 1], default = 1 }   # identity, silu
+
+[derived]
+nbq   = "ceil(((ho + 2) * (wo + 1) + 1) / 128)"   # rows a channel (phase plane and y)
+qa    = "ceil((wo + 2) / 128) - 1"
+dh    = "ceil((wo + 2) / 128)"                    # rows above b the -Q - 1 window starts in
+ph    = "cin * ceil(((ho + 2) * (wo + 1) + 1) / 128)"   # rows a phase
+nch   = "ceil(cin / 28)"                          # weight chunks (28 channels: R0 | R1)
+first = "cin - 28 * (ceil(cin / 28) - 1)"
+ka    = "halves(2 * ph - dh, 2 * ph - dh + 1)"
+kc    = "halves(3 * ph - dh, 3 * ph - dh + 1)"
+kp    = "halves(ph - 1, ph)"
+k2    = "halves(2 * ph, 3 * ph - 1)"
+k3    = "halves(3 * ph, nbq)"
+kn    = "halves(nbq + 4, ph)"
+kch   = "halves(first * nbq, 28 * nbq)"
+ky    = "halves(cout * nbq - 1, 2 * ceil(cin / 28))"
+km    = "halves(128 * dh - wo - 1, qa + 3 * act)"
+# every row constant fits a CR half
+fits  = "1 / (1 + max(0, 3 * ph + 4 - 65535) + max(0, cout * nbq - 65535))"
+
+[inputs.x]
+shape = ["cin", "2 * ho", "2 * wo"]
+pack = "phase_split"                     # pack.py: 4 lead rows, then phases 00, 01, 10, 11 (cin cm planes each)
+
+[inputs.wb]
+shape = ["cout", "cin * 9 + 1"]          # torch's weight flattened, then the bias
+pack = "s2_weights"                      # pack.py: 2 rows a (o, chunk), the bias in lane 255 of chunk 0
+
+[outputs.y]
+shape = ["cout", "ho", "wo"]
+pack = "cm_plane_out"                    # pack.py: dwconv2d_cm's cm plane at pad 1, ring stored zero
+
+[scratch.m]                              # R_MASK slot 0 of each output block; 4 lead rows
+shape = ["nbq + 4", 128]
+bytes = "pack.py:mask_bits"
+
+[abi]
+x   = "CR2"
+wb  = "CR3"
+y   = "CR4"
+m   = "CR5"
+ka  = "CR6"
+kc  = "CR7"
+kp  = "CR8"
+k2  = "CR9"
+k3  = "CR10"
+kn  = "CR11"
+kch = "CR12"
+ky  = "CR13"
+km  = "CR14"
+
+[golden]
+reference = "reference.py:reference"
+tolerance = { fp32 = "FP32_LONG" }       # up to 9 cin + 1 fp32 ACC.ADD terms a lane
+
+[cases.default]                          # qa 0, two weight chunks
+cin = 30
+cout = 2
+ho = 5
+wo = 12
+generator = "gen.py:fan_in"
+
+[cases.qa1]                              # Q 161 band (YOLOv8n 16 -> 32 geometry, small)
+cin = 4
+cout = 3
+ho = 3
+wo = 160
+generator = "gen.py:fan_in"
+
+[cases.qa2]                              # Q 321 (the stem's geometry), cin 3
+cin = 3
+cout = 2
+ho = 2
+wo = 320
+generator = "gen.py:fan_in"
+
+[cases.identity]                         # act 0; odd widths, Q 127 / 128 (lane0 128 / qa 1 edge)
+cin = 2
+cout = 2
+ho = 3
+wo = [126, 127, 1]
+act = 0
+generator = "gen.py:fan_in"
+
+[benchmark]
+per = "ho"
+points = [
+    { cin = 3, cout = 16, ho = 320, wo = 320 },     # YOLOv8n stem
+    { cin = 16, cout = 32, ho = 160, wo = 160 },    # YOLOv8n P2
+    { cin = 32, cout = 64, ho = 80, wo = 80 },      # YOLOv8n P3
+]
