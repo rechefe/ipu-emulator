@@ -120,6 +120,7 @@ element `i` of the operand is `R_CYCLIC[start + i]`.
 The start index of an `R_CYCLIC` operand is a multiple of 16, or a value at
 most 3 from a multiple of 16: `0`-`3`, `13`-`19`, `29`-`35`, ..., `493`-`499`,
 `509`-`511`.
+Any other start is fault F-10 ([fault list](../requirements/faults.md#fault-list)).
 
 ### 3.3 Element Masking
 
@@ -461,7 +462,7 @@ The Type column links to the [operand type reference](../reference/isa/operand-t
 
 | Name | Type | Details |
 |------|------|---------|
-| `ra_idx` | [`LrIdx`](../reference/isa/operand-types.md#lridx) | `LR0`-`LR15` whose value is `0` (`R0`) or `128` (`R1`) (section 3.2). |
+| `ra_idx` | [`LrIdx`](../reference/isa/operand-types.md#lridx) | `LR0`-`LR15` whose value is `0` (`R0`) or `128` (`R1`) (section 3.2); any other value (modulo 256) is fault F-11. |
 | `cr_idx` | [`CrIdx`](../reference/isa/operand-types.md#cridx) | `CR0`-`CR15`. Supplies the scalar, a constant ([IPU ARCH 8.4](ARCH-ipu-top.md#84-nx-constant)). |
 | `mask_offset` | [`Imm`](../reference/isa/operand-types.md#multmaskoffsetimmediate) | `0`-`7`. `R_MASK` slot (section 3.3). |
 | `mask_shift` | [`LrIdx`](../reference/isa/operand-types.md#lridx) | `LR0`-`LR15`. Mask shift, `-3`-`+3` (section 3.3). |
@@ -528,6 +529,4 @@ MULT.EE LR0, CR3, 0, LR2, CR15.L, CR14.L;;
 | Topic | Spec | Emulator |
 |-------|------|----------|
 | Load mnemonics | `LDR_MULT_REG`, `LDR_CYCLIC_MULT_REG` and `LDR_MULT_MASK_REG`. | `LD.MULT`, `LD.MULT.CYCLIC` and `LD.MASK`. |
-| `R_CYCLIC` start index | Section 3.2. | Any value, modulo 512. |
-| `MULT.VE` `ra_idx` | `0` (`R0`) or `128` (`R1`). | Any value, modulo 256. The vector is 128 consecutive elements of `Ra` and can cross from `R0` to `R1`. |
 | `mask_type = 3` | The pad value is `NaN`. | Configuration error. |

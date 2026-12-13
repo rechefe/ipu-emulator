@@ -25,7 +25,7 @@ The case names say what they cover:
   register an operand reads (cycle start or forwarded), but three: `idle_word`
   (an empty IMEM entry has no program-file encoding), `break_ifeq` and
   `break_resume` (a run never evaluates `BREAK`);
-- `fault_<id>_*`: each modelled fault (F-1 to F-6, F-9), and F-1 and F-9 with
+- `fault_<id>_*`: each modelled fault (F-1 to F-6, F-9 to F-11), and F-1 and F-9 with
   their enable bit clear;
 - `arith_*`: the arithmetic events (accumulator overflow, NaN result,
   quantization saturation).

@@ -127,7 +127,8 @@ pair as source and destination lane indices, so a 16-lane partition takes two
 ## A6 — `GATHER` / `SCATTER` / `PERMUTE` / `ROTATE`
 
 A masked multiply by `1.0` moves lanes: `rc_idx` selects the read window and
-`mask_offset` the write window.
+`mask_offset` the write window. The read window starts within 3 of a multiple
+of 16 (fault F-10), so a rotate moves lanes by such an amount only.
 
 ```asm
 # Form 1 - gather or scatter

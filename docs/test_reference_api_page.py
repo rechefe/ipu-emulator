@@ -173,7 +173,7 @@ def test_faults_mark_f8_not_modelled():
     rows = {
         line.split("]")[0].lstrip("| ["): line for line in page.render_faults().splitlines()[2:]
     }
-    assert sorted(rows) == [f"F-{n}" for n in range(1, 10)]
+    assert sorted(rows) == sorted(f"F-{n}" for n in range(1, 12))
     assert "**Not modelled**" in rows["F-8"] and "OQ-28" in rows["F-8"]
     assert sum("Not modelled" in row for row in rows.values()) == 1
 

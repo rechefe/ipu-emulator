@@ -45,7 +45,7 @@ class RunClock:
 
         Raises:
             ConfigurationError: A fault whose disabled behaviour is undefined
-                (F-2 to F-6) is disabled.
+                (F-2 to F-6, F-10 or F-11) is disabled.
         """
         state = self.state
         state.faults.check()  # first: a refused run changes nothing

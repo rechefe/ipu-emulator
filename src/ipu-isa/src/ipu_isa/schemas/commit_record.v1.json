@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/rechefe/ipu-emulator/schemas/commit_record/1.1.0",
+  "$id": "https://github.com/rechefe/ipu-emulator/schemas/commit_record/1.2.0",
   "title": "IPU commit record",
   "description": "One retired VLIW word (E04-29). Integers up to 32 bits are JSON numbers; wider data are lowercase hex strings, little-endian. Register names are ipu_isa's. NOP slots are omitted. A write is a range the word wrote, with its value at the end of the cycle. A faulting word has no effect (precise faults), so a fault record has no writes.",
   "type": "object",
@@ -70,7 +70,7 @@
           "properties": {
             "id": {
               "type": "string",
-              "pattern": "^F-[1-9]$"
+              "pattern": "^F-([1-9]|1[01])$"
             },
             "pc": {
               "$ref": "#/$defs/u32"

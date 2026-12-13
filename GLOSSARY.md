@@ -125,7 +125,7 @@ A read where today's emulator differs from the timing contract, listed in `KNOWN
 ## Faults and events
 
 **Fault**:
-An illegal state the IPU detects, numbered F-1 to F-9 in the requirements. An enabled fault halts and records its code and pc; a disabled one sets a sticky flag.
+An illegal state the IPU detects, numbered F-1 to F-11 in the requirements. An enabled fault halts and records its code and pc; a disabled one sets a sticky flag.
 _Avoid_: exception, trap, illegal program error
 
 **Arithmetic event**:

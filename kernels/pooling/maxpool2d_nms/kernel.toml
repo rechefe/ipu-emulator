@@ -1,7 +1,9 @@
 # maxpool2d_nms: the unrolled KxK centred stride-1 max-pool template (E07-14).
 # registry.toml fixes kernel_size and padding for its two entries,
 # maxpool2d_nms7 (7, 3) and maxpool2d_nms9 (9, 4); run by itself it is the
-# K = 7 program. Was two whole-image kernels.
+# K = 7 program. Was two whole-image kernels. Separable, like
+# maxpool2d_window: horizontal passes at R_CYCLIC shifts 0..3 only (F-10) into
+# the scratch plane h, then a vertical max over h.
 [kernel]
 op = "maxpool2d"
 formats = ["fp32"]
@@ -26,7 +28,7 @@ tiles       = "ceil(width / (129 - kernel_size))"        # TILES_PER_ROW
 plane       = "(height + kernel_size - 1) * tiles"       # IN_PLANE_STRIDE (rows)
 qf          = "case_qf"                                  # the case's QF half (0: FP32 ignores it)
 
-# Placed from row 0: x, y (the old image: input, output).
+# Placed from row 0: x, tmp, h, y.
 [inputs.x]
 shape = ["channels", "height", "width"]
 pack = "halo_tiled"                                      # ../pack.py
@@ -34,6 +36,14 @@ pack = "halo_tiled"                                      # ../pack.py
 [outputs.y]
 shape = ["channels", "height", "width"]
 pack = "tiled"                                           # ../pack.py
+
+[scratch.tmp]                                            # W_n between horizontal passes
+shape = [1, 128]
+after = "x"
+
+[scratch.h]                                              # one channel's horizontal maxima
+shape = ["plane", 128]
+after = "tmp"
 
 [abi]
 x           = "CR2"
@@ -43,12 +53,16 @@ tiles       = "CR5"
 plane       = "CR6"
 height      = "CR7"
 channels    = "CR8"
+tmp         = "CR9"
+h           = "CR10"
 qf          = "CR14"
 
 # The XMEM tables (ipu_harness.tables): how the program walks each region.
 [tables]
-x = { pending = "repetitions not derived as a formula of the parameters" }
+x = {}
 y = {}
+tmp = {}
+h = { repetitions = "2 * channels", jump_back = "(kernel_size - 1) * tiles - 1" }   # per channel: written once, then read K rows a tile
 
 [golden]
 op = "maxpool2d"

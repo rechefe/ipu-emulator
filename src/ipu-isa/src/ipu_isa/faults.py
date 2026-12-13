@@ -1,7 +1,8 @@
-"""The hardware fault list F-1 to F-9 and the arithmetic events, as data (E03-15).
+"""The hardware fault list F-1 to F-11 and the arithmetic events, as data (E03-15).
 
 This mirrors the proposed fault list in ``docs/content/requirements/faults.md``
 (status Proposed, OQ-1) and does not change it: decisions Q52, Q53 and Q59.
+F-10 and F-11 are the FPGA's MULT operand windows (ADR 0008).
 The emulator's fault model (E04-19), the commit-record schema (E04-29), the
 docs and a future RTL testbench read the IDs from here, so they all use the
 same numbers.
@@ -62,6 +63,8 @@ class FaultId(IntEnum):
     F7 = 7
     F8 = 8
     F9 = 9
+    F10 = 10
+    F11 = 11
 
     @property
     def label(self) -> str:
@@ -161,6 +164,16 @@ FAULTS: Mapping[FaultId, FaultInfo] = MappingProxyType(
             _fault(
                 FaultId.F9,
                 "A kernel runs for more cycles than a programmable limit.",
+                Detector.CTRL,
+            ),
+            _fault(
+                FaultId.F10,
+                "A `MULT.RC.*` R_CYCLIC start (modulo 512) is more than 3 from a multiple of 16.",
+                Detector.CTRL,
+            ),
+            _fault(
+                FaultId.F11,
+                "The `ra_idx` of `MULT.VE` (modulo 256) is not 0 or 128.",
                 Detector.CTRL,
             ),
         )
@@ -267,9 +280,14 @@ def reserved_encodings(isa: Isa) -> Mapping[Slot, ReservedEncodings]:
 #: instruction is not on the hardware fault list.
 _TABLE_SLOTS = frozenset({Slot.LOAD, Slot.AAQ})
 
-#: The instructions F-4 and F-5 name in their own summaries.
-_F4_MNEMONIC = "LD.MULT.CYCLIC"
-_F5_MNEMONIC = "ACC.RESHAPE"
+#: The instructions F-4, F-5 and F-11 name in their own summaries.
+_MNEMONIC_FAULTS = {
+    "LD.MULT.CYCLIC": FaultId.F4,
+    "ACC.RESHAPE": FaultId.F5,
+    "MULT.VE": FaultId.F11,
+}
+#: F-10 names every ``MULT.RC.*`` (an R_CYCLIC window).
+_F10_PREFIX = "MULT.RC."
 
 
 def instruction_faults(isa: Isa, instruction: Instruction) -> tuple[FaultId, ...]:
@@ -284,6 +302,8 @@ def instruction_faults(isa: Isa, instruction: Instruction) -> tuple[FaultId, ...
     * F-3: an LR-slot instruction that writes an LR: two lanes of one word may
       write the same one.
     * F-4: ``LD.MULT.CYCLIC``; F-5: ``ACC.RESHAPE``.
+    * F-10: ``MULT.RC.VV``, ``MULT.RC.VE`` and ``MULT.RC.VS`` (an R_CYCLIC
+      window); F-11: ``MULT.VE``.
     * F-6 and F-7: every LOAD and AAQ instruction (they address a table:
       ``LD.LUT`` reads a row, ``ACTIVATE.QUANTIZE`` stores one; ADR 0007).
     * F-8 and F-9 belong to a word or a kernel, never to one instruction.
@@ -310,10 +330,10 @@ def instruction_faults(isa: Isa, instruction: Instruction) -> tuple[FaultId, ...
         faults.add(FaultId.F2)
     if slot is Slot.LR and any(operand.write for operand in instruction.operands):
         faults.add(FaultId.F3)
-    if instruction.mnemonic == _F4_MNEMONIC:
-        faults.add(FaultId.F4)
-    if instruction.mnemonic == _F5_MNEMONIC:
-        faults.add(FaultId.F5)
+    if instruction.mnemonic in _MNEMONIC_FAULTS:
+        faults.add(_MNEMONIC_FAULTS[instruction.mnemonic])
+    if instruction.mnemonic.startswith(_F10_PREFIX):
+        faults.add(FaultId.F10)
     if slot in _TABLE_SLOTS:
         faults.update((FaultId.F6, FaultId.F7))
     return tuple(sorted(faults))
