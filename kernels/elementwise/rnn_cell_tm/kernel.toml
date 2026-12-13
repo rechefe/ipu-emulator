@@ -1,0 +1,124 @@
+# rnn_cell_tm: the pointwise recurrent cell after the gate GEMM, token-major
+# (samples in rows, hidden units in the lanes), FP32. One binary for every
+# shape and all three cells (run-time branch): PyTorch nn.LSTMCell
+# (lstm = true), PyTorch nn.GRUCell (default) and DreamerV3's RSSM GRU
+# (dreamer = true). lstm and dreamer together are refused: the program
+# renders no binary for them (rnn_cell_tm.asm; test_rnn_cell_tm.py). The
+# gates come from kernels/linear/gemm_tm, its weight rows permuted
+# tile-interleaved (reference.gate_rows): test_rnn_chain.py uses two calls a
+# step, h W_hh^T (+ bias) and then x W_ih^T with it as the residual seed.
+[kernel]
+op = "rnn_cell_tm"
+formats = ["fp32"]                        # ACTIVATE.EXACT sigmoid / tanh
+tables = "tables.py:tables"               # the gate walk order and the act rows depend on the cell
+
+[params]
+batch       = { type = "int", min = 1, max = 16384 }    # samples (envs, MPPI trajectories)
+hidden      = { type = "int", min = 1, max = 16384 }    # H: 256 / 512 locomotion, DreamerV3 deter 512 .. 8192
+lstm        = { type = "bool", default = false }        # LSTM (gates i f g o, state c); else GRU
+dreamer     = { type = "bool", default = false }        # DreamerV3 GRU (gates reset cand update); with lstm: refused
+update_bias = { type = "float", default = -1.0 }        # dreamer: u = sigmoid(update + update_bias)
+
+[derived]
+ht    = "ceil(hidden / 128)"
+tiles = "batch * ht"
+tm1   = "tiles - 1"
+
+[inputs.gates]
+shape = ["batch", "512 * ht"]             # row 4 u + q: gate q of tile u (tile-interleaved)
+when = "not dreamer"
+
+[inputs.gates3]
+shape = ["batch", "384 * ht"]             # dreamer: row 3 u + q, gates reset / cand / update
+when = "dreamer"
+
+[inputs.c]
+shape = ["batch", "hidden"]               # row u = b * ht + j
+when = "lstm"
+
+[inputs.h]
+shape = ["batch", "hidden"]
+when = "not lstm"
+
+[outputs.h_out]
+shape = ["batch", "hidden"]
+
+[outputs.c_out]
+shape = ["batch", "hidden"]
+when = "lstm"
+
+[scratch.no_c]                            # placeholder: the one binary names CR5 in every case
+shape = [1, 128]
+when = "not lstm"
+
+[scratch.act]
+shape = [5, 128]                          # the activated gates, stored and read back every tile
+
+[scratch.ones]
+shape = [1, 128]
+fill = 1.0
+
+[abi]
+gates       = { register = "CR2", when = "not dreamer" }
+gates3      = { register = "CR2", when = "dreamer" }
+c           = { register = "CR3", when = "lstm" }
+h           = { register = "CR3", when = "not lstm" }
+h_out       = "CR4"
+c_out       = { register = "CR5", when = "lstm" }
+no_c        = { register = "CR5", when = "not lstm" }
+act         = "CR6"
+ones        = "CR7"
+tm1         = "CR8"
+lstm        = "CR9"
+dreamer     = "CR10"
+update_bias = "CR11"
+
+[golden]
+reference = "reference.py:reference"
+tolerance = { fp32 = "TRANSCENDENT" }     # sigmoid / tanh, products of them
+
+[cases.default]                           # GRU, batch 3, hidden 256 (2 tiles a sample)
+batch = 3
+hidden = 256
+
+[cases.lstm]                              # locomotion LSTM 256 / 512, a straddled hidden
+batch = [1, 4]
+hidden = [256, 512, 200]
+lstm = true
+
+[cases.gru]
+batch = [1, 5]
+hidden = [64, 512, 129]
+
+[cases.dreamer]                           # DreamerV3 deter 512 / 1024, one / four envs
+batch = [1, 4]
+hidden = [512, 1024]
+dreamer = true
+
+[cases.dreamer_bias]                      # update_bias other than -1 (0: a plain sigmoid)
+batch = 2
+hidden = 128
+dreamer = true
+update_bias = [0.0, -2.5]
+
+[cases.wide]                              # pre-activations in [-8, 8]: sigmoid / tanh saturate
+batch = 2
+hidden = 384
+lstm = [false, true]
+generator = "gen.py:wide"
+
+[cases.envs]                              # 4096 parallel envs x LSTM 256 (nightly: 8192 tiles)
+batch = 4096
+hidden = 256
+lstm = true
+tier = "nightly"
+
+[benchmark]
+per = "batch"
+points = [
+    { batch = 1, hidden = 256, lstm = true },
+    { batch = 64, hidden = 512, lstm = true },
+    { batch = 16, hidden = 512, dreamer = true },
+    { batch = 16, hidden = 4096, dreamer = true },
+    { batch = 64, hidden = 256 },
+]
