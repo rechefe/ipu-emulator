@@ -134,6 +134,17 @@ nav:
           - Normalization and shaping: kernels/normalization-and-shaping.md
           - Attention: kernels/attention.md
           - MobileViT-S: kernels/mobilevit.md
+          - Physical AI:
+              - kernels/physical-ai/index.md
+              - Kernel catalogue: kernels/physical-ai/kernels.md
+              - Vision-language-action models: kernels/physical-ai/models/vla.md
+              - Robot policies: kernels/physical-ai/models/policies.md
+              - World models: kernels/physical-ai/models/world-models.md
+              - Perception: kernels/physical-ai/models/perception.md
+              - 3-D and driving: kernels/physical-ai/models/3d-driving.md
+              - "Guide: DP3 on the kernels": kernels/physical-ai/guides/dp3.md
+              - "Guide: SmolVLA on the kernels": kernels/physical-ai/guides/smolvla.md
+              - Open items: kernels/physical-ai/open-items.md
       - Code conventions: reference/code-conventions.md
       - Code review: reference/code-review.md
       - Glossary: reference/glossary.md
