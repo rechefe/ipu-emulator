@@ -1,0 +1,103 @@
+# pfn_pillar: PointPillars' pillar feature net, FP32. Per pillar: the 9
+# augmented features of each of its max_points points (x y z r, the offsets to
+# the pillar's point mean xc yc zc and to its centre xp yp; points past the
+# pillar's n are zero), y = max over the points of relu(W f + b) (Linear 9 ->
+# cout with BN folded, ReLU, max). One binary for every shape: every count is
+# a CR (pfn_pillar.asm).
+[kernel]
+op = "pillar_feature_net"
+formats = ["fp32"]                       # FP32 intermediates (z, c, f) in scratch rows
+
+[params]
+pillars    = { type = "int", min = 1, max = 65536 }
+cout       = { type = "int", min = 2, max = 64 }       # W' (4 cout scalars) fills R0 + R1
+max_points = { type = "int", min = 1, max = 128, default = 100 }   # the zero padding's length (reference)
+
+[derived]
+ds_out = "halves(ds(cout), case_qf)"     # the y store: cout lanes, the rest 0
+ds_qf  = "halves(ds(128), case_qf)"      # every lane (points and their duplicates)
+b1     = "cout + 124"                    # stage 1's loop bound (zp from 126)
+b2     = "cout + 126"                    # stage 2's loop bound (q from 127)
+plast  = "pillars - 1"
+c12    = "halves(128, 256)"              # slot boundaries / windows
+c34    = "halves(384, 126)"              # slot 3; z' row base - 1
+
+[inputs.x]
+shape = ["4 * pillars", 128]             # row 4 P + k: u = x - cx, v = y - cy, z, r; lane = point, past n a copy of a real point
+
+[inputs.st]
+shape = ["pillars", 6]                   # per pillar: cx, cy, the point mean mx, my, mz, n
+pack = "pfn_stats"                       # pack.py: s0..s4, 1, -s0..-s4, -BIG (full) or 0, n, 0.. a row
+
+[inputs.wb]
+shape = ["cout", 10]                     # [W | b]: torch's Linear weight (BN folded), the bias as last column
+pack = "pfn_weights"                     # pack.py: W' (R0, R1) and the pillar-constant segments
+
+[outputs.y]
+shape = ["pillars", "cout"]              # row P: the pillar's cout channels in lanes 0 .. cout - 1
+
+[scratch.cf]
+shape = ["2 * pillars", 128]             # phase A: row 2 P = c, 2 P + 1 = f
+
+[scratch.z]
+shape = ["128 + cout", 128]              # z'_o at row 127 + o (the AGG lane is the load row % 128)
+
+[abi]
+x      = "CR2"
+st     = "CR3"
+wb     = "CR4"
+y      = "CR5"
+cf     = "CR6"
+z      = "CR7"
+pillars = "CR8"
+b1     = "CR9"
+b2     = "CR10"
+ds_out = "CR11"
+plast  = "CR12"
+c12    = "CR13"
+c34    = "CR14"
+ds_qf  = "CR15"
+
+[tables]
+x  = { jump_back = 3, overhead_rows = 1 }   # re-read every channel; the last E prefetches row 4 pillars
+st = { overhead_rows = 1 }               # phase A prefetches row pillars
+wb = { jump_back = 5 }                  # segments (rows 2..5) for phase A, then W' (rows 0, 1)
+y  = {}
+cf = { whole_run = true }                # written by phase A, read by phase B
+z  = { whole_run = true }                # written and read back every pillar
+
+[golden]
+reference = "reference.py:reference"
+tolerance = { fp32 = "FP32_LONG" }       # the pillar constant c ~ W cx (cx to 69 m) cancels against W' u
+
+[cases.default]                          # PointPillars' PFN: 64 channels, 100 points a pillar
+pillars = 24
+cout = 64
+generator = "gen.py:pillars"
+
+[cases.couts]
+pillars = 5
+cout = [2, 3, 33]
+generator = "gen.py:pillars"
+
+[cases.full]                             # every pillar full: no zero padding in the max
+pillars = 6
+cout = 64
+generator = "gen.py:full"
+
+[cases.floor]                            # b > 0 large: the padding's relu(b) wins in padded pillars only
+pillars = 6
+cout = 16
+generator = "gen.py:floor"
+
+[cases.points]                           # padding to 32 or 128 points
+pillars = 4
+cout = 64
+max_points = [32, 128]
+generator = "gen.py:pillars"
+
+[benchmark]
+per = "pillars"
+points = [
+    { pillars = 24, cout = 64 },
+]
