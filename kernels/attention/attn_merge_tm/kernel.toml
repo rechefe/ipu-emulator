@@ -1,0 +1,106 @@
+# attn_merge_tm: the online-softmax merge of key-chunked attention, FP32.
+# Attention over any lk runs as C key chunks (each <= attn_softmax_tm's
+# 8192): scores -> attn_softmax_tm -> attn_v_hd / attn_v_tm per chunk gives
+# the chunk's normalised output o_c and its row statistics maxv_c (raw max)
+# and rv_c = 1 / l_c. o = SUM_c w_c o_c, w_c = l_c 2^(c (m_c - M)) /
+# SUM_j l_j 2^(c (m_j - M)), M = max_c m_c, c = exp2_scale: the exact
+# softmax over all lk keys. One binary for every shape (attn_merge_tm.asm).
+[kernel]
+op = "attn_merge_tm"
+formats = ["fp32"]                         # exp2 / reciprocal ACTIVATE.EXACT
+tables = "tables.py:tables"
+
+[params]
+chunks     = { type = "int", min = 2, max = 64 }
+heads      = { type = "int", min = 1, max = 64, default = 1 }
+head_dim   = { type = "int", choices = [16, 32, 48, 64, 72, 96, 128, 256], default = 256 }   # heads > 1: 128 or 256
+lq         = { type = "int", min = 1, max = 4096 }
+exp2_scale = { type = "float", default = 0.09016843885183334 }   # scale * log2(e): fp32(log2(e) / 16), head_dim 256
+spread     = { type = "float", default = 8.0 }                  # generator only: chunk maxima ~ N(0, spread)
+
+[derived]
+rh      = "ceil(head_dim / 128)"           # O rows a head
+one     = "1 / (1 - min(1, (heads - 1) * (head_dim % 128)))"   # heads > 1 needs whole O rows a head
+r       = "heads * rh"                     # O rows a query
+np      = "ceil(lq / 2)"
+nbh     = "ceil(np / 64)"                  # stats rows a head
+sr      = "heads * nbh"                    # stats rows a chunk
+orows   = "lq * r"                         # O rows a chunk
+lastoff = "2 * (ceil(chunks / 2) - 1) * orows"
+hreset  = "nbh * 128 * r - rh"
+rq      = "halves(r, rh - 1)"
+cc      = "halves(chunks - 1, chunks % 2)"
+lqr     = "halves(lq, 128 * r)"
+ds_qf   = "halves(ds(128), case_qf)"
+
+[inputs.oc]
+shape = ["chunks * lq", "heads * head_dim"]   # chunk c's attn_v output at rows c lq .. c lq + lq - 1
+
+[inputs.mc]
+shape = ["chunks * heads * nbh", 128]      # chunk c's attn_softmax_tm maxv at rows c heads nbh ..
+
+[inputs.rc]
+shape = ["chunks * heads * nbh", 128]      # chunk c's attn_softmax_tm rv, the same rows
+
+[outputs.o]
+shape = ["lq", "heads * head_dim"]         # attn_v_hd's O layout
+
+[scratch.w]
+shape = ["chunks + 4", 128]                # cM, L, 1 / SUM, the C weights, a zero row
+
+[abi]
+oc         = "CR2"
+mc         = "CR3"
+rc         = "CR4"
+o          = "CR5"
+w          = "CR6"
+exp2_scale = "CR7"
+rq         = "CR8"
+orows      = "CR9"
+sr         = "CR10"
+cc         = "CR11"
+lqr        = "CR12"
+lastoff    = "CR13"
+hreset     = "CR14"
+ds_qf      = "CR15"
+
+[golden]
+reference = "reference.py:reference"
+tolerance = { fp32 = "TRANSCENDENT" }      # exp2 and reciprocals
+
+[cases.default]                            # SAM 2 memory attention shape, 4 chunks (28736 keys), 300 queries
+chunks = 4
+lq = 300
+generator = "gen.py:stats"
+
+[cases.chunks]                             # odd C pairs its last chunk with the zero row
+chunks = [2, 3, 5]
+lq = [1, 7, 130]
+generator = "gen.py:stats"
+
+[cases.head_dims]                          # one head, any head_dim (1 or 2 O rows a query)
+chunks = 3
+lq = 9
+head_dim = [64, 72, 128, 256]
+generator = "gen.py:stats"
+
+[cases.heads]                              # whole O rows a head, two stats rows a head
+heads = [2, 3]
+head_dim = [128, 256]
+chunks = 2
+lq = 129
+generator = "gen.py:stats"
+
+[cases.large_logits]                       # chunk maxima 1e3 apart: 2^(c (m_c - M)) underflows to 0 for the low ones
+chunks = 4
+lq = 20
+spread = 2000.0
+generator = "gen.py:stats"
+
+[benchmark]
+per = "chunks"
+points = [
+    { chunks = 4, heads = 1, head_dim = 256, lq = 2048 },
+    { chunks = 2, heads = 1, head_dim = 256, lq = 2048 },
+    { chunks = 4, heads = 8, head_dim = 128, lq = 512 },
+]

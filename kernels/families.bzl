@@ -13,13 +13,22 @@ KERNELS = {
     "attention": [
         "attn_scores_km_16x60",
         "attn_scores_km_256x36",
+        "attn_decode_hd",
+        "attn_merge_tm",
+        "attn_scores_hd",
         "attn_scores_km_64x48",
+        "attn_scores_tm",
+        "attn_softmax_tm",
         "attn_v_16x60",
         "attn_v_256x36",
         "attn_v_64x48",
         "attn_v_bcast_36",
         "attn_v_bcast_48",
         "attn_v_bcast_60",
+        "attn_v_hd",
+        "attn_v_tm",
+        "gqa_attn_v",
+        "gqa_scores",
         "qk_scores_16x60",
         "qk_scores_256x36",
         "qk_scores_64x48",
@@ -134,7 +143,7 @@ KERNELS = {
 #: //kernels:test_families. A family adds an edge here when it needs one, for
 #: example attention uses softmax's layouts.
 FAMILY_DEPS = {
-    "attention": ["softmax"],
+    "attention": ["softmax", "linear", "elementwise", "normalize"],
     "convolutions": ["linear", "normalize", "elementwise", "pooling"],
     "elementwise": ["linear", "normalize", "pooling"],
     "linear": ["pooling"],
