@@ -1,4 +1,4 @@
-"""pi0 (PaliGemma-3B prefix + Gemma-300M flow-matching action expert), FP32, 1 GHz. [M].
+"""pi0 (PaliGemma-3B prefix + Gemma-300M flow-matching action expert), FP32, 1 GHz.
 
 Config (openpi): SigLIP so400m (27 layers, d 1152, 16 heads of 72, MLP 4304, 256 tokens a
 camera, 3 cameras), Gemma-2B prefix (18 layers, d 2048, MLP 16384, 8 query heads / 1 KV head

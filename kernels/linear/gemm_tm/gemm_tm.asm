@@ -19,7 +19,8 @@
       gu  (gated) ["tokens", "2 * 128 ct_in"]: per token the tiles of g and
           u alternate, row t * 2 ct_in + 2 j = g tile j, + 1 = u tile j
           (pack.concat_gate_up's GEMM writes exactly this).
-      ax  (gated) scratch: silu(g) * u in x's layout, + one row (silu(g)).
+      ax  (gated) scratch: act(g) * u in x's layout, + one row (act(g)),
+          act = gate_act (silu / gelu_tanh / gelu / relu).
       w   torch's [out, in], packed by pack.py (gemm_weights), see MAPPING.
       b   ["out"], r and y ["tokens", "out"]: row t * ct_out + ot.
       yc  (cm_out) ["out", "lk"]: row o * T + kt, keys in lanes, T = ceil(lk /
@@ -52,8 +53,8 @@
     pack.fold_kv_bias moves V's into out_proj's, K's cancels in softmax.
 
     PASSES (words)
-      gated   3 + 3 R, R = tokens * ct_in: LD g, LD u, LD silu(g) a row, the
-              stores silu(g) -> the spare ax row, silu(g) * u -> ax.
+      gated   3 + 3 R, R = tokens * ct_in: LD g, LD u, LD act(g) a row, the
+              stores act(g) -> the spare ax row, act(g) * u -> ax.
       VE tile in + ct_in + s (s = seed rows 0 / 1 / 2): TS (seed, or the
               first MAC .FIRST without one), in MAC words, ct_in - 1 a-tile
               reloads, TE (store act_out(R_ACC), load the next seed).

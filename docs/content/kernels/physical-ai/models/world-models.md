@@ -3,14 +3,14 @@
 World models: latent dynamics, recurrent state-space models and video tokenizers.
 
 Cycles are the pinned kernel formulas at the model's shapes, SOL is
-MACs / 128, and **[M]** / **[E]** mark a config taken from memory and an
+MACs / 128, and **[M]** / **[E]** mark a value no source confirmed and an
 estimate no kernel pins (see [Method](../index.md#method)). The
 kernels are described in the [catalogue](../kernels.md); what is still open
 is on [Open items](../open-items.md).
 
 ## DreamerV3
 
-- **DreamerV3-L, acting**: 5.57 M (was 9.0 M; the `acting_2023` variant, the paper's Table 3 100M size on the 2023 code with "same"-padded k4 s2 convs and 32 x 48 latents, is 1.72 M: cin 144 / 192 convs split in two `conv2d_tm` calls, `test_conv_cin_split_chain.py`; cout tails 16 / 64 on `conv2d_tm_agg`, 7.64 M before it; 2x2 pools on `maxpool2d_tm_ct` 7,236; norm over the split assumed **[E]**) cycles a run, 94.7% of SOL. Rate: 180 steps/s. Fits 512 MiB: yes, 371 MiB (imagination in chunks; 10.2 G cycles a batch, 95.4%).
+- **DreamerV3-L, acting**: 5.57 M (was 9.0 M; the `acting_2023` variant, the paper's Table 3 100M size on the 2023 code with "same"-padded k4 s2 convs and 32 x 48 latents, is 1.72 M: cin 144 / 192 convs split in two `conv2d_tm` calls, `test_conv_cin_split_chain.py`; cout tails 16 / 64 on `conv2d_tm_agg`, 7.64 M before it; 2x2 pools on `maxpool2d_tm_ct` 7,236; norm over the split assumed **[E]**) cycles a run, 85.0% of SOL. Rate: 180 steps/s. Fits 512 MiB: yes, 371 MiB (imagination in chunks; 10.2 G cycles a batch, 95.4%).
 
 **Layer to kernel:**
 
@@ -57,7 +57,7 @@ Per-layer breakdown: `bazel run //tools/pai_mapping:pai_mapping_bin -- dino_wm` 
 
 ## V-JEPA 2-AC
 
-- **V-JEPA 2-AC (one planned action: CEM 800 samples x 10 iterations; config **[M]**)**: 5.35 T cycles a run, 96.9% of SOL. Rate: 5,348 s an action (the GPU reference is about 16 s **[M]**). Fits 512 MiB: no: 3.8 GiB encoder + 1.1 GiB predictor (a 96 MiB ViT-g layer fits; streaming not modelled).
+- **V-JEPA 2-AC (one planned action: CEM 800 samples x 10 iterations)**: 5.35 T cycles a run, 96.9% of SOL. Rate: 5,348 s an action (the GPU reference is about 16 s). Fits 512 MiB: no: 3.8 GiB encoder + 1.1 GiB predictor (a 96 MiB ViT-g layer fits; streaming not modelled).
 
 **Layer to kernel:**
 
@@ -71,7 +71,7 @@ Per-layer breakdown: `bazel run //tools/pai_mapping:pai_mapping_bin -- vjepa2_ac
 
 ## Cosmos Tokenizer CV8x8x8
 
-- **Cosmos Tokenizer CV8x8x8 encoder (17 frames 256^2; **[M]**)**: 1,470 M a clip (the released factorized encoder: each ResnetBlock is GroupNorm(1) + swish, a (1x3x3) conv and a (3x1x1) conv, twice; the (1x3x3) convs 92% on `conv2d_tm_agg`, the (3x1x1) convs as 1x1 taps chained on the residual accumulate, 3 taps a frame; mid-block attentions on `attn_scores_dot` / `attn_v_dot` and `attn_scores_frames` / `attn_v_frames`; GroupNorm + swish on `groupnorm_mish_tm` 1.29 M; Haar patcher folded into `conv_in`'s weights `W H` (linear, per 4x4x4 block; host sends the clip space-to-depth, Patcher3D structure **[M]**), was 3.34 M **[E]**) cycles a run, 99.0% of SOL. Rate: 11.6 frames/s against 30. Fits 512 MiB: yes, about 162 MiB weights (42.5 M parameters: each 3x3x3 conv becomes a (1x3x3) cin x cout plus a (3x1x1) cout x cout, 12/27 of the old count at equal widths), peak about 234 MiB.
+- **Cosmos Tokenizer CV8x8x8 encoder (17 frames 256^2)**: 1,470 M a clip (the released factorized encoder: each ResnetBlock is GroupNorm(1) + swish, a (1x3x3) conv and a (3x1x1) conv, twice; the (1x3x3) convs 92% on `conv2d_tm_agg`, the (3x1x1) convs as 1x1 taps chained on the residual accumulate, 3 taps a frame; mid-block attentions on `attn_scores_dot` / `attn_v_dot` and `attn_scores_frames` / `attn_v_frames`; GroupNorm + swish on `groupnorm_mish_tm` 1.29 M; Haar patcher folded into `conv_in`'s weights `W H` (linear, per 4x4x4 block; host sends the clip space-to-depth, Patcher3D structure **[M]**), was 3.34 M **[E]**) cycles a run, 99.0% of SOL. Rate: 11.6 frames/s against 30. Fits 512 MiB: yes, about 162 MiB weights (42.5 M parameters: each 3x3x3 conv becomes a (1x3x3) cin x cout plus a (3x1x1) cout x cout, 12/27 of the old count at equal widths), peak about 234 MiB.
 
 **Layer to kernel:**
 

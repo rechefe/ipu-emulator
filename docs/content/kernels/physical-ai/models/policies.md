@@ -3,7 +3,7 @@
 Diffusion, transformer, state-space and recurrent policies, and the ResNet / EfficientNet encoders they use.
 
 Cycles are the pinned kernel formulas at the model's shapes, SOL is
-MACs / 128, and **[M]** / **[E]** mark a config taken from memory and an
+MACs / 128, and **[M]** / **[E]** mark a value no source confirmed and an
 estimate no kernel pins (see [Method](../index.md#method)). The
 kernels are described in the [catalogue](../kernels.md); what is still open
 is on [Open items](../open-items.md).
@@ -39,9 +39,8 @@ count does (92.1 M SOL), DP3 would read 129%, which is not a utilization.
 layers.)
 
 The GroupNorm + Mish (+ FiLM) cost is 10,725 cycles a step, 0.15 percent of
-the step. The only shapes it takes from an estimate are `(512, 8)` and
-`(1024, 4)` (channels, T), which had no measured point and use the nearest
-measured one.
+the step. `(512, 8)` and `(1024, 4)` (channels, T) are emulator runs that no
+kernel test pins (`UNPINNED_UNET_GN` in `tools/pai_mapping`); the rest are pinned.
 
 Not counted: the DP3 residual adds and the skip concatenations (host or
 `residual_add`, small next to the convolutions), and the sinusoidal step
@@ -141,7 +140,7 @@ Per-layer breakdown: `bazel run //tools/pai_mapping:pai_mapping_bin -- act` (too
 
 ## BAKU
 
-- **BAKU (2 cameras 128^2; **[M]**)**: 9.88 M (ResNet-18 encoders 88%) cycles a run, 92.6% of SOL. Rate: 101 Hz against 20 Hz. Fits 512 MiB: yes, about 115 MiB.
+- **BAKU (2 cameras 128^2)**: 9.88 M (ResNet-18 encoders 88%) cycles a run, 92.6% of SOL. Rate: 101 Hz against 20 Hz **[M]**. Fits 512 MiB: yes, about 115 MiB.
 
 **Layer to kernel:**
 
@@ -165,7 +164,7 @@ Per-layer breakdown: `bazel run //tools/pai_mapping:pai_mapping_bin -- mdt` (too
 
 ## VQ-BeT
 
-- **VQ-BeT (one 84 px ResNet-18, GPT d512 x 8 x 17 tokens; config **[M]**)**: 5.63 M cycles a run, 93.7% of SOL. Rate: 177 inf/s against about 10 Hz **[M]**. Fits 512 MiB: yes, 45 MiB.
+- **VQ-BeT (one 84 px ResNet-18, GPT d512 x 8 x 17 tokens)**: 5.63 M cycles a run, 93.7% of SOL. Rate: 177 inf/s against about 10 Hz **[M]**. Fits 512 MiB: yes, 45 MiB.
 
 **Layer to kernel:**
 
@@ -175,7 +174,7 @@ Per-layer breakdown: `bazel run //tools/pai_mapping:pai_mapping_bin -- vqbet` (t
 
 ## Mamba Policy
 
-- **Mamba Policy (parameter count 36.9 M against the paper's 47.9 M, unresolved)**: 5.15 M (was 5.49 M; selective scan 0.5%, `selective_scan_tm`) cycles a run, 89.0% of SOL. Rate: 194 inf/s, about 777 actions/s against about 10 Hz **[M]**. Fits 512 MiB: yes, 141 to 183 MiB.
+- **Mamba Policy (parameter count 36.9 M against the paper's 47.9 M, unresolved)**: 5.15 M (was 5.49 M; selective scan 0.5%, `selective_scan_tm`) cycles a run, 88.7% of SOL. Rate: 194 inf/s, about 777 actions/s against about 10 Hz **[M]**. Fits 512 MiB: yes, 141 to 183 MiB.
 
 **Layer to kernel:**
 
@@ -205,7 +204,7 @@ Per-layer breakdown: `bazel run //tools/pai_mapping:pai_mapping_bin -- nomad` (t
 
 ## RT-1
 
-- **RT-1 (6 images; cached)**: 137.2 M; 29.7 M (was 180.9 M; 37.0 M) cycles a run, 73.3; 77.4% of SOL. Rate: 7.3 / 33.7 steps/s against 3 Hz **[M]**. Fits 512 MiB: yes, 163 MiB.
+- **RT-1 (6 images; cached)**: 137.2 M; 29.7 M (was 180.9 M; 37.0 M) cycles a run, 73.3; 77.4% of SOL. Rate: 7.3 / 33.7 steps/s against 3 Hz. Fits 512 MiB: yes, 163 MiB.
 
 **Layer to kernel:**
 
@@ -233,7 +232,7 @@ Per-layer breakdown: `bazel run //tools/pai_mapping:pai_mapping_bin -- rt1` (too
 
 ## Gato
 
-- **Gato-79M (config from memory **[M]**), steady step**: 33.6 M (was 41.1 M; prefill 570 M, was 697 M) cycles a run, 94.4 (prefill 97.1)% of SOL. Rate: 30 Hz against 10 to 20 Hz **[M]**. Fits 512 MiB: steady 455 MB yes; prefill only in 4 query chunks.
+- **Gato-79M (observation tokens **[M]**), steady step**: 33.6 M (was 41.1 M; prefill 570 M, was 697 M) cycles a run, 94.4 (prefill 97.1)% of SOL. Rate: 30 Hz against 10 to 20 Hz **[M]**. Fits 512 MiB: steady 455 MB yes; prefill only in 4 query chunks.
 
 **Layer to kernel:**
 

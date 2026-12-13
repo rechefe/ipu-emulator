@@ -1,4 +1,4 @@
-"""YOLOv8n at 640x640 (ultralytics yolov8.yaml, nc 80), FP32, 1 GHz. [M]: recalled.
+"""YOLOv8n at 640x640 (ultralytics yolov8.yaml, nc 80), FP32, 1 GHz.
 
 Width 0.25 / depth 0.33: Conv 3-16 s2, 16-32 s2, C2f 32 x1, 32-64 s2, C2f 64 x2, 64-128 s2,
 C2f 128 x2, 128-256 s2, C2f 256 x1, SPPF 256; FPN / PAN (up + cat + C2f at 40, 80, then

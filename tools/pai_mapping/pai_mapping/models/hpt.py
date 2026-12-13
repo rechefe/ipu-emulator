@@ -1,10 +1,11 @@
-"""HPT-Large (liruiw/HPT, 50.5M trunk), 2 cameras, 7 proprio scalars, FP32, 1 GHz. [M].
+"""HPT-Large (liruiw/HPT, 50.5M trunk), 2 cameras, 7 proprio scalars, FP32, 1 GHz.
 
 Config verified from the repo's config.yaml and models; the Large dimensions are inferred from the
 50.5M parameter count: trunk d 512, 16 blocks, 8 heads of 64, MLP x4, pre-LN, erf-GELU,
 ``nn.MultiheadAttention(add_bias_kv=True)`` (keys = tokens + 1), mean pooling. Stems: ResNet-18
 (224 x 224 -> 7 x 7 x 512 = 49 tokens a camera) -> MLP 512-128-512 (SiLU) -> cross-attention of 16
-learned latents; proprio: one token a scalar -> MLP 1-128-512 -> cross-attention to 16 latents;
+learned latents; proprio: one token a scalar [M] (the released config
+has one 8-wide state input) -> MLP 1-128-512 -> cross-attention to 16 latents;
 head MLP 512-256-128-56 (SiLU, LN, tanh), 8 x 7 actions.
 
 Route: the ResNet stem as a host im2col GEMM (4096 pixels a call), layer 1 on conv2d_tm_c64b,

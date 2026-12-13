@@ -109,7 +109,7 @@ exchange for a faster mapping (see [Decisions](#decisions)).
 | Kernel | Model | Contract | Why |
 |---|---|---|---|
 | `pfn_pillar` | PointPillars | `pfn_pillar` input: 4 feature rows + 1 stats row a pillar, and the padding lanes copy real points (the zero padding's `relu(b)` is a floor); `cout` 2 to 64, at most 128 points | the 9 decorated features are linear in (u, v, z, r) plus a per-pillar constant, so 4 MACs a point a channel; voxelization already computes the means and centres. 4,008,011 cycles against 26,450,930 on `gemm_tm` |
-| Haar fold into `conv_in` | Cosmos CV8x8x8 | the host sends the clip space-to-depth and repeats frame 0 (Patcher3D structure **[M]**); the Haar patcher is folded into `conv_in`'s weights as `W H` | the fold costs nothing on chip (was 3.34 M **[E]**), like a host im2col |
+| Haar fold into `conv_in` | Cosmos CV8x8x8 | the host sends the clip space-to-depth and repeats frame 0 (Patcher3D); the Haar patcher is folded into `conv_in`'s weights as `W H` | the fold costs nothing on chip (was 3.34 M **[E]**), like a host im2col |
 | `maxpool2d_cm_cps` | BEVFormer-tiny | the host orders the stem's im2col patches so its 2h x 4w output is 8 sub-images (row phase x column phase mod 4) in the output's pitch-P frame; w <= 126 | every tap becomes a window at offset 0, -1, -P or -P-1; stem to layer1 1,095,780 to 281,287 a camera, -4.89 M over 6 cameras |
 | memory-bank copy | SAM 2 | the memory bank is also stored channel-major (+1 MiB a frame, +0.53 M cycles a frame in the memory encoder) | the cross-attention V folds into out_proj (`(W_o W_v)(P m) + W_o b_v + b_o`, rows of P sum to 1), so P.V runs at head_dim 64 on the channel-major copy: -748.6 M a frame |
 | host-owned inputs | all token-major models | position ids and the `cos` / `sin` they select, the attention mask, the FiLM inputs, the sinusoidal step embedding, embedding gathers of host-known ids, SigLIP's patch im2col, the connector's pixel shuffle; weights packed once (`gemm_weights`, `concat_gate_up`, `conv1d_tm_weights`, ...) | the kernels never see a position, a timestep or a `theta` |
@@ -189,7 +189,7 @@ One line a decision: what was chosen, and why.
 - RDT-1B and V-JEPA 2-AC memory (bf16 / int8 weights or streaming) is a system decision: documented, no kernel.
 - `selective_scan_tm` is kept: dt bias and `y * silu(z)` stay in the surrounding `gemm_tm` calls, where they are free.
 - `resize_bilinear_tm` is kept (about 3 words a tile at x2); the `conv2d_tm` 3x3 cin tail was skipped: a large change to a heavily pinned shared kernel for 0.15% of one model, with a documented split into a 128-channel and a 64-channel call instead.
-- `conv1x1_tm_c64` is kept with a cost expression that routes only where its formula beats `conv2d_tm`'s (3D Diffuser Actor 115.7 M to 111.2 M).
+- `conv1x1_tm_c64` is kept with a cost expression that routes only where its formula beats `conv2d_tm`'s (a ResNet-50's 256 to 64 at 64x64: 561,350 on `conv2d_tm_agg` to 526,409).
 - DreamerV3 cin 144 / 192 convs use a channel-split convention proven by a chain test, with no `conv2d_tm` asm change.
 - `conv2d_tm_agg` is kept, routed only where `ct cout < cin` or `conv2d_tm` refuses the shape; pair-sharing of weight rows was skipped (about 1% of DreamerV3 for per-pixel edge zeroing).
 - `attn_merge_tm` merges key chunks flash-style instead of a two-pass global max, so the pinned `attn_v` kernels are untouched; `attn_softmax_tm` only outputs `maxv`.

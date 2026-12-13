@@ -1,6 +1,6 @@
-"""GR00T N1.5 (3B), one camera, FP32, 1 GHz. [M].
+"""GR00T N1.5 (3B), one camera, FP32, 1 GHz.
 
-Config: Eagle-2.5 VLM = SigLIP-2 so400m/14 (27 layers, 256 patches a camera, pixel shuffle to 64
+Config (``nvidia/GR00T-N1.5-3B`` and ``Qwen/Qwen3-1.7B`` ``config.json``): Eagle-2.5 VLM = SigLIP-2 so400m/14 (27 layers, 256 patches a camera, pixel shuffle to 64
 tokens, LayerNorm(4608) + Linear 4608 -> 2048 connector) + the first 12 of Qwen3-1.7B's 28
 layers (d 2048, 16 / 8 heads of 128, QK-norm, MLP 6144, causal), 40 text tokens (chat template
 + prompt, assumed), so the VLM and the DiT cross-attention see L = 104 tokens. Action head:

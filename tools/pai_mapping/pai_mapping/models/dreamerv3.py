@@ -25,6 +25,7 @@ from pai_mapping.core import (
     cdiv,
     cycles_of,
     kernel_test,
+    taps,
 )
 
 ID = "dreamerv3"
@@ -171,7 +172,7 @@ def _conv(m: Model, name: str, cin: int, cout: int, geo: tuple[int, int, int, in
         kernel,
         calls,
         cyc,
-        cout * cin * k * k * ho * ho,
+        cout * cin * taps(h, k, s, pad) ** 2,
     )
     return ho
 

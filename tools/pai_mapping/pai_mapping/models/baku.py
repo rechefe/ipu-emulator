@@ -1,6 +1,7 @@
-"""BAKU per control step, 2 cameras 128x128, FP32, 1 GHz. [M].
+"""BAKU per control step, 2 cameras 128x128, FP32, 1 GHz.
 
-Recalled from the paper and repo: a separate ResNet-18 per camera (third-person + wrist) with
+From ``baku/cfgs`` and Table 4 of arXiv 2406.07539, except [M]: the MLP width 1024, the 21-token
+layout and the 20 Hz rate (LIBERO). A separate ResNet-18 per camera (third-person + wrist) with
 BatchNorm replaced by GroupNorm (16 channels a group) and FiLM on the language embedding (per-task
 constants fold into the GroupNorm affine: free per step), global average pool + linear 512 -> 256
 per camera, proprio token; GPT observation trunk 8 layers, d256, 4 heads x 64, MLP 1024 GELU, causal,

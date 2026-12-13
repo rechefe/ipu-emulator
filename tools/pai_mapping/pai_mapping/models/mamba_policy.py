@@ -63,7 +63,9 @@ def _mamba_block(m: Model, tag: str, d: int, t: int) -> None:
         "selective_scan_tm",
         1,
         selective_scan_cycles(t, di),
-        di * 16 * (2 + 3 * (t - 1)),
+        # token 0 starts from h = 0: dt x, its product with C B, and D x; a later token is the
+        # full recurrence, 3 products a state (N = 16) and 2 a channel
+        di * (3 + (3 * 16 + 2) * (t - 1)),
     )
     m.gemm(
         f"{tag} out_proj gated silu(z)*y +res",

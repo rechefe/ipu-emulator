@@ -9,7 +9,10 @@ moves a pin is a model change: update the pin and the docs together.
 
 from __future__ import annotations
 
+from functools import cache
+
 import pytest
+from pai_mapping.core import LANES, Att, Model, attention_parts, rope_tm_cycles
 from pai_mapping.registry import MODELS, build, variants
 
 PINNED = {
@@ -21,7 +24,7 @@ PINNED = {
     ("cosmos_cv8x8x8", None): 1_470_250_966,
     ("depth_anything_v2", None): 478_160_070,
     ("depth_anything_v2", "px266"): 98_230_470,
-    ("diffuser_actor_3d", None): 134_604_674,
+    ("diffuser_actor_3d", None): 2_183_848_182,
     ("diffusion_policy", None): 716_602_240,
     ("diffusion_policy", "ddim10"): 77_799_070,
     ("diffusion_policy", "pusht"): 710_494_896,
@@ -82,11 +85,30 @@ PINNED = {
 }
 
 
+@cache
+def _model(model_id: str, variant: str | None) -> Model:
+    return build(model_id, variant)
+
+
 def test_every_model_and_variant_is_pinned():
     wanted = {(i, None) for i in MODELS} | {(i, v) for i in MODELS for v in variants(i)}
     assert wanted == set(PINNED)
 
 
 @pytest.mark.parametrize(("model_id", "variant"), sorted(PINNED, key=str))
+def test_no_row_exceeds_the_speed_of_light(model_id, variant):
+    """A row's MACs over 128 lanes a cycle: a padded shape or a padding tap counted as a MAC fails."""
+    over = [r.name for r in _model(model_id, variant).rows if r.macs > LANES * r.cycles]
+    assert over == []
+
+
+def test_a_head_dim_no_kernel_takes_is_refused():
+    with pytest.raises(ValueError, match="head_dim"):
+        attention_parts(Att(8, 24, 4, 820))
+    with pytest.raises(ValueError, match="head_dim"):
+        rope_tm_cycles(4, 192, 24)
+
+
+@pytest.mark.parametrize(("model_id", "variant"), sorted(PINNED, key=str))
 def test_total_cycles_are_pinned(model_id, variant):
-    assert build(model_id, variant).cycles() == PINNED[model_id, variant]
+    assert _model(model_id, variant).cycles() == PINNED[model_id, variant]

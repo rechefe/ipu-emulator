@@ -21,9 +21,16 @@ FP32 = ElementFormat.FP32
 LANES = 128
 HERE = Path(__file__).parent
 
-_spec = importlib.util.spec_from_file_location("conv2d_cm_pack", HERE / "pack.py")
-PACK = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(PACK)
+
+def _load(path, name):
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+PACK = _load(HERE / "pack.py", "conv2d_cm_pack")
+CONV2D_TM = _load(HERE.parent / "conv2d_tm" / "test_conv2d_tm.py", "conv2d_tm_test")
 
 
 def expected_cycles(p):
@@ -48,6 +55,9 @@ def test_model_shapes_from_the_formula():
     assert expected_cycles(peract) == 46_931
     assert utilisation(dreamer) > 0.95
     assert utilisation(peract) > 0.95
+    # the same Dreamer conv on conv2d_tm (its own pinned formula): the header's 9.63M
+    tm = dict(cin=96, cout=3, h_in=64, w_in=64, kh=5, kw=5, sh=1, sw=1, ph=2, pw=2)
+    assert CONV2D_TM.expected_cycles(dict(tm, act=0, residual=False)) == 9_626_645
 
 
 @pytest.mark.parametrize("name", ["default", "dreamer_strip", "k3_acc", "k7", "carry", "edges"])

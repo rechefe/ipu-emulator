@@ -87,6 +87,7 @@ def test_every_case_renders_one_program(kernel, cases):
     "bad",
     [
         shape(32, 2, 180),  # nb = ceil((182 * 181 + 1) / 128) = 258 > 255
+        shape(32, 2, 180),  # nb = ceil((182 * 181 + 1) / 128) = 258
         {**shape(32, 2, 8), "h": 1024, "w": 40},  # nb = ceil((1026 * 41 + 1) / 128) = 329
         shape(192, 4, 8),  # cpg 48 does not divide 128, above 128 channels
     ],
@@ -99,10 +100,10 @@ def test_out_of_range_shapes_are_refused(kernel, bad):
 @pytest.mark.parametrize(
     "good",
     [
-        shape(32, 2, 178),  # nb = ceil((180 * 179 + 1) / 128) = 252
+        shape(32, 2, 179),  # nb = ceil((181 * 180 + 1) / 128) = 255, the largest square
         shape(192, 3, 8),  # cpg 64
         shape(384, 3, 8),  # cpg 128
-        shape(128, 1, 178),  # cpg 128 below 129 channels: cpg * nb = 32256 <= 32767
+        shape(128, 1, 179),  # cpg 128 below 129 channels: cpg * nb = 32640 <= 32767
     ],
 )
 def test_the_limits_edges_are_accepted(kernel, good):

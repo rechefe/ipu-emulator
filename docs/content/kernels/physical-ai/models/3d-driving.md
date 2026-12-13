@@ -3,14 +3,14 @@
 Point-cloud, multi-camera and keyframe policies.
 
 Cycles are the pinned kernel formulas at the model's shapes, SOL is
-MACs / 128, and **[M]** / **[E]** mark a config taken from memory and an
+MACs / 128, and **[M]** / **[E]** mark a value no source confirmed and an
 estimate no kernel pins (see [Method](../index.md#method)). The
 kernels are described in the [catalogue](../kernels.md); what is still open
 is on [Open items](../open-items.md).
 
 ## BEVFormer-tiny
 
-- **BEVFormer-tiny (6 cameras 480x800, ResNet-50, BEV 50x50, 3 + 6 layers; **[M]**)**: 1,835 M (ResNet-50 x 6 cameras 81%, layer1 on `conv2d_cm_cps` / `pwconv2d_cm` -9.7 M, the 7x7 stem as `pwconv2d_cm` over host patches -8.0 M, its pool on `maxpool2d_cm_cps` -4.9 M; `deform_attn_tm` 11% with exact levels / points / point references, was 1,940 M padded; SCA 800 hit queries a camera **[E]**) cycles a run, 86.4% of SOL. Rate: 0.55 fps against 12. Fits 512 MiB: yes, about 123 MiB weights, peak about 404 MiB.
+- **BEVFormer-tiny (6 cameras 480x800, ResNet-50, BEV 50x50, 3 + 6 layers)**: 1,835 M (ResNet-50 x 6 cameras 81%, layer1 on `conv2d_cm_cps` / `pwconv2d_cm` -9.7 M, the 7x7 stem as `pwconv2d_cm` over host patches -8.0 M, its pool on `maxpool2d_cm_cps` -4.9 M; `deform_attn_tm` 11% with exact levels / points / point references, was 1,940 M padded; SCA 800 hit queries a camera **[E]**) cycles a run, 86.4% of SOL. Rate: 0.55 fps against 12. Fits 512 MiB: yes, about 123 MiB weights, peak about 404 MiB.
 
 **Layer to kernel:**
 
@@ -25,7 +25,7 @@ Per-layer breakdown: `bazel run //tools/pai_mapping:pai_mapping_bin -- bevformer
 
 ## PointPillars
 
-- **PointPillars (KITTI, 12,000 pillars x 32 points (OpenPCDet's `MAX_POINTS_PER_VOXEL`; the paper's N is 100), 496x432 BEV; **[M]**)**: 289 M (2-D backbone 85%, neck deconvs on `conv_transpose2d_tm` 24.70 M; pillar feature net on `pfn_pillar` 4.0 M, 1.4%; voxelization and NMS on the host) cycles a run, 92.0 (the PFN fold drops MACs the count includes)% of SOL. Rate: 3.5 fps against 10. Fits 512 MiB: yes, 18 MiB weights, peak about 200 MiB (PFN input streamed).
+- **PointPillars (KITTI, 12,000 pillars x 32 points (OpenPCDet's `MAX_POINTS_PER_VOXEL`; the paper's N is 100), 496x432 BEV)**: 289 M (2-D backbone 85%, neck deconvs on `conv_transpose2d_tm` 24.70 M; pillar feature net on `pfn_pillar` 4.0 M, 1.4%; voxelization and NMS on the host) cycles a run, 92.0 (the PFN fold drops MACs the count includes)% of SOL. Rate: 3.5 fps against 10. Fits 512 MiB: yes, 18 MiB weights, peak about 200 MiB (PFN input streamed).
 
 **Layer to kernel:**
 
@@ -70,14 +70,19 @@ Per-layer breakdown: `bazel run //tools/pai_mapping:pai_mapping_bin -- rvt2` (to
 
 ## 3D Diffuser Actor
 
-- **3D Diffuser Actor (4 cameras, 100 DDPM steps; config **[M]**)**: 134.6 M (C = 192, 8 heads of 24, FFN 768 as in the official PerAct / GNFactor scripts; ResNet-50 trunk 67%) cycles a run, 89.1% of SOL. Rate: 7.4 Hz (keyframe); CALVIN uses 25 diffusion steps, not 100. Fits 512 MiB: yes, about 31 MiB (trunk 1.45 M, FPN 0.43 M and 12 attention + FFN layers 5.31 M parameters at C = 192, FP32).
+- **3D Diffuser Actor (PerAct keyframe: 4 cameras, 100 DDPM steps)**: 2,184 M **[E]** (was 134.6 M, see below) cycles a run, 77.4% of SOL. Rate: 0.46 keyframes/s. Fits 512 MiB: yes, about 101 MiB of weights (CLIP RN50 23.5 M parameters, the rest about 3 M).
 
 **Layer to kernel:**
 
-- ResNet-50 trunk (67%): `conv1x1_tm_c64` for the 1x1 256 -> 64 (-3.9%), `conv2d_tm` family; the attention on the `_hd` pair.
+- Denoiser (89%): 8 self-attention layers (4 shared, 2 for rotation, 2 for position) over 820 tokens (the noisy pose + the 819 that farthest-point sampling keeps), 100 times. Each step's adaLN changes every token, so nothing in them is cached. `gemm_tm` for the projections and FFNs, the `_hd` pair at head dim 16 (8 heads of 15, padded), `rope_tm` and `rope` in two passes (one rotary pair in eight straddles two heads of 15), `channel_scale_rows` for the adaLN scale, its shift folded into the next GEMM's bias.
+- Once an inference: the CLIP RN50 trunk to res5 (10%, `conv2d_tm_agg` mostly), the FPN's top-down path to res3, 4096 context tokens through 2 language and 3 gripper-history attention layers, and K / V of the context for the denoiser's 2 cross-attention layers.
+
+**Earlier figure:** 134.6 M came from a mapping with the wrong structure: C = 192 and FFN 768, the trunk cut at res3, and self-attention over 4 query tokens instead of 820. The current one follows `train_keypose_peract.sh`, `encoder.py`, `layers.py` and `diffuser_actor.py` of nickgkan/3d_diffuser_actor at 4faf00bd.
 
 **Open items:**
 
-- The 3-D relative rotary tables change every diffusion step and come from the host (needs `ACTIVATE` sin / cos): a host round trip a step.
+- The pose token's rotary table changes every diffusion step and comes from the host (needs `ACTIVATE` sin / cos): a host round trip a step.
+- Farthest-point sampling runs on the 4096 x 120 context features, on the host: one round trip an inference.
+- **[E]**: the average pools at `maxpool2d_tm_ct`'s cost, the FPN's nearest x2, the DDPM update.
 
 Per-layer breakdown: `bazel run //tools/pai_mapping:pai_mapping_bin -- diffuser_actor_3d` (tools/pai_mapping)

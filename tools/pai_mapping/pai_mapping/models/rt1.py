@@ -1,8 +1,8 @@
-"""RT-1 (35M, google-research/robotics_transformer), 6 images a step, FP32, 1 GHz. [M] for the step layout.
+"""RT-1 (35M, google-research/robotics_transformer), 6 images a step, FP32, 1 GHz.
 
 EfficientNet-B3 at 300 x 300 (width 1.2, depth 1.4; FiLM from the USE embedding is host, once per
 instruction), TokenLearner(8), 6 frames, an 8-layer causal decoder over 48 tokens (512 wide, 8 heads x
-128, FF 512), 11 x 256-bin action head. ``cached`` re-encodes one new image a step (the other five
+128, FF 512; the head size 128 is inferred from the paper's 19 M transformer parameters), 11 x 256-bin action head. ``cached`` re-encodes one new image a step (the other five
 come from the token cache).
 
 Route: the 26 MBConv blocks go through the layout search of ``mbconv``: expand / depthwise /

@@ -1,6 +1,6 @@
 """NoMaD (Sridhar et al. 2023, visualnav-transformer ``nomad.yaml``), deploy step, FP32, 1 GHz.
 
-Config [M] (yaml fetched): image 96 x 96, context 3 (4 observation frames), encoding 256,
+Config: image 96 x 96, context 3 (4 observation frames), encoding 256,
 EfficientNet-B0 observation encoder (3 ch) and goal encoder (6 ch = last observation + goal),
 BatchNorm -> GroupNorm(C // 16) [M], tokens 4 observations + 1 goal = 5, transformer 4 layers x 4 heads,
 FF x4 GELU, pre-LN, goal mask as key padding; ConditionalUnet1D down dims [64, 128, 256], kernel 5,

@@ -1,4 +1,4 @@
-"""NVIDIA Cosmos Tokenizer CV8x8x8, continuous video, ENCODER only, FP32, 1 GHz. [M].
+"""NVIDIA Cosmos Tokenizer CV8x8x8, continuous video, ENCODER only, FP32, 1 GHz.
 
 A clip of 17 frames at 256x256 RGB -> latent 16 ch x 3 frames x 32 x 32. The released
 continuous-video config is the FACTORIZED encoder with ``num_groups=1`` (NVIDIA/Cosmos-Tokenizer

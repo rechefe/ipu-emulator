@@ -3,7 +3,7 @@
 The docs print totals in three places: the overview table of ``index.md``, the bullet that opens
 each model on the ``models/*.md`` pages, and the exact cycle counts quoted in the two guides.
 Each is checked against ``build(model, variant).cycles()`` rounded as displayed (the decimals the
-page prints, in M, G or T). A model change that moves a total fails here until the docs follow.
+page prints, in M, G or T), and the overview table's "% of SOL" against ``utilization()``. A model change that moves a total fails here until the docs follow.
 """
 
 from __future__ import annotations
@@ -12,7 +12,7 @@ import re
 from functools import cache
 
 import pytest
-from pai_mapping.core import REPO
+from pai_mapping.core import REPO, Model
 from pai_mapping.registry import MODELS, build, variants
 
 DOCS = REPO / "docs/content/kernels/physical-ai"
@@ -118,8 +118,12 @@ EXACT = [("guides/dp3.md", "dp3", None), ("guides/smolvla.md", "smolvla", None)]
 
 
 @cache
+def _model(model_id: str, variant: str | None) -> Model:
+    return build(model_id, variant)
+
+
 def _cycles(model_id: str, variant: str | None) -> int:
-    return build(model_id, variant).cycles()
+    return _model(model_id, variant).cycles()
 
 
 def _figures(page: str, start: str) -> list[tuple[float, int, str]]:
@@ -147,6 +151,23 @@ def test_the_figures_a_page_shows_are_the_computed_totals(page, start, wanted):
         )  # fmt: skip
 
 
+def _utilization_cells() -> list[tuple[str, str, str | None, float]]:
+    """(row start, model, variant, first figure of the "% of SOL" cell) of the overview table."""
+    lines = (DOCS / "index.md").read_text(encoding="utf-8").splitlines()
+    out = []
+    for page, start, wanted in SHOWN:
+        if page == "index.md":
+            (line,) = [ln for ln in lines if ln.startswith(start)]
+            shown = re.match(r"\s*(\d+\.\d)", line.split("|")[3])
+            out.append((start, wanted[0][1], wanted[0][2], float(shown.group(1))))
+    return out
+
+
+@pytest.mark.parametrize(("start", "model_id", "variant", "shown"), _utilization_cells())
+def test_the_utilization_a_row_shows_is_the_computed_one(start, model_id, variant, shown):
+    assert round(100 * _model(model_id, variant).utilization(), 1) == shown, start
+
+
 @pytest.mark.parametrize(("page", "model_id", "variant"), EXACT)
 def test_the_guides_quote_the_exact_cycles(page, model_id, variant):
     text = (DOCS / page).read_text(encoding="utf-8")
@@ -165,4 +186,4 @@ def test_every_model_is_shown_in_the_overview_table():
 @pytest.mark.parametrize("model_id", sorted(MODELS))
 def test_utilization_never_exceeds_the_speed_of_light(model_id):
     for variant in [None, *variants(model_id)]:
-        assert build(model_id, variant).utilization() <= 1.0, (model_id, variant)
+        assert _model(model_id, variant).utilization() <= 1.0, (model_id, variant)

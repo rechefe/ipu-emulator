@@ -270,7 +270,8 @@ SMOLVLA_CHUNK = [
         _params(tokens=1024, in_features=768, out_features=768, has_bias=True),
     ),
     (
-        "SigLIP k_proj, v_proj K^T / V^T",
+        # no bias on purpose: pack.fold_kv_bias moves V's into out_proj, K's cancels in the softmax
+        "SigLIP k_proj, v_proj K^T / V^T (bias folded)",
         72,
         _params(tokens=1024, in_features=768, out_features=768, cm_out=True),
     ),

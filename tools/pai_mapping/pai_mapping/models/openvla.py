@@ -1,4 +1,4 @@
-"""OpenVLA-7B (DINOv2-L + SigLIP so400m vision, Llama-2 7B prefill + 7 decode steps), FP32, 1 GHz. [M].
+"""OpenVLA-7B (DINOv2-L + SigLIP so400m vision, Llama-2 7B prefill + 7 decode steps), FP32, 1 GHz.
 
 Config: DINOv2-L/14 (224 px, 256 patches + cls + 4 registers = 261 tokens, 23 of 24 layers
 used), SigLIP so400m/14 (256 tokens, 26 of 27 layers), the 3-layer MLP projector on the

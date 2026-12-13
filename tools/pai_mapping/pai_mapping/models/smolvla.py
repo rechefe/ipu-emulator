@@ -1,6 +1,6 @@
-"""SmolVLA (SigLIP-B/16 + SmolVLM2 prefix + flow-matching action expert), one action chunk, FP32, 1 GHz. [M].
+"""SmolVLA (SigLIP-B/16 + SmolVLM2 prefix + flow-matching action expert), one action chunk, FP32, 1 GHz.
 
-Config: 3 cameras of 512 x 512 as 1024 patches each through a 12-layer SigLIP (d 768, 12 heads
+Config (``lerobot/smolvla_base`` and ``SmolVLM2-500M-Video-Instruct`` ``config.json``): 3 cameras of 512 x 512 as 1024 patches each through a 12-layer SigLIP (d 768, 12 heads
 of 64, MLP 3072), a pixel-shuffle connector 12288 -> 960 (64 tokens a camera), a 16-layer
 SmolLM2 prefix (d 960, 15 / 5 heads of 64, MLP 2560) over 241 tokens (192 image + 48 text + 1
 state), a 16-layer action expert (d 720, MLP 2048, 15 / 5 heads of 64; 8 self-attention layers

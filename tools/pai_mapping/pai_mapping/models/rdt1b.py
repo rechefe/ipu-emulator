@@ -1,10 +1,10 @@
-"""RDT-1B (thu-ml RoboticsDiffusionTransformer), 3 cameras x 2 frames, 5 diffusion steps, FP32, 1 GHz. [M].
+"""RDT-1B (thu-ml RoboticsDiffusionTransformer), 3 cameras x 2 frames, 5 diffusion steps, FP32, 1 GHz.
 
 Config (configs/base.yaml, models/rdt/blocks.py): hidden 2048, depth 28, 32 heads of 64,
 RDTBlock = RmsNorm, self-attention (QK RmsNorm, qkv bias), RmsNorm, cross-attention (QK
 RmsNorm), RmsNorm, FFN (2048, tanh-GELU); image history 2, 3 cameras, action chunk 64, state
-dim 128, 5 inference steps. [M]: SigLIP so400m-patch14-384 (27 layers, d 1152, 16 heads of
-72, MLP 4304, 729 tokens an image); cross-attention alternates text / image every other layer;
+dim 128, 5 inference steps. SigLIP so400m-patch14-384 (27 layers, d 1152, 16 heads of
+72, MLP 4304, 729 tokens an image). [M]: cross-attention alternates text / image every other layer;
 the x sequence is [timestep, control freq, state, 64 actions] = 67 tokens; 64 real T5
 tokens; 3 new images a step (history features cached); K / V of the 4374 image tokens
 recomputed once an inference; T5-XXL on the host once per instruction.

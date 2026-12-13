@@ -3,7 +3,7 @@
 Perception models used by robot stacks: depth, segmentation and detection.
 
 Cycles are the pinned kernel formulas at the model's shapes, SOL is
-MACs / 128, and **[M]** / **[E]** mark a config taken from memory and an
+MACs / 128, and **[M]** / **[E]** mark a value no source confirmed and an
 estimate no kernel pins (see [Method](../index.md#method)). The
 kernels are described in the [catalogue](../kernels.md); what is still open
 is on [Open items](../open-items.md).
@@ -20,7 +20,7 @@ Per-layer breakdown: `bazel run //tools/pai_mapping:pai_mapping_bin -- depth_any
 
 ## SAM 2 (Hiera-T video tracking)
 
-- **SAM 2 Hiera-T video tracking (1024^2, 7 memory frames; **[M]**)**: 2,959 M (memory attention 57%, key-chunked + `attn_merge_tm`: +0.17 M; cross-attention V folded into out_proj (1 head, kv_in_dim 64, rows of P sum to 1: `(W_o W_v)(P m) + W_o b_v + b_o`), P.V at head_dim 64 on the memory bank's channel-major copy: -748.6 M, `test_attn_key_chunks_chain.py`; windowed attention on `attn_scores_win` / `attn_v_win`: -24.0 M, pooled-query blocks -16.8 M, block counts **[M]**; one plain block beside each pooled block in stages 2 and 4, and the memory encoder's channel-major V^T copy, +9.8 M; mask downsampler on cm, -1.1 M) cycles a run, 93.5% of SOL. Rate: 0.34 fps against 10 to 30. Fits 512 MiB: yes, 149 MiB weights, peak about 444 MiB untiled (memory bank also kept channel-major, 1 MiB a frame).
+- **SAM 2 Hiera-T video tracking (1024^2, 7 memory frames)**: 2,959 M (memory attention 57%, key-chunked + `attn_merge_tm`: +0.17 M; cross-attention V folded into out_proj (1 head, kv_in_dim 64, rows of P sum to 1: `(W_o W_v)(P m) + W_o b_v + b_o`), P.V at head_dim 64 on the memory bank's channel-major copy: -748.6 M, `test_attn_key_chunks_chain.py`; windowed attention on `attn_scores_win` / `attn_v_win`: -24.0 M, pooled-query blocks -16.8 M, block counts **[M]**; one plain block beside each pooled block in stages 2 and 4, and the memory encoder's channel-major V^T copy, +9.8 M; mask downsampler on cm, -1.1 M) cycles a run, 93.5% of SOL. Rate: 0.34 fps against 10 to 30. Fits 512 MiB: yes, 149 MiB weights, peak about 444 MiB untiled (memory bank also kept channel-major, 1 MiB a frame).
 
 **Layer to kernel:**
 
@@ -37,7 +37,7 @@ Per-layer breakdown: `bazel run //tools/pai_mapping:pai_mapping_bin -- sam2` (to
 
 ## YOLOv8n
 
-- **YOLOv8n (640^2; **[M]**)**: 38.6 M (was 54.1 M; SiLU in `conv2d_tm_c3` / `conv2d_tm_c64b`, `conv2d_cm_s2` for the three stride-2 convs, `conv2d_tm_agg` for the Detect convs with cin 128 / 256, `conv2d_cm_s1` for the 80x80 Detect convs and cls @40; the backbone stem to C2f 64 chained on cm planes with no converts between) cycles a run, 87.4% of SOL. Rate: 25.9 fps against 30. Fits 512 MiB: yes, 12 MiB.
+- **YOLOv8n (640^2)**: 38.6 M (was 54.1 M; SiLU in `conv2d_tm_c3` / `conv2d_tm_c64b`, `conv2d_cm_s2` for the three stride-2 convs, `conv2d_tm_agg` for the Detect convs with cin 128 / 256, `conv2d_cm_s1` for the 80x80 Detect convs and cls @40; the backbone stem to C2f 64 chained on cm planes with no converts between) cycles a run, 87.4% of SOL. Rate: 25.9 fps against 30. Fits 512 MiB: yes, 12 MiB.
 
 **Layer to kernel:**
 
@@ -52,7 +52,7 @@ Per-layer breakdown: `bazel run //tools/pai_mapping:pai_mapping_bin -- yolov8n` 
 
 ## RT-DETR-R18
 
-- **RT-DETR-R18 (640^2; **[M]**)**: 363.4 M (was 377.3 M before `deform_attn_tm`; value_proj into V^T assumed **[E]**; backbone and CCFM convs routed to `conv2d_tm_agg` and the cm kernels, -1.6 M) cycles a run, 90.0% of SOL. Rate: 2.8 fps against 30. Fits 512 MiB: yes, about 76 MiB.
+- **RT-DETR-R18 (640^2)**: 363.4 M (was 377.3 M before `deform_attn_tm`; value_proj into V^T assumed **[E]**; backbone and CCFM convs routed to `conv2d_tm_agg` and the cm kernels, -1.6 M) cycles a run, 90.0% of SOL. Rate: 2.8 fps against 30. Fits 512 MiB: yes, about 76 MiB.
 
 **Layer to kernel:**
 

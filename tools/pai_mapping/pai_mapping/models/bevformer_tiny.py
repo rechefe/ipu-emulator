@@ -1,4 +1,7 @@
-"""BEVFormer-tiny (nuScenes), FP32, 1 GHz. [M]: configuration recalled, not fetched.
+"""BEVFormer-tiny (nuScenes), FP32, 1 GHz.
+
+Config: ``projects/configs/bevformer/bevformer_tiny.py`` (fundamentalvision/BEVFormer); the 8 heads and
+the 4 temporal points are mmcv's defaults.
 
 6 cameras at 480x800, ResNet-50 to C5, FPN to 256 channels at 15x25 (375 tokens a
 camera), BEV 50x50 = 2500 queries, d 256, 8 heads, FFN 512; encoder 3 layers

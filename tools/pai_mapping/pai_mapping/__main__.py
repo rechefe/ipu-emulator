@@ -1,6 +1,6 @@
-"""``python -m pai_mapping <id> [--variant v]`` prints a model's per-layer table and totals.
+"""``bazel run //tools/pai_mapping:pai_mapping_bin -- <id> [--variant v]``: a model's per-layer table.
 
-``python -m pai_mapping --all`` prints one summary row a model; ``--list`` the ids.
+``--all`` prints one summary row a model; ``--list`` the ids.
 """
 
 from __future__ import annotations

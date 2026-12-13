@@ -24,8 +24,8 @@ flow matching.
 | VLM prefix | 16 layers, RMSNorm, RoPE, grouped-query attention, SwiGLU | 241 tokens (192 image, 48 text, 1 state), width 960, 15 query and 5 KV heads of 64, MLP 2,560 |
 | Action expert | 16 layers over 10 flow steps; 8 layers self-attend, 8 cross-attend to the prefix | 50 action tokens, width 720, 15 and 5 heads of 64, MLP 2,048 |
 
-The configuration is recalled from the model card, not fetched (marked **[M]**
-in `tools/pai_mapping/pai_mapping/models/smolvla.py`). The prefix runs once a
+The configuration is the released one (`lerobot/smolvla_base` and
+`SmolVLM2-500M-Video-Instruct`; `tools/pai_mapping/pai_mapping/models/smolvla.py`). The prefix runs once a
 chunk; the expert runs ten times, once a flow step, and re-reads the prefix's
 keys and values every time.
 
@@ -254,9 +254,8 @@ Everything else (norms, RoPE) is under 0.5 percent of a run.
 The 3,311 M total is a sum of formulas at full shape. No test runs 3.3 G
 cycles of SmolVLA on the emulator. What runs on the emulator are small
 chains whose structure is SmolVLA's, with each step held to its kernel's
-formula and the end result held to torch in float64. Run one with
-`python -m pytest -p no:cacheprovider -q <file>` from `kernels/`, with the
-kernel test paths on `PYTHONPATH`; the chain files below took 291 s
+formula and the end result held to torch in float64. Run them with
+`bazel test //kernels/attention:all`; the chain files below took 291 s
 together (the layer chain adds about a minute).
 
 | Test | Runs | Proves |

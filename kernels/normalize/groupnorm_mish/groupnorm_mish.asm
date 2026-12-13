@@ -59,8 +59,9 @@
       1024 x T8        4218  (4.12)   6298  (6.15)
       2048 x T4        8386  (4.09)  12546  (6.13)
       4096 x T4       16722  (4.08)
-      ~ 4 / 6 a channel + 1 a group + ~8 a segment and tile (W2, W3) + 3
-      (plain) / ~8 (film) a block + ~45; MULT is busy 97-99% of the run.
+      = 24 + 4 C + 3 G + 2 S + 7 tiles + 2 [tiles > 1] + film (2 C + 4 tiles),
+      S the group x 128-channel tile segments (test_cycles.py pins it on every
+      case); MULT is busy 97-99% of the run at DP3's shapes.
     SLOT FLOOR, MULT words a channel row: plain 4 = 2 stats (SUM x and SUM
       x^2 are two products) + 2 for z (x * A and the + B pass-through: there
       is no vector add); mish is the store of the second. film 6: m goes

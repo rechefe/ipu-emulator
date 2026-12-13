@@ -1,6 +1,7 @@
-"""SAM 2 (Hiera-T, video tracking), 1024x1024, 7 memory frames, FP32, 1 GHz. [M].
+"""SAM 2 (Hiera-T, video tracking), 1024x1024, 7 memory frames, FP32, 1 GHz.
 
-Recalled from the sam2 configs: Hiera embed 96, stages (1, 2, 7, 2) (-S: 1, 2, 11, 2),
+From ``sam2/configs/sam2.1`` and ``hieradet.py``, except [M]: the window spec and the mask decoder's
+widths. Hiera embed 96, stages (1, 2, 7, 2) (-S: 1, 2, 11, 2),
 heads 1 / 2 / 4 / 8 (head dim 96), window spec (8, 4, 14, 7), global blocks (5, 7, 9)
 (-S: 7, 10, 13), q-pool 2x2 at the stage transitions, MLP x4, FPN neck d 256; memory
 attention 4 layers (d 256, one head of 256, RoPE self-attention over 64x64 tokens,

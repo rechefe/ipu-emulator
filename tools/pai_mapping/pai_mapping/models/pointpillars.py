@@ -1,4 +1,4 @@
-"""PointPillars (KITTI, OpenPCDet ``pointpillar.yaml``), FP32, 1 GHz. [M]: partly recalled.
+"""PointPillars (KITTI, OpenPCDet ``pointpillar.yaml``), FP32, 1 GHz.
 
 Range x 0..69.12, y -39.68..39.68 m, pillar 0.16 m -> BEV grid 496 x 432; at most
 12,000 non-empty pillars of MAX_POINTS_PER_VOXEL = 32 points (OpenPCDet; the paper's N is 100),

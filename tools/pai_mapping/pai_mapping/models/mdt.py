@@ -1,10 +1,10 @@
-"""MDT (Reuss 2024, intuitive-robots/mdt_policy), one inference of 10 DDIM steps, FP32, 1 GHz. [M].
+"""MDT (Reuss 2024, intuitive-robots/mdt_policy), one inference of 10 DDIM steps, FP32, 1 GHz.
 
-Config from the yaml and ``ConditionedBlock`` (``transformer_blocks.py``): 6 adaLN-Zero modulation
+Config from the yamls (``conf/model``, ``calvin_transforms``) and ``ConditionedBlock`` (``transformer_blocks.py``): 6 adaLN-Zero modulation
 vectors a decoder layer (shift / scale / gate for self-attention and for the MLP; the cross-attention
 has a plain LayerNorm and no gate). Latent 512, 8 heads, 4 encoder + 6 decoder layers, adaLN conditioning, DDIM
-10 steps, action window 10, two ResNet-18 cameras. Recalled, not in the fetched yaml: static
-200 px / gripper 84 px, ResNet feature-map tokens (no pooling), FFN ratio 4 GELU, pre-norm, the
+10 steps, action window 10, two ResNet-18 cameras. Static 200 px / gripper 84 px, FFN ratio 4
+GELU, pre-norm. [M]: ResNet feature-map tokens (no pooling), the
 encoder not sigma-conditioned (run once, the decoder's cross K / V cached), goal = one CLIP token (host).
 
 Route: ResNet stems and stages on the conv router (c64b at odd sizes included), attention on the

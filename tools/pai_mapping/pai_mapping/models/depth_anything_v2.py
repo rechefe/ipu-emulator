@@ -1,12 +1,12 @@
 """Depth Anything V2-Small (vits) on the IPU kernels, FP32, 1 GHz, at 518 px and 266 px.
 
-[V] from the official repo's dpt.py / vits config, recalled: DINOv2 ViT-S/14 (d 384, 12 layers,
+From the official repo's ``dpt.py`` / vits config: DINOv2 ViT-S/14 (d 384, 12 layers,
 6 heads x 64, MLP 1536), 518x518 -> 37x37 = 1369 patches (+ cls), intermediate layers
 [2, 5, 8, 11]; DPT head features 64, out_channels [48, 96, 192, 384]: 1x1 proj, resize (ConvT
 4x4 s4 / ConvT 2x2 s2 / id / conv3x3 s2), layer_rn 3x3 -> 64, 4 FeatureFusionBlocks
 (ResidualConvUnit = relu, conv3x3, relu, conv3x3, + skip; bilinear x2; 1x1 out_conv), head:
-conv3x3 64->32, bilinear to the image size, conv3x3 32->32 relu, conv1x1 32->1 relu. [M]: the
-266 px robot deployment (19x19 tokens).
+conv3x3 64->32, bilinear to the image size, conv3x3 32->32 relu, conv1x1 32->1 relu. The
+266 px variant (19x19 tokens) is our choice of a robot deployment size, not a released one.
 
 [E]: bilinear x2 (5 words an output pixel), ConvTranspose pixel shuffle (1 cycle an output
 pixel a tile), as gemm + shuffle (cout < 128: the gemm form is the cheaper one).

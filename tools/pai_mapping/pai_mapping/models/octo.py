@@ -1,4 +1,4 @@
-"""Octo-Base (93M), one inference = one 4 x 7 action chunk, FP32, 1 GHz. [M] for the schedule, config verified.
+"""Octo-Base (93M), one inference = one 4 x 7 action chunk, FP32, 1 GHz.
 
 Config (octo-base-1.5): d 768, 12 layers, 12 heads of 64, MLP 3072, pre-LN, gelu(tanh); a
 SmallStem16 per camera (4 x conv3x3 s2 32 / 96 / 192 / 384 + GroupNorm(32) + relu, 1x1 to 512,

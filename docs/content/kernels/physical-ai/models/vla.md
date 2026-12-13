@@ -3,7 +3,7 @@
 Large vision-language-action policies: a vision tower, a Llama- or Gemma-style language model and an action head or expert.
 
 Cycles are the pinned kernel formulas at the model's shapes, SOL is
-MACs / 128, and **[M]** / **[E]** mark a config taken from memory and an
+MACs / 128, and **[M]** / **[E]** mark a value no source confirmed and an
 estimate no kernel pins (see [Method](../index.md#method)). The
 kernels are described in the [catalogue](../kernels.md); what is still open
 is on [Open items](../open-items.md).
@@ -270,7 +270,7 @@ Per-layer breakdown: `bazel run //tools/pai_mapping:pai_mapping_bin -- octo` (to
 
 ## HPT
 
-- **HPT-Large (2 cameras, config inferred **[M]**)**: 42.9 M (was 44.7 M) cycles a run, 92.3% of SOL. Rate: 23.3 inf/s, about 186 actions/s. Fits 512 MiB: yes, 276 MB.
+- **HPT-Large (2 cameras, one token a proprio scalar **[M]**)**: 42.9 M (was 44.7 M) cycles a run, 92.3% of SOL. Rate: 23.3 inf/s, about 186 actions/s. Fits 512 MiB: yes, 276 MB.
 
 **Layer to kernel:**
 

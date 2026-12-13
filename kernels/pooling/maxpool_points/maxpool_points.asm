@@ -11,7 +11,8 @@
           y), tiles = frames * ftiles: frame f is tiles f * ftiles ..
           (f + 1) * ftiles - 1, ftiles = ceil(points / 128), its points in the
           first points lanes of them. The lanes past a frame's points (a
-          frame starts on a tile) are never read: they may hold anything.
+          frame starts on a tile) never enter a max; they may hold any
+          FINITE value (see y).
       y   frames x ceil(channels / 128) rows, row (f, cb), channel c in lane
           c % 128 of row (f, c // 128) -- the [batch, features] input of a
           features-in-lanes linear (gemv_act). Lanes past channels are 0 on

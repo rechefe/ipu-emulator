@@ -1,6 +1,7 @@
-"""V-JEPA 2-AC (facebookresearch/vjepa2), one planned action by CEM, FP32, 1 GHz. [M].
+"""V-JEPA 2-AC (facebookresearch/vjepa2), one planned action by CEM, FP32, 1 GHz.
 
-All recalled, not fetched: encoder ViT-g/16 (40 layers, d 1408, 22 heads of 64, MLP 6144 GELU,
+From ``src/models`` (``vit_giant_xformers``, ``vit_ac_predictor``) and arXiv 2506.09985, except [M]: the
+256 x 256 input and the top-10 elites. Encoder ViT-g/16 (40 layers, d 1408, 22 heads of 64, MLP 6144 GELU,
 3-D RoPE), 256 x 256 input, tubelet 2 (a still frame is repeated, so the temporal kernel
 folds offline into a 768 -> 1408 patch GEMM), 256 tokens a frame; action-conditioned
 predictor 24 layers, d 1024, 16 heads of 64, MLP 4096, input proj 1408 -> 1024, output proj

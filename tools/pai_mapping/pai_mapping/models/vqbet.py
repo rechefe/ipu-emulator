@@ -1,4 +1,4 @@
-"""VQ-BeT (LeRobot defaults), one 84 px camera, GPT d512 x 8 layers x 17 tokens, FP32, 1 GHz. [M].
+"""VQ-BeT (LeRobot defaults), one 84 px camera, GPT d512 x 8 layers x 17 tokens, FP32, 1 GHz.
 
 LeRobot ``VQBeTConfig`` defaults (``configuration_vqbet.py`` / ``modeling_vqbet.py``): ResNet-18
 (BN / GN folded) + spatial softmax over 32 keypoints, GPT d512, 8 heads (head dim 64), 8 layers,

@@ -5,8 +5,8 @@ perception, driving): every layer is priced by the cycle formula of the
 kernel it runs on, read from that kernel's own `test_*.py`, `walk.py` or
 `tables.py`. The totals are **kernel formulas at the model shapes**, not
 end-to-end emulator runs; the formulas themselves are pinned against the
-emulator in each kernel's tests. Model configurations marked **[M]** were
-recalled, not fetched; layers marked **[E]** are estimates with no kernel
+emulator in each kernel's tests. Model values marked **[M]** come from
+memory or an assumption and no source confirmed them; layers marked **[E]** are estimates with no kernel
 formula behind them.
 
 ## Run

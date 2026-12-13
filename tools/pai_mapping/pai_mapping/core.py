@@ -10,8 +10,8 @@ on the emulator and holds the mirror to the measured cycles. ``Model`` collects 
 ``Model.attn`` / ``Model.attn_win`` price the matmul and attention layers.
 
 Tags: ``[E]`` marks a layer costed by an estimate (no kernel formula behind
-it), ``[M]`` a model configuration recalled from memory (set on a model, not a
-row). Totals are kernel formulas at the model's shapes, not emulator runs.
+it), ``[M]`` a model value no source confirmed (from memory or assumed; in a model's
+docstring, next to the value). Totals are kernel formulas at the model's shapes, not emulator runs.
 """
 
 from __future__ import annotations
@@ -21,6 +21,8 @@ import sys
 from dataclasses import dataclass, field
 from functools import cache
 from pathlib import Path
+
+import tomllib
 
 REPO = Path(__file__).resolve().parents[3]
 KERNELS = REPO / "kernels"
@@ -32,6 +34,11 @@ MIB = 2**20
 def cdiv(a: int, b: int) -> int:
     """Ceiling division."""
     return -(-a // b)
+
+
+def tiles_of(n: int) -> int:
+    """128-lane rows that hold ``n`` elements."""
+    return cdiv(n, LANES)
 
 
 @cache
@@ -56,6 +63,20 @@ def cycles_of(family: str, name: str):
     return kernel_test(family, name).expected_cycles
 
 
+@cache
+def _head_dims(family: str, name: str) -> tuple[int, ...]:
+    """The ``head_dim`` choices of ``kernels/<family>/<name>/kernel.toml``."""
+    manifest = tomllib.loads((KERNELS / family / name / "kernel.toml").read_text(encoding="utf-8"))
+    return tuple(manifest["params"]["head_dim"]["choices"])
+
+
+def check_head_dim(family: str, name: str, head_dim: int) -> None:
+    """Raise ValueError when the kernel does not take ``head_dim``: its formula would still answer."""
+    choices = _head_dims(family, name)
+    if head_dim not in choices:
+        raise ValueError(f"{name} takes head_dim {choices}, not {head_dim}")
+
+
 # --- mirrored header formulas ------------------------------------------------
 # TODO: these two kernels' test files check their cycles inline and expose no
 # ``expected_cycles``. Load them like the others once each kernel pins one; until then
@@ -69,6 +90,7 @@ def gated_residual_cycles(tokens: int, features: int) -> int:
 
 def rope_tm_cycles(tokens: int, features: int, head_dim: int) -> int:
     """rope_tm: 3 words a row + 4 on the shift path, 2 a row + 5 at head_dim 256."""
+    check_head_dim("elementwise", "rope_tm", head_dim)
     if head_dim == 256:
         return 2 * cdiv(features, LANES) * tokens + 5
     return 3 * cdiv(features, LANES) * tokens + 4
@@ -241,9 +263,17 @@ class Model:
         cyc = cycles_of("softmax", "softmax_groups_tm")(rows, lanes, group)
         return self.add(name, "softmax_groups_tm", calls, cyc)
 
-    def gemm(self, name: str, shape: tuple[int, int, int], calls: int = 1, **kw) -> int:
+    def gemm(
+        self,
+        name: str,
+        shape: tuple[int, int, int],
+        calls: int = 1,
+        macs: int | None = None,
+        **kw,
+    ) -> int:
         """gemm_tm over (tokens, in, out); more than 4096 tokens split into calls.
 
+        ``macs``: the MACs a call when ``shape`` is padded (default: the whole shape).
         ``kw``: has_bias, has_residual, act_out, cm_out, ... (gemm_tm's params).
         """
         tokens, inp, out = shape
@@ -254,7 +284,7 @@ class Model:
             for t in parts
         )
         kernel = "gemm_tm cm_out" if kw.get("cm_out") else "gemm_tm"
-        return self.add(name, kernel, calls, cyc, tokens * inp * out)
+        return self.add(name, kernel, calls, cyc, tokens * inp * out if macs is None else macs)
 
     def groupnorm(
         self, name: str, channels: int, rows: int, calls: int = 1, groups: int = 32
@@ -297,11 +327,12 @@ class Model:
         """Scores, softmax, P.V (+ the key-chunk merge) as three or four rows."""
         parts = attention_parts(att)
         macs = att.heads * att.lq * att.lk
-        self.add(f"scores {name}", parts["scores_kernel"], calls, parts["scores"], macs * att.d)
+        d, dv = att.d_real or att.d, att.d_real or att.dv or att.d
+        self.add(f"scores {name}", parts["scores_kernel"], calls, parts["scores"], macs * d)
         self.add(f"softmax {name}", "attn_softmax_tm", calls, parts["softmax"])
         if parts["merge"]:
             self.add(f"merge {name}", "attn_merge_tm", calls, parts["merge"])
-        self.add(f"P.V {name}", parts["v_kernel"], calls, parts["v"], macs * (att.dv or att.d))
+        self.add(f"P.V {name}", parts["v_kernel"], calls, parts["v"], macs * dv)
 
     def attn_win(self, name: str, win: Win, calls: int = 1) -> None:
         """Windowed attention (windows as pseudo-heads): K and V token-major, scores, softmax, P.V."""
@@ -328,7 +359,8 @@ class Att:
     """One attention: ``heads`` x head dim ``d``, ``lq`` queries over ``lk`` keys.
 
     ``dv`` is the value head dim when it differs from ``d`` (the V fold),
-    ``kv_heads`` the key / value head count of a grouped-query attention (default ``heads``).
+    ``kv_heads`` the key / value head count of a grouped-query attention (default ``heads``),
+    ``d_real`` the model's head dim when ``d`` pads it to one the kernels take (MACs only).
     """
 
     heads: int
@@ -338,6 +370,7 @@ class Att:
     masked: bool = False
     dv: int | None = None
     kv_heads: int | None = None
+    d_real: int | None = None
 
 
 def _blocks(n: int, size: int) -> list[int]:
@@ -350,6 +383,8 @@ def attention_parts(att: Att) -> dict:
     sm = cycles_of("attention", "attn_softmax_tm")
     pv = cycles_of("attention", "attn_v_hd")
     h, d, dv, kv = att.heads, att.d, att.dv or att.d, att.kv_heads or att.heads
+    check_head_dim("attention", "attn_scores_hd", d)
+    check_head_dim("attention", "attn_v_hd", dv)
     qb, kb = _blocks(att.lq, 2048), _blocks(att.lk, 8192)
     scores = sum(sc(h, kv, d, q, k, att.masked) for q in qb for k in kb)
     soft = sum(sm(h, q, att.lk) if att.lk <= 8192 else sum(sm(h, q, k) for k in kb) for q in qb)
