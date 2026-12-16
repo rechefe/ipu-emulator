@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797378674464,
+  "lastUpdate": 1797433179850,
   "repoUrl": "https://github.com/rechefe/ipu-emulator",
   "entries": {
     "Times and memory (smaller is better)": [
@@ -4204,6 +4204,112 @@ window.BENCHMARK_DATA = {
             "value": 7237,
             "unit": "s",
             "extra": "nightly run 49655542870; whole job 7272 s"
+          },
+          {
+            "name": "ci/default_tier_wall_s",
+            "value": 872,
+            "unit": "s",
+            "extra": "ci run 48990308768; whole job 895 s"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "name": "Eyal Rechef",
+            "username": "rechefe",
+            "email": "103856782+rechefe@users.noreply.github.com"
+          },
+          "committer": {
+            "name": "GitHub",
+            "username": "web-flow",
+            "email": "noreply@github.com"
+          },
+          "id": "44633d6c8a080ed67c18012f938e8cf25fc144ea",
+          "message": "Merge pull request #317 from rechefe/pr/02-pooling-tm-kernels\n\npooling: token-major pooling kernels (global_avgpool_tm, maxpool2d_tm, maxpool2d_tm_ct, maxpool_points)",
+          "timestamp": "2026-12-12T15:15:36Z",
+          "url": "https://github.com/rechefe/ipu-emulator/commit/44633d6c8a080ed67c18012f938e8cf25fc144ea"
+        },
+        "date": 1797433178746,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "assemble/all_kernels",
+            "value": 0.535003,
+            "unit": "s",
+            "extra": "files=133 words=8378"
+          },
+          {
+            "name": "assemble/render_s",
+            "value": 0.005007,
+            "unit": "s",
+            "extra": "files=136 words=8404"
+          },
+          {
+            "name": "assemble/parse_s",
+            "value": 0.556242,
+            "unit": "s",
+            "extra": "files=136 words=8404"
+          },
+          {
+            "name": "assemble/encode_s",
+            "value": 0.167379,
+            "unit": "s",
+            "extra": "files=136 words=8404"
+          },
+          {
+            "name": "emulator/ipu_state_construct_ms",
+            "value": 0.021129,
+            "unit": "ms",
+            "extra": "IpuState(), mean of 20"
+          },
+          {
+            "name": "emulator/ipu_state_tracemalloc_peak_mb",
+            "value": 0.06123,
+            "unit": "MB",
+            "extra": "the first IpuState() in a fresh interpreter"
+          },
+          {
+            "name": "emulator/ipu_state_rss_delta_mb",
+            "value": 0,
+            "unit": "MB",
+            "extra": "the first IpuState() in a fresh interpreter"
+          },
+          {
+            "name": "import/ipu_as",
+            "value": 0.097366,
+            "unit": "s",
+            "extra": "import ipu_as.lark_tree; best of 5; interpreter startup 0.014 s"
+          },
+          {
+            "name": "import/ipu_emu",
+            "value": 0.109028,
+            "unit": "s",
+            "extra": "import ipu_emu; best of 5; interpreter startup 0.014 s"
+          },
+          {
+            "name": "import/ipu_harness",
+            "value": 0.185933,
+            "unit": "s",
+            "extra": "import ipu_harness.runner; best of 5; interpreter startup 0.014 s"
+          },
+          {
+            "name": "kernel/identity/peak_rss_mb",
+            "value": 235.648438,
+            "unit": "MB",
+            "extra": "default case; cycles=17 run=0.001 s"
+          },
+          {
+            "name": "kernel/matmul_720x240_x128/peak_rss_mb",
+            "value": 244.835938,
+            "unit": "MB",
+            "extra": "default case; cycles=179282 run=19.015 s"
+          },
+          {
+            "name": "ci/full_suite_wall_s",
+            "value": 5009,
+            "unit": "s",
+            "extra": "nightly run 49808730989; whole job 5059 s"
           },
           {
             "name": "ci/default_tier_wall_s",
