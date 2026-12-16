@@ -120,9 +120,29 @@ A baseline is a checked-in file that pins today's output. Its test fails on any 
 
 A commit that only reformats code goes into `.git-blame-ignore-revs`, with a comment naming the change; `git config blame.ignoreRevsFile .git-blame-ignore-revs` makes `git blame` skip it. Runtime dependencies are also listed in the package's `deps.bzl`; `//tools:test_deps_consistency` fails if the two disagree.
 
+## Rust
+
+The emulator is being ported to Rust (`src/ipu-emu/rust/`). Python stays the default backend and the reference: the Rust backend must match it bit for bit through `ReferenceModel`.
+
+| Rule | Why | Checked by |
+|---|---|---|
+| The ISA reaches Rust only through generated code. `ipu-gen rust-tables` writes `isa.rs` (word layout, every instruction) and `dispatch.rs` (which instructions have a handler) from `instruction_spec.py` at build time. Never write an opcode, a field position or an instruction table by hand. | `instruction_spec.py` is the single source of truth ([ADR 0001](https://github.com/rechefe/ipu-emulator/blob/master/docs/adr/0001-isa-package-is-the-single-source-of-truth.md)). | `//src/ipu-gen:test_one_edit_generators`; `//src/ipu-emu:test_one_edit_end_to_end` |
+| A handler is `pub fn execute_<name>(ipu: &mut Ipu, <operand>: u32, ...)` in `core/src/slots/<slot>.rs` (`brk.rs` for the BREAK slot), where `execute_<name>` is the spec's `execute_fn` and the operands are named and ordered as in the spec. A leading `_` marks an unused parameter. An instruction with no handler is not yet ported: `load_program` raises `NotYetPortedError`. | The operand names are the contract between the spec and both emulators. | The generator, at build time (`//src/ipu-emu/rust:isa_tables`); `//src/ipu-gen:test_rust_tables` |
+| Python reaches Rust only through `ipu_emu.rust_model`, which wraps the PyO3 module `ipu_emu._native`. The extension's `.pyi` stub is generated from the built module, never written by hand. | One seam to keep in parity; callers stay type-checked. | `//src/ipu-emu:mypy_backends`; `//src/ipu-emu:test_rust_backend` |
+| The core crate (`ipu_emu_core`) has no crates.io dependencies. Only the PyO3 crate and `stubgen` use crates, pinned in `src/ipu-emu/rust/Cargo.lock`. | The "one edit" test compiles a copy of the core crate with plain `rustc`. | `//src/ipu-emu:test_one_edit_end_to_end` |
+| A run builds no per-cycle Python object. Commit records are built only when asked for: by `step()`, or by `run()` with a trace. | The point of the port is speed. | Review |
+| Code is `rustfmt`-clean and `clippy -D warnings`-clean. | The same discipline as ruff for Python. | `//tools:rust_lint` (also at build time) |
+
+| Task | Command |
+|---|---|
+| Select the backend | `ReferenceModel(backend="rust")`, `IPU_EMU_BACKEND=rust`, or `bazel test --config=rust ...` (the build default), in that order of precedence |
+| Format | `bazel run @rules_rust//:rustfmt -- //src/ipu-emu/rust:all` |
+| Check format and clippy | `bazel test //tools:rust_lint` |
+| Refresh the crate lock after editing `src/ipu-emu/rust/Cargo.toml` | `bazel run @rules_rust//tools/upstream_wrapper:cargo -- generate-lockfile --manifest-path "$PWD/src/ipu-emu/rust/Cargo.toml"` |
+
 ## Performance
 
 | Rule | Why | Checked by |
 |---|---|---|
-| Pure Python and numpy. Speed comes from vectorising and from better data structures, not from compiled extensions. | Every contributor can read, debug and build the code. | Review |
+| Pure Python and numpy. Speed comes from vectorising and from better data structures, not from compiled extensions. The one exception is the emulator's Rust port ([Rust](#rust)). | Every contributor can read, debug and build the code. | Review |
 | A PR that claims a speed change pastes the `bazel run //tools/bench:bench -- --quick` table from before and after the change; a PR that changes only the emulator may paste the `bazel run //src/ipu-emu:bench_emulator -- --quick` table instead (the PR template's Performance section). | A speed-up without numbers cannot be checked or kept. The nightly history (`tools/bench/README.md`) shows slow drift. | Review |

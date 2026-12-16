@@ -20,16 +20,35 @@ runtime_deps_manifest(
     runtime_deps = RUNTIME_DEPS,
 )
 
-# Carries the --define=ipu_proto flag into the package. `prototyping.py` imports
-# this defensively, so a plain (non-Bazel) checkout still works with the fast
-# paths off.
+# Carries the --define=ipu_proto and --define=ipu_backend flags into the
+# package. `prototyping.py` and `backend.py` import this defensively, so a plain
+# (non-Bazel) checkout still works with the fast paths off and the Python backend.
 genrule(
     name = "build_flags",
     outs = ["src/ipu_emu/_build_flags.py"],
     cmd = select({
         "//:prototyping_on": "echo 'PROTOTYPING = True' > $@",
         "//conditions:default": "echo 'PROTOTYPING = False' > $@",
+    }) + " && " + select({
+        "//:rust_backend": "echo 'BACKEND = \"rust\"' >> $@",
+        "//conditions:default": "echo 'BACKEND = \"python\"' >> $@",
     }),
+)
+
+# The Rust backend (ipu_emu.rust_model): the extension built from rust/ and its
+# generated stub, placed in the package as ipu_emu._native.
+genrule(
+    name = "native_extension",
+    srcs = ["//src/ipu-emu/rust:native"],
+    outs = ["src/ipu_emu/_native.abi3.so"],
+    cmd = "cp $(execpath //src/ipu-emu/rust:native) $@",
+)
+
+genrule(
+    name = "native_stub",
+    srcs = ["//src/ipu-emu/rust:native_stub"],
+    outs = ["src/ipu_emu/_native.pyi"],
+    cmd = "cp $< $@",
 )
 
 # The package's Python sources, for //tools:test_import_graph.
@@ -47,6 +66,10 @@ filegroup(
 py_library(
     name = "ipu_emu_lib",
     srcs = glob(["src/ipu_emu/**/*.py"]) + [":build_flags"],
+    data = [
+        ":native_extension",
+        ":native_stub",
+    ],
     imports = ["src"],
     # The ISA, numpy and the standard library only: the assembler and the
     # debugger build on the emulator, never the other way (E04-18).
@@ -531,12 +554,54 @@ mypy_test(
     strict = True,
 )
 
+# Its two backends and their shared parts (planning/rust-port), strictly too.
+# ipu_emu_lib's data puts the Rust extension's generated stub (_native.pyi)
+# beside the package, so rust_model's calls into it are checked against it.
+py_library(
+    name = "backends_lib",
+    srcs = [
+        "src/ipu_emu/backend.py",
+        "src/ipu_emu/program_file.py",
+        "src/ipu_emu/python_model.py",
+        "src/ipu_emu/rust_model.py",
+    ],
+    imports = ["src"],
+    visibility = ["//visibility:private"],
+    deps = ["//src/ipu-isa:ipu_isa_lib"] + [requirement(dep) for dep in RUNTIME_DEPS],
+)
+
+mypy_test(
+    name = "mypy_backends",
+    data = [":ipu_emu_lib"],
+    lib = ":backends_lib",
+    strict = True,
+)
+
 # The reference-model API's contract (E04-30): its public surface against a
 # committed snapshot, and each method's behaviour.
 py_pytest_test(
     name = "test_reference_api_contract",
     size = "small",
     srcs = ["test/test_reference_api_contract.py"],
+    imports = ["src"],
+    deps = [
+        ":emu_test_support",
+        ":ipu_emu_lib",
+        requirement("pytest"),
+    ],
+)
+
+# The Rust backend against the Python one through the reference-model API
+# (planning/rust-port), and how a backend is selected. EXPECTED_BUILD_BACKEND
+# is what --config=rust (or its absence) must select.
+py_pytest_test(
+    name = "test_rust_backend",
+    size = "small",
+    srcs = ["test/test_rust_backend.py"],
+    env = select({
+        "//:rust_backend": {"EXPECTED_BUILD_BACKEND": "rust"},
+        "//conditions:default": {"EXPECTED_BUILD_BACKEND": "python"},
+    }),
     imports = ["src"],
     deps = [
         ":emu_test_support",
@@ -622,6 +687,18 @@ py_pytest_test(
 py_pytest_test(
     name = "test_one_edit_end_to_end",
     srcs = ["test/test_one_edit_end_to_end.py"],
+    # The Rust half compiles a copy of the core crate with the toolchain's rustc.
+    data = [
+        "//src/ipu-emu/rust:core_sources",
+        "//src/ipu-gen:py_sources",
+        "@rules_rust//rust/toolchain:current_rust_stdlib_files",
+        "@rules_rust//rust/toolchain:current_rustc_files",
+        "@rules_rust//rust/toolchain:current_rustc_lib_files",
+    ],
+    env = {
+        "RUSTC": "$(rootpath @rules_rust//rust/toolchain:current_rustc_files)",
+        "RUST_STDLIB": "$(rootpaths @rules_rust//rust/toolchain:current_rust_stdlib_files)",
+    },
     deps = [
         "//src/ipu-as:ipu_as_lib",
         ":ipu_emu_lib",

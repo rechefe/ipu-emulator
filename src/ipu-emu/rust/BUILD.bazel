@@ -1,0 +1,108 @@
+# The emulator's Rust port (planning/rust-port, phase 1): the core crate, the
+# PyO3 extension `ipu_emu._native` and its generated stub. //src/ipu-emu copies
+# the extension and the stub into the ipu_emu package; ipu_emu.rust_model is
+# their one Python caller.
+load(
+    "@rules_rust//rust:defs.bzl",
+    "rust_binary",
+    "rust_clippy_test",
+    "rust_library",
+    "rust_shared_library",
+    "rust_test",
+    "rustfmt_test",
+)
+
+package(default_visibility = ["//visibility:public"])
+
+exports_files(["Cargo.toml"])
+
+# The ISA as Rust: the word layout and every instruction (isa.rs), and the
+# dispatch to the handlers in core/src/slots/ (dispatch.rs), generated from
+# instruction_spec.py like the SystemVerilog package (D10). The generator also
+# checks each handler's operand names against the spec, so a mismatch fails
+# the build.
+filegroup(
+    name = "slot_handlers",
+    srcs = glob(["core/src/slots/*.rs"]),
+)
+
+# The core crate's hand-written sources, for //src/ipu-emu:test_one_edit_end_to_end,
+# which copies them, generates the tables and compiles the crate with rustc.
+filegroup(
+    name = "core_sources",
+    srcs = glob(["core/src/**/*.rs"]),
+)
+
+genrule(
+    name = "isa_tables",
+    srcs = [":slot_handlers"],
+    outs = [
+        "core/src/isa.rs",
+        "core/src/dispatch.rs",
+    ],
+    cmd = "$(execpath //src/ipu-gen:ipu-gen) rust-tables --out-dir $(RULEDIR)/core/src " +
+          "$(execpaths :slot_handlers)",
+    tools = ["//src/ipu-gen:ipu-gen"],
+)
+
+# No crates.io dependency: the "one edit" test compiles it with rustc alone.
+rust_library(
+    name = "ipu_emu_core",
+    srcs = glob(["core/src/**/*.rs"]) + [":isa_tables"],
+    crate_root = "core/src/lib.rs",
+)
+
+rust_test(
+    name = "ipu_emu_core_test",
+    size = "small",
+    crate = ":ipu_emu_core",
+)
+
+# Its crates are named one by one, not all_crate_deps(): Cargo.toml's
+# pyo3-introspection, and what it depends on, are stubgen's only.
+rust_shared_library(
+    name = "native",
+    srcs = ["py/src/lib.rs"],
+    deps = [
+        ":ipu_emu_core",
+        "@ipu_crates//:pyo3",
+    ],
+)
+
+rust_binary(
+    name = "stubgen",
+    srcs = ["stubgen/src/main.rs"],
+    deps = ["@ipu_crates//:pyo3-introspection"],
+)
+
+# The extension's stub, generated from the built extension itself.
+genrule(
+    name = "native_stub",
+    srcs = [":native"],
+    outs = ["_native.pyi"],
+    cmd = "$(execpath :stubgen) _native $(execpath :native) $@",
+    tools = [":stubgen"],
+)
+
+# Lint (D21): rustfmt and clippy -D warnings (rules_rust's default for clippy),
+# beside the Python lint in //tools:lint.
+rustfmt_test(
+    name = "rustfmt",
+    tags = ["lint"],
+    targets = [
+        ":ipu_emu_core",
+        ":native",
+        ":stubgen",
+    ],
+)
+
+rust_clippy_test(
+    name = "clippy",
+    tags = ["lint"],
+    targets = [
+        ":ipu_emu_core",
+        ":ipu_emu_core_test",
+        ":native",
+        ":stubgen",
+    ],
+)

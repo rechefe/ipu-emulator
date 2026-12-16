@@ -1,0 +1,30 @@
+# The crates.io dependencies of the emulator's Rust port, resolved by
+# crate_universe (MODULE.bazel) into @ipu_crates and pinned by Cargo.lock.
+# Bazel builds the crates themselves (BUILD.bazel); this manifest only lists
+# what they depend on. After an edit, refresh the lock (as MODULE.bazel and
+# the code conventions say):
+#
+#   bazel run @rules_rust//tools/upstream_wrapper:cargo -- generate-lockfile --manifest-path "$PWD/src/ipu-emu/rust/Cargo.toml"
+[package]
+name = "ipu-emu-rust-deps"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+path = "py/src/lib.rs"
+
+[dependencies]
+# The extension module (py/). abi3-py310: one build serves every CPython from
+# 3.10 on, and its build scripts need no interpreter. experimental-inspect:
+# the extension carries the introspection data its stubs are generated from.
+pyo3 = { version = "=0.30.1", default-features = false, features = [
+    "macros",
+    "abi3-py310",
+    "extension-module",
+    "experimental-inspect",
+] }
+# The stub generator (stubgen/): reads that data from the built extension.
+# Only stubgen depends on it: the extension (BUILD.bazel, :native) names its
+# crates one by one, so this one and its dependencies stay out of it.
+pyo3-introspection = "=0.30.1"

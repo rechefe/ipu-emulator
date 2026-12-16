@@ -310,6 +310,20 @@ test_suite(
     ],
 )
 
+# The Rust lint, beside //tools:lint (which tools/check_lint_coverage.sh keeps
+# to exactly the ruff_test targets): rustfmt and clippy (-D warnings) over the
+# emulator's crates. Both also carry the `lint` tag and run in the default
+# tier; their aspects run at build time, so unformatted or clippy-dirty code
+# fails `bazel build` too. Format with
+# `bazel run @rules_rust//:rustfmt -- //src/ipu-emu/rust:all`.
+test_suite(
+    name = "rust_lint",
+    tests = [
+        "//src/ipu-emu/rust:clippy",
+        "//src/ipu-emu/rust:rustfmt",
+    ],
+)
+
 # Ruff over this package's Python files (tools/lint.bzl). Named ruff_lint, not
 # ruff, because //tools:ruff is the runnable ruff above.
 ruff_test(

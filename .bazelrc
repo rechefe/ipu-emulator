@@ -40,6 +40,11 @@ test:full --test_tag_filters=-docs
 # workflow's `proto` job the heavy tier.
 build:proto --define=ipu_proto=1
 
+# Rust backend: ipu_emu.reference.ReferenceModel runs on the Rust port by
+# default (planning/rust-port, D12). Short form of --define=ipu_backend=rust.
+# The Rust backend raises NotYetPortedError for what it does not implement yet.
+build:rust --define=ipu_backend=rust
+
 # Docs build: giscus settings for docs/hooks/giscus_env.py. Scoped to
 # --config=docs so they stay out of every other action's cache key.
 # No build action reaches the network or reads GITHUB_TOKEN: the release log is

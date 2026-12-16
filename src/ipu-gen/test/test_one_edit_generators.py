@@ -1,8 +1,9 @@
 """One ISA entry is enough for the generators (E03-24, Part A).
 
-The SV package, the instruction reference and the editor data rendered from
-the ISA with ``TESTNEG`` added name it, and every ``*_WIDTH`` localparam stays
-as the E02-03 golden pins it.
+The SV package, the instruction reference, the editor data and the Rust
+emulator's decode and dispatch tables rendered from the ISA with ``TESTNEG``
+added name it, and every ``*_WIDTH`` localparam stays as the E02-03 golden
+pins it.
 """
 
 from __future__ import annotations
@@ -11,9 +12,9 @@ import re
 from pathlib import Path
 
 import pytest
-from one_edit import MNEMONIC, view_with_dummy
+from one_edit import MNEMONIC, RUST_HANDLER_SOURCE, view_with_dummy
 
-from ipu_gen import docs_pages, sv_package, vscode_data
+from ipu_gen import docs_pages, rust_tables, sv_package, vscode_data
 from ipu_isa.slots import Slot
 from ipu_isa.view import isa
 
@@ -44,3 +45,22 @@ def test_the_instruction_reference_documents_it(view, tmp_path):
 def test_the_editor_data_lists_it(view):
     assert MNEMONIC in vscode_data.render_hover_data(None, view)
     assert MNEMONIC in vscode_data.render_tmlanguage(view)
+
+
+def test_the_rust_tables_decode_it(view):
+    text = rust_tables.render_isa_tables(view)
+    opcode = len(isa().instructions(Slot.LR))
+    assert f"pub static LR_{MNEMONIC}: InstructionSpec" in text
+    assert f'slot: Slot::Lr,\n    opcode: {opcode},\n    mnemonic: "{MNEMONIC}",' in text
+
+
+def test_the_rust_dispatch_calls_its_one_handler(view):
+    lr = (Path.cwd() / "src/ipu-emu/rust/core/src/slots/lr.rs").read_text()
+    without = rust_tables.render_dispatch(view, {"lr": lr})
+    assert "execute_testneg" not in without  # no handler: decoded, but not ported
+    with_handler = rust_tables.render_dispatch(view, {"lr": lr + RUST_HANDLER_SOURCE})
+    opcode = len(isa().instructions(Slot.LR))
+    assert (
+        f"(Slot::Lr, {opcode}) => slots::lr::execute_testneg(ipu, op.operands[0], op.operands[1])"
+        in with_handler
+    )

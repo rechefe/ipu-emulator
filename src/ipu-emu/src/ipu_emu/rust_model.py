@@ -1,0 +1,271 @@
+"""The Rust backend of :class:`~ipu_emu.reference.ReferenceModel`
+(planning/rust-port, phase 1).
+
+:class:`RustModel` drives ``ipu_emu._native``, the extension built from
+``src/ipu-emu/rust``. It does what each ``ReferenceModel`` method's docstring
+says, with the same results as the Python backend, bit for bit (D2, D11), for
+what it has ported: ``load_program``, ``step``, ``run``, ``status``, ``stats``
+and ``element_format``, for programs whose every instruction has a Rust
+handler. Like the Python backend, a model with no program loaded runs IMEM's
+empty words as idle words up to its end, then faults F-2. Any other method
+(``debug_run`` with its ``RunControl``, the alias profile, the XMEM observers,
+host reads and writes), and ``load_program`` of a program that uses an
+instruction with no handler, raise :class:`~ipu_emu.errors.NotYetPortedError`
+and change nothing.
+
+A run stays in Rust: no Python object is made per word unless a trace asks
+for the records.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
+from typing import Any, NoReturn
+
+from ipu_emu.alias_profile import AliasProfile
+from ipu_emu.commit import CommitRecord, FaultInfo, Outcome, SlotOp
+from ipu_emu.emulator import DebugAction
+from ipu_emu.errors import ConfigurationError, NotYetPortedError
+from ipu_emu.ipu_state import DEFAULT_CYCLE_LIMIT, check_format
+from ipu_emu.program_file import program_words
+from ipu_emu.run_control import RunControl
+from ipu_emu.run_status import RunResult, RunState, Stats, Status
+from ipu_emu.stats import RunStats
+from ipu_emu.trace import TraceWriter
+from ipu_emu.xmem_access import XmemAccess
+from ipu_isa.codec.word import pack_program
+from ipu_isa.faults import ArithmeticEvent, FaultId
+from ipu_isa.formats import ElementFormat
+
+try:  # built by //src/ipu-emu/rust; absent in a plain checkout
+    from ipu_emu import _native
+except ImportError:  # pragma: no cover - depends on the build, not the code
+    _native = None  # type: ignore[assignment]
+
+__all__ = ["RustModel"]
+
+#: The largest limit the extension takes; a run cannot reach it.
+_I64_MAX = (1 << 63) - 1
+
+#: An op of a native record: (slot, mnemonic, ((operand, value), ...), emulator_only).
+_NativeOp = tuple[str, str, list[tuple[str, int]], bool]
+#: A native record: (cycle, pc_before, pc_after, ops, outcome, (F-n's n, pc) or None).
+_NativeRecord = tuple[int, int, int, list[_NativeOp], str, tuple[int, int] | None]
+
+
+def _record(native: _NativeRecord) -> CommitRecord:
+    cycle, pc_before, pc_after, ops, outcome, fault = native
+    slots = tuple(SlotOp(slot, mnemonic, dict(fields), emu) for slot, mnemonic, fields, emu in ops)
+    info = None if fault is None else FaultInfo(FaultId(fault[0]).label, fault[1])
+    return CommitRecord(cycle, pc_before, pc_after, slots, outcome=_outcome(outcome), fault=info)
+
+
+def _outcome(name: str) -> Outcome:
+    if name in ("retired", "break", "halt", "fault"):
+        return name  # type: ignore[return-value]  # checked against Outcome's values
+    raise ValueError(f"the Rust model returned outcome {name!r}")
+
+
+def _not_ported(method: str) -> NoReturn:
+    raise NotYetPortedError(f"ReferenceModel.{method}")
+
+
+@contextmanager
+def _native_errors() -> Iterator[None]:
+    """The extension's errors as this package's (``ipu_emu._native``'s
+    docstring). Wrap only a call into the extension: a ``ValueError`` or
+    ``NotImplementedError`` raised by Python code inside the block would be
+    taken for the extension's."""
+    try:
+        yield
+    except NotImplementedError as error:
+        if len(error.args) != 3:  # not the extension's (slot, mnemonic, pc)
+            raise
+        slot, mnemonic, pc = error.args
+        raise NotYetPortedError(f"{slot} {mnemonic}", slot=slot, mnemonic=mnemonic, pc=pc) from None
+    except ValueError as error:
+        raise ConfigurationError(str(error)) from None
+
+
+class RustModel:
+    """One IPU, emulated in Rust.
+
+    Args:
+        fmt: The element format to start in.
+
+    Raises:
+        ConfigurationError: This build has no Rust extension.
+    """
+
+    def __init__(self, fmt: ElementFormat) -> None:
+        if _native is None:
+            raise ConfigurationError(
+                "the Rust backend is not built: run under Bazel (//src/ipu-emu:ipu_emu_lib)"
+            )
+        self._fmt = check_format(fmt)
+        self._native = _native.NativeModel(DEFAULT_CYCLE_LIMIT)
+
+    # -- ported --------------------------------------------------------------
+
+    def load_program(self, words: bytes | Sequence[int]) -> None:
+        """See ``ReferenceModel.load_program``."""
+        with _native_errors():
+            self._native.check_writable()
+        program = pack_program(program_words(words))
+        with _native_errors():
+            self._native.load_program(program)
+
+    def element_format(self) -> ElementFormat:
+        """See ``ReferenceModel.element_format``."""
+        return self._fmt
+
+    def step(self) -> CommitRecord:
+        """See ``ReferenceModel.step``."""
+        with _native_errors():
+            native = self._native.step()
+        return _record(native)
+
+    def run(self, max_cycles: int | None, trace: TraceWriter | None) -> RunResult:
+        """See ``ReferenceModel.run``."""
+        # As in Python, any negative limit faults F-9 before the first word.
+        limit = None if max_cycles is None else max(-1, min(max_cycles, _I64_MAX))
+        with _native_errors():
+            cycles = self._native.run(limit, trace is not None)
+        if trace is not None:
+            records = self._native.take_records()
+            for number, native in enumerate(records):
+                trace.write(dataclasses.replace(_record(native), cycle=number))
+        return RunResult(self.status, cycles)
+
+    @property
+    def status(self) -> Status:
+        """See ``ReferenceModel.status``."""
+        state, pc, fault = self._native.status()
+        return Status(RunState(state), pc, None if fault is None else FaultId(fault))
+
+    def stats(self) -> Stats:
+        """See ``ReferenceModel.stats``."""
+        cycles, mult, acc, reads, writes, lane_ops, identity = self._native.stats()
+        # The ratios are RunStats' own properties, so they are the same floats.
+        run = RunStats(
+            total_cycles=cycles,
+            mult_lane_ops=lane_ops,
+            mult_identity_lane_ops=identity,
+        )
+        return Stats(
+            cycles=cycles,
+            mult_active_cycles=mult,
+            acc_active_cycles=acc,
+            xmem_reads=reads,
+            xmem_writes=writes,
+            mult_lane_ops=lane_ops,
+            mult_identity_lane_ops=identity,
+            lane_occupancy=run.lane_occupancy,
+            effective_mac_utilization=run.effective_mac_utilization,
+        )
+
+    # -- not yet ported ------------------------------------------------------
+
+    def reset(self, fmt: ElementFormat) -> None:
+        """Not yet ported."""
+        _not_ported("reset")
+
+    def set_fault_enable(self, fault: FaultId, enabled: bool) -> None:
+        """Not yet ported."""
+        _not_ported("set_fault_enable")
+
+    def read_imem(self, pc: int) -> int | None:
+        """Not yet ported."""
+        _not_ported("read_imem")
+
+    def read_register(self, name: str, index: int) -> int | bytes:
+        """Not yet ported."""
+        _not_ported("read_register")
+
+    def write_register(self, name: str, value: int | bytes, index: int) -> None:
+        """Not yet ported."""
+        _not_ported("write_register")
+
+    def write_register_bytes(self, name: str, offset: int, data: bytes) -> None:
+        """Not yet ported."""
+        _not_ported("write_register_bytes")
+
+    def write_pc(self, pc: int) -> None:
+        """Not yet ported."""
+        _not_ported("write_pc")
+
+    def read_xmem(self, address: int, size: int) -> bytes:
+        """Not yet ported."""
+        _not_ported("read_xmem")
+
+    def write_xmem(self, address: int, data: bytes) -> None:
+        """Not yet ported."""
+        _not_ported("write_xmem")
+
+    def read_xmem_metadata(self, address: int) -> int:
+        """Not yet ported."""
+        _not_ported("read_xmem_metadata")
+
+    def write_xmem_metadata(self, address: int, word: int) -> None:
+        """Not yet ported."""
+        _not_ported("write_xmem_metadata")
+
+    def observe_xmem_reads(self, callback: Callable[[int, int], None]) -> Callable[[], None]:
+        """Not yet ported."""
+        _not_ported("observe_xmem_reads")
+
+    def observe_xmem_writes(self, callback: Callable[[int, int], None]) -> Callable[[], None]:
+        """Not yet ported."""
+        _not_ported("observe_xmem_writes")
+
+    def observe_xmem_accesses(self, callback: Callable[[XmemAccess], None]) -> Callable[[], None]:
+        """Not yet ported."""
+        _not_ported("observe_xmem_accesses")
+
+    def bind_tables(self, tables: Mapping[int, tuple[int, int]] | None) -> None:
+        """Not yet ported."""
+        _not_ported("bind_tables")
+
+    def tables(self) -> Mapping[int, tuple[int, int]] | None:
+        """Not yet ported."""
+        _not_ported("tables")
+
+    def table_row(self, table_id: int, offset: int) -> int:
+        """Not yet ported."""
+        _not_ported("table_row")
+
+    def debug_run(
+        self,
+        callback: Callable[[int], DebugAction],
+        break_on_entry: bool,
+        max_cycles: int | None,
+        control: RunControl | None,
+    ) -> RunResult:
+        """Not yet ported."""
+        _not_ported("debug_run")
+
+    def attach_alias_profile(self, profile: AliasProfile) -> None:
+        """Not yet ported."""
+        _not_ported("attach_alias_profile")
+
+    def alias_profile(self) -> AliasProfile | None:
+        """Not yet ported."""
+        _not_ported("alias_profile")
+
+    def fault_enabled(self, fault: FaultId) -> bool:
+        """Not yet ported."""
+        _not_ported("fault_enabled")
+
+    def fault_flags(self) -> frozenset[FaultId]:
+        """Not yet ported."""
+        _not_ported("fault_flags")
+
+    def arith_flags(self) -> frozenset[ArithmeticEvent]:
+        """Not yet ported."""
+        _not_ported("arith_flags")
+
+    def trace_header(self) -> dict[str, Any]:
+        """Not yet ported."""
+        _not_ported("trace_header")
