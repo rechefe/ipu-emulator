@@ -4181,6 +4181,324 @@ To run other values, add a case (<a href="../../how-to/write-a-kernel/">Write a 
 <td>e4, e5</td>
 </tr>
 <tr>
+<td><code>gather_rows</code></td>
+<td><code>default</code></td>
+<td><code>vocab=40</code>, <code>dim=200</code>, <code>count=5</code>, <code>i0=7</code>, <code>i1=0</code>, <code>i2=39</code>, <code>i3=7</code>, <code>i4=21</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>gather_rows</code></td>
+<td><code>widths</code></td>
+<td><code>vocab=20</code>, <code>dim=(64, 128, 129, 384)</code>, <code>count=3</code>, <code>i0=19</code>, <code>i1=0</code>, <code>i2=5</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>gather_rows</code></td>
+<td><code>full</code></td>
+<td><code>vocab=64</code>, <code>dim=300</code>, <code>count=15</code>, <code>i0=63</code>, <code>i1=1</code>, <code>i2=2</code>, <code>i3=3</code>, <code>i4=1</code>, <code>i5=40</code>, <code>i6=41</code>, <code>i7=0</code>, <code>i8=62</code>, <code>i9=63</code>, <code>i10=17</code>, <code>i11=9</code>, <code>i12=9</code>, <code>i13=30</code>, <code>i14=5</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>gather_rows</code></td>
+<td><code>wide_ids</code></td>
+<td><code>vocab=40000</code>, <code>dim=16</code>, <code>count=3</code>, <code>i0=39999</code>, <code>i1=32768</code>, <code>i2=32767</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>gather_rows</code></td>
+<td><code>scatter</code></td>
+<td><code>scatter=True</code>, <code>vocab=20</code>, <code>dim=(100, 200, 384)</code>, <code>count=6</code>, <code>i0=3</code>, <code>i1=19</code>, <code>i2=3</code>, <code>i3=0</code>, <code>i4=11</code>, <code>i5=12</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>gather_rows</code></td>
+<td><code>scatter_add</code></td>
+<td><code>scatter=True</code>, <code>accumulate=True</code>, <code>vocab=20</code>, <code>dim=(100, 200, 384)</code>, <code>count=6</code>, <code>i0=3</code>, <code>i1=19</code>, <code>i2=3</code>, <code>i3=0</code>, <code>i4=3</code>, <code>i5=12</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>gather_rows</code></td>
+<td><code>scatter_full</code></td>
+<td><code>scatter=True</code>, <code>accumulate=(False, True)</code>, <code>vocab=64</code>, <code>dim=129</code>, <code>count=15</code>, <code>i0=63</code>, <code>i1=1</code>, <code>i2=2</code>, <code>i3=3</code>, <code>i4=1</code>, <code>i5=40</code>, <code>i6=41</code>, <code>i7=0</code>, <code>i8=62</code>, <code>i9=63</code>, <code>i10=17</code>, <code>i11=9</code>, <code>i12=9</code>, <code>i13=30</code>, <code>i14=5</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>gemm_tm</code></td>
+<td><code>default</code></td>
+<td><code>tokens=2</code>, <code>in_features=960</code>, <code>out_features=960</code>, <code>has_residual=True</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>gemm_tm</code></td>
+<td><code>vlm</code></td>
+<td><code>tokens=1</code>, <code>in_features=960</code>, <code>out_features=(320, 1600, 2560)</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>gemm_tm</code></td>
+<td><code>vlm_down</code></td>
+<td><code>tokens=1</code>, <code>in_features=2560</code>, <code>out_features=960</code>, <code>gated=True</code>, <code>has_residual=True</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>gemm_tm</code></td>
+<td><code>expert</code></td>
+<td><code>tokens=2</code>, <code>in_features=720</code>, <code>out_features=(960, 320, 2048)</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>gemm_tm</code></td>
+<td><code>expert_o</code></td>
+<td><code>tokens=2</code>, <code>in_features=960</code>, <code>out_features=720</code>, <code>has_residual=True</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>gemm_tm</code></td>
+<td><code>expert_down</code></td>
+<td><code>tokens=1</code>, <code>in_features=2048</code>, <code>out_features=720</code>, <code>gated=True</code>, <code>has_residual=True</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>gemm_tm</code></td>
+<td><code>expert_cross_kv</code></td>
+<td><code>tokens=3</code>, <code>in_features=320</code>, <code>out_features=320</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>gemm_tm</code></td>
+<td><code>suffix</code></td>
+<td><code>tokens=2</code>, <code>in_features=(32, 720)</code>, <code>out_features=(720, 32)</code>, <code>has_bias=True</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>gemm_tm</code></td>
+<td><code>time_mlp_in</code></td>
+<td><code>tokens=1</code>, <code>in_features=1440</code>, <code>out_features=720</code>, <code>has_bias=True</code>, <code>act_out=1</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>gemm_tm</code></td>
+<td><code>state_proj</code></td>
+<td><code>tokens=1</code>, <code>in_features=32</code>, <code>out_features=960</code>, <code>has_bias=True</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>gemm_tm</code></td>
+<td><code>siglip_attn</code></td>
+<td><code>tokens=2</code>, <code>in_features=768</code>, <code>out_features=768</code>, <code>has_bias=True</code>, <code>has_residual=(False, True)</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>gemm_tm</code></td>
+<td><code>siglip_fc1</code></td>
+<td><code>tokens=1</code>, <code>in_features=768</code>, <code>out_features=3072</code>, <code>has_bias=True</code>, <code>act_out=2</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>gemm_tm</code></td>
+<td><code>siglip_fc2</code></td>
+<td><code>tokens=1</code>, <code>in_features=3072</code>, <code>out_features=768</code>, <code>has_bias=True</code>, <code>has_residual=True</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>gemm_tm</code></td>
+<td><code>connector</code></td>
+<td><code>tokens=1</code>, <code>in_features=12288</code>, <code>out_features=960</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>gemm_tm</code></td>
+<td><code>seeds_acts</code></td>
+<td><code>tokens=3</code>, <code>in_features=129</code>, <code>out_features=160</code>, <code>has_bias=(False, True)</code>, <code>has_residual=(False, True)</code>, <code>act_out=(0, 1, 2, 3, 4, 5)</code>, <code>agg_last=1</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>gemm_tm</code></td>
+<td><code>elu_tanh</code></td>
+<td><code>tokens=2</code>, <code>in_features=129</code>, <code>out_features=160</code>, <code>has_bias=True</code>, <code>has_residual=(False, True)</code>, <code>act_out=(6, 7)</code>, <code>agg_last=(0, 1)</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>gemm_tm</code></td>
+<td><code>seeds_ve</code></td>
+<td><code>tokens=2</code>, <code>in_features=129</code>, <code>out_features=160</code>, <code>has_bias=(False, True)</code>, <code>has_residual=(False, True)</code>, <code>act_out=(0, 3)</code>, <code>agg_last=0</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>gemm_tm</code></td>
+<td><code>edges</code></td>
+<td><code>tokens=(1, 2)</code>, <code>in_features=(2, 129)</code>, <code>out_features=(1, 129)</code>, <code>has_bias=True</code>, <code>act_out=1</code>, <code>agg_last=(0, 1)</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>gemm_tm</code></td>
+<td><code>gated_small</code></td>
+<td><code>tokens=3</code>, <code>in_features=130</code>, <code>out_features=200</code>, <code>gated=True</code>, <code>has_bias=(False, True)</code>, <code>has_residual=(False, True)</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>gemm_tm</code></td>
+<td><code>geglu</code></td>
+<td><code>tokens=2</code>, <code>in_features=512</code>, <code>out_features=256</code>, <code>gated=True</code>, <code>gate_act=(0, 1, 2, 3)</code>, <code>has_residual=True</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>gemm_tm</code></td>
+<td><code>geglu_gemma</code></td>
+<td><code>tokens=1</code>, <code>in_features=16384</code>, <code>out_features=2048</code>, <code>gated=True</code>, <code>gate_act=1</code>, <code>has_residual=True</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>gemm_tm</code></td>
+<td><code>wide_out</code></td>
+<td><code>tokens=2</code>, <code>in_features=3</code>, <code>out_features=(32768, 65000)</code>, <code>has_bias=True</code>, <code>act_out=1</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>gemm_tm</code></td>
+<td><code>gemma_down_wide_gu</code></td>
+<td><code>tokens=2</code>, <code>in_features=16384</code>, <code>out_features=3</code>, <code>gated=True</code>, <code>gate_act=1</code>, <code>has_residual=True</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>gemm_tm</code></td>
+<td><code>cm</code></td>
+<td><code>tokens=(1, 2, 129, 258)</code>, <code>in_features=200</code>, <code>out_features=3</code>, <code>cm_out=True</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>gemm_tm</code></td>
+<td><code>cm_window</code></td>
+<td><code>tokens=(1, 50, 130)</code>, <code>in_features=200</code>, <code>out_features=3</code>, <code>cm_out=True</code>, <code>cache_keys=300</code>, <code>key_offset=(0, 113, 128, 170)</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>gemm_tm</code></td>
+<td><code>cm_cache_write</code></td>
+<td><code>tokens=50</code>, <code>in_features=160</code>, <code>out_features=4</code>, <code>cm_out=True</code>, <code>cache_write=True</code>, <code>cache_keys=291</code>, <code>key_offset=241</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>gemm_tm</code></td>
+<td><code>cm_bias</code></td>
+<td><code>tokens=(3, 300)</code>, <code>in_features=130</code>, <code>out_features=3</code>, <code>cm_out=True</code>, <code>has_bias=True</code>, <code>key_offset=(0, 5)</code>, <code>cache_keys=310</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>gemm_tm</code></td>
+<td><code>cm_kv</code></td>
+<td><code>tokens=2</code>, <code>in_features=960</code>, <code>out_features=320</code>, <code>cm_out=True</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>gemm_tm</code></td>
+<td><code>cm_gated</code></td>
+<td><code>tokens=3</code>, <code>in_features=130</code>, <code>out_features=5</code>, <code>cm_out=True</code>, <code>gated=True</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>gemm_tm</code></td>
+<td><code>cm_row</code></td>
+<td><code>tokens=1</code>, <code>in_features=130</code>, <code>out_features=200</code>, <code>cm_out=True</code>, <code>cm_row=1</code>, <code>has_bias=(False, True)</code>, <code>cache_keys=300</code>, <code>key_offset=(5, 299)</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>gemm_tm</code></td>
+<td><code>cm_row_cache</code></td>
+<td><code>tokens=1</code>, <code>in_features=260</code>, <code>out_features=140</code>, <code>cm_out=True</code>, <code>cm_row=1</code>, <code>cache_write=True</code>, <code>cache_keys=290</code>, <code>key_offset=289</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>gemm_tm</code></td>
+<td><code>pitched</code></td>
+<td><code>tokens=3</code>, <code>in_features=129</code>, <code>out_features=160</code>, <code>pitched=True</code>, <code>out_pitch=3</code>, <code>has_residual=(False, True)</code>, <code>has_bias=True</code>, <code>act_out=1</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>gemm_tm</code></td>
+<td><code>full_expert_o</code></td>
+<td><code>tokens=50</code>, <code>in_features=960</code>, <code>out_features=720</code>, <code>has_residual=True</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>gemm_tm</code></td>
+<td><code>full_expert_kv_cm</code></td>
+<td><code>tokens=50</code>, <code>in_features=720</code>, <code>out_features=320</code>, <code>cm_out=True</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>gemv_act</code></td>
+<td><code>default</code></td>
+<td><code>batch=1</code>, <code>in_features=384</code>, <code>out_features=1024</code>, <code>act_in=2</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>gemv_act</code></td>
+<td><code>cond_encoders</code></td>
+<td><code>batch=1</code>, <code>in_features=384</code>, <code>out_features=(2048, 4096)</code>, <code>act_in=2</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>gemv_act</code></td>
+<td><code>cond_concat</code></td>
+<td><code>batch=1</code>, <code>in_features=384</code>, <code>out_features=28672</code>, <code>act_in=2</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>gemv_act</code></td>
+<td><code>step_encoder_1</code></td>
+<td><code>batch=1</code>, <code>in_features=128</code>, <code>out_features=512</code>, <code>act_out=2</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>gemv_act</code></td>
+<td><code>step_encoder_2</code></td>
+<td><code>batch=1</code>, <code>in_features=512</code>, <code>out_features=128</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>gemv_act</code></td>
+<td><code>state_mlp_1</code></td>
+<td><code>batch=2</code>, <code>in_features=24</code>, <code>out_features=64</code>, <code>act_out=1</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>gemv_act</code></td>
+<td><code>state_mlp_2</code></td>
+<td><code>batch=2</code>, <code>in_features=64</code>, <code>out_features=64</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>gemv_act</code></td>
+<td><code>final_projection</code></td>
+<td><code>batch=2</code>, <code>in_features=256</code>, <code>out_features=64</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>gemv_act</code></td>
+<td><code>acts</code></td>
+<td><code>batch=3</code>, <code>in_features=129</code>, <code>out_features=130</code>, <code>act_in=(0, 1, 2)</code>, <code>act_out=(0, 1, 2)</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>gemv_act</code></td>
+<td><code>edges</code></td>
+<td><code>batch=(1, 2)</code>, <code>in_features=(1, 129)</code>, <code>out_features=(1, 129)</code>, <code>act_in=1</code>, <code>act_out=2</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>gemv_act</code></td>
+<td><code>long</code></td>
+<td><code>batch=2</code>, <code>in_features=4096</code>, <code>out_features=257</code>, <code>act_in=2</code>, <code>act_out=1</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>gemv_act</code></td>
+<td><code>concat_small</code></td>
+<td><code>batch=1</code>, <code>in_features=384</code>, <code>out_features=768</code>, <code>act_in=2</code></td>
+<td>fp32</td>
+</tr>
+<tr>
 <td><code>global_avgpool_tm</code></td>
 <td><code>default</code></td>
 <td><code>pixels=361</code>, <code>channels=288</code></td>
@@ -4529,6 +4847,30 @@ To run other values, add a case (<a href="../../how-to/write-a-kernel/">Write a 
 <td>fp32</td>
 </tr>
 <tr>
+<td><code>onehot_gather</code></td>
+<td><code>default</code></td>
+<td><code>tokens=32</code>, <code>classes=32</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>onehot_gather</code></td>
+<td><code>bins</code></td>
+<td><code>tokens=(11, 1)</code>, <code>classes=(256, 300)</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>onehot_gather</code></td>
+<td><code>full</code></td>
+<td><code>tokens=128</code>, <code>classes=512</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>onehot_gather</code></td>
+<td><code>out_of_range</code></td>
+<td><code>tokens=9</code>, <code>classes=130</code></td>
+<td>fp32</td>
+</tr>
+<tr>
 <td><code>packed_layernorm_192x64</code></td>
 <td><code>default</code></td>
 <td><code>channels=192</code>, <code>tokens=64</code></td>
@@ -4622,6 +4964,108 @@ To run other values, add a case (<a href="../../how-to/write-a-kernel/">Write a 
 <td><code>packed_unpack_240x16</code></td>
 <td><code>default</code></td>
 <td><code>channels=240</code>, <code>tokens=16</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>patchify_tm</code></td>
+<td><code>default</code></td>
+<td><code>patch=14</code>, <code>height=28</code>, <code>width=28</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>patchify_tm</code></td>
+<td><code>vit16</code></td>
+<td><code>patch=16</code>, <code>height=48</code>, <code>width=32</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>patchify_tm</code></td>
+<td><code>remainders</code></td>
+<td><code>patch=14</code>, <code>height=30</code>, <code>width=45</code>, <code>channels=(1, 3, 4)</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>patchify_tm</code></td>
+<td><code>patches</code></td>
+<td><code>patch=(2, 7, 32)</code>, <code>height=32</code>, <code>width=32</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>patchify_tm</code></td>
+<td><code>strip</code></td>
+<td><code>patch=14</code>, <code>height=14</code>, <code>width=224</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>pfn_pillar</code></td>
+<td><code>default</code></td>
+<td><code>pillars=24</code>, <code>cout=64</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>pfn_pillar</code></td>
+<td><code>couts</code></td>
+<td><code>pillars=5</code>, <code>cout=(2, 3, 33)</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>pfn_pillar</code></td>
+<td><code>full</code></td>
+<td><code>pillars=6</code>, <code>cout=64</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>pfn_pillar</code></td>
+<td><code>floor</code></td>
+<td><code>pillars=6</code>, <code>cout=16</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>pfn_pillar</code></td>
+<td><code>points</code></td>
+<td><code>pillars=4</code>, <code>cout=64</code>, <code>max_points=(32, 128)</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>pointnet_layer</code></td>
+<td><code>default</code></td>
+<td><code>cin=64</code>, <code>cout=128</code>, <code>points=1024</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>pointnet_layer</code></td>
+<td><code>layer1</code></td>
+<td><code>cin=3</code>, <code>cout=64</code>, <code>points=1024</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>pointnet_layer</code></td>
+<td><code>layer3</code></td>
+<td><code>cin=128</code>, <code>cout=256</code>, <code>points=1024</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>pointnet_layer</code></td>
+<td><code>points</code></td>
+<td><code>cin=3</code>, <code>cout=64</code>, <code>points=(1, 129, 300)</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>pointnet_layer</code></td>
+<td><code>couts</code></td>
+<td><code>cin=20</code>, <code>cout=(1, 2, 63, 64, 65, 66, 129)</code>, <code>points=130</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>pointnet_layer</code></td>
+<td><code>cins</code></td>
+<td><code>cin=(1, 126, 127, 128, 255)</code>, <code>cout=70</code>, <code>points=40</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>pointnet_layer</code></td>
+<td><code>large_eps</code></td>
+<td><code>cin=16</code>, <code>cout=32</code>, <code>points=256</code>, <code>eps=0.5</code></td>
 <td>fp32</td>
 </tr>
 <tr>
