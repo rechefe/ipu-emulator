@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797433182311,
+  "lastUpdate": 1797502408998,
   "repoUrl": "https://github.com/rechefe/ipu-emulator",
   "entries": {
     "Times and memory (smaller is better)": [
@@ -4316,6 +4316,112 @@ window.BENCHMARK_DATA = {
             "value": 872,
             "unit": "s",
             "extra": "ci run 48990308768; whole job 895 s"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "name": "David Sheinenzon",
+            "username": "DavidShenzi",
+            "email": "157813140+DavidShenzi@users.noreply.github.com"
+          },
+          "committer": {
+            "name": "GitHub",
+            "username": "web-flow",
+            "email": "noreply@github.com"
+          },
+          "id": "25aa68d4ac3fc043724f5bd72b507e5e6f4f7c2c",
+          "message": "softmax and sampling: softmax_groups_tm, spatial_softmax_tm, deform_attn_tm, resize_bilinear_tm (#321)\n\n* normalize: RMSNorm, row LayerNorm and GroupNorm kernels (rmsnorm*, layernorm_rows, groupnorm_*)\n\nSeven new normalize folder kernels: rmsnorm, rmsnorm_rows, rmsnorm_heads_tm,\nlayernorm_rows, groupnorm_cm, groupnorm_mish and groupnorm_mish_tm (the last two\nand groupnorm_cm use mish). One family chain test: DP3's obs_encoder projection\n(linear's gemv_act into layernorm_rows). normalize uses linear (FAMILY_DEPS).\n\nBaseline: src/ipu-as/test/baselines/format/kernels.json gains the editor\nformat recording of this PR's new .asm files (test_every_kernel_is_recorded);\nno existing entry changes.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\n\n* elementwise: RoPE, SwiGLU, gated residual, RNN cell and selective scan kernels\n\nSeven new elementwise folder kernels: rope, rope_tm, swiglu_gate,\ngated_residual_rows, channel_scale_rows, rnn_cell_tm and selective_scan_tm.\nTwo family chain tests: recurrent cells (gemm_tm -> layernorm_rows -> cell) and\nsqueeze-and-excite (global_avgpool_tm -> gemm_tm -> channel scale).\nelementwise uses linear, normalize and pooling (FAMILY_DEPS).\n\nBaseline: src/ipu-as/test/baselines/format/kernels.json gains the editor\nformat recording of this PR's new .asm files (test_every_kernel_is_recorded);\nno existing entry changes.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\n\n* softmax and sampling: softmax_groups_tm, spatial_softmax_tm, deform_attn_tm, resize_bilinear_tm\n\nFour new folder kernels: grouped softmax and spatial soft-argmax softmax in the\ntoken-major layout (softmax), deformable-attention sampling and bilinear resize\n(sampling). No cross-family use. test_alias_profile_kernels (nightly) exempts\nsoftmax_groups_tm from its log2(e)-row check: the kernel multiplies by a scale\nin a CR and reads no such row.\n\nBaseline: src/ipu-as/test/baselines/format/kernels.json gains the editor\nformat recording of this PR's new .asm files (test_every_kernel_is_recorded);\nno existing entry changes.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\n\n---------\n\nCo-authored-by: david_sh <david_sh@users.noreply.github.com>\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-17T06:12:57Z",
+          "url": "https://github.com/rechefe/ipu-emulator/commit/25aa68d4ac3fc043724f5bd72b507e5e6f4f7c2c"
+        },
+        "date": 1797502408333,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "assemble/all_kernels",
+            "value": 1.847045,
+            "unit": "s",
+            "extra": "files=158 words=10754"
+          },
+          {
+            "name": "assemble/render_s",
+            "value": 0.008207,
+            "unit": "s",
+            "extra": "files=161 words=10780"
+          },
+          {
+            "name": "assemble/parse_s",
+            "value": 1.604565,
+            "unit": "s",
+            "extra": "files=161 words=10780"
+          },
+          {
+            "name": "assemble/encode_s",
+            "value": 0.542463,
+            "unit": "s",
+            "extra": "files=161 words=10780"
+          },
+          {
+            "name": "emulator/ipu_state_construct_ms",
+            "value": 0.033773,
+            "unit": "ms",
+            "extra": "IpuState(), mean of 20"
+          },
+          {
+            "name": "emulator/ipu_state_tracemalloc_peak_mb",
+            "value": 0.06123,
+            "unit": "MB",
+            "extra": "the first IpuState() in a fresh interpreter"
+          },
+          {
+            "name": "emulator/ipu_state_rss_delta_mb",
+            "value": 0,
+            "unit": "MB",
+            "extra": "the first IpuState() in a fresh interpreter"
+          },
+          {
+            "name": "import/ipu_as",
+            "value": 0.156372,
+            "unit": "s",
+            "extra": "import ipu_as.lark_tree; best of 5; interpreter startup 0.021 s"
+          },
+          {
+            "name": "import/ipu_emu",
+            "value": 0.187313,
+            "unit": "s",
+            "extra": "import ipu_emu; best of 5; interpreter startup 0.021 s"
+          },
+          {
+            "name": "import/ipu_harness",
+            "value": 0.3226,
+            "unit": "s",
+            "extra": "import ipu_harness.runner; best of 5; interpreter startup 0.021 s"
+          },
+          {
+            "name": "kernel/identity/peak_rss_mb",
+            "value": 236.277344,
+            "unit": "MB",
+            "extra": "default case; cycles=17 run=0.003 s"
+          },
+          {
+            "name": "kernel/matmul_720x240_x128/peak_rss_mb",
+            "value": 245.664062,
+            "unit": "MB",
+            "extra": "default case; cycles=179282 run=39.443 s"
+          },
+          {
+            "name": "ci/full_suite_wall_s",
+            "value": 5778,
+            "unit": "s",
+            "extra": "nightly run 50011128083; whole job 5814 s"
+          },
+          {
+            "name": "ci/default_tier_wall_s",
+            "value": 769,
+            "unit": "s",
+            "extra": "ci run 49990045280; whole job 785 s"
           }
         ]
       }
