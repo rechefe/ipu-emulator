@@ -1,7 +1,10 @@
 # The sampling family (E07-15): folder kernels sample_descriptors and
-# sample_descriptors_separable. gen.py and tables.py, beside them, are their
-# shared case generator and coefficient tables, and pack.py their pack
-# transform (data, loaded by path).
+# sample_descriptors_separable (8x bilinear descriptor interpolation),
+# resize_bilinear_tm (F.interpolate bilinear on a token-major image) and
+# deform_attn_tm (multi-scale deformable attention, a template kernel: one
+# program per levels, points, ref_groups). gen.py and tables.py, beside them,
+# are the descriptor kernels' shared case generator and coefficient tables,
+# and pack.py their pack transform (data, loaded by path).
 
 load("//kernels:defs.bzl", "ipu_kernel_family")
 

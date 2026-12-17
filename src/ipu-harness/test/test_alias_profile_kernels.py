@@ -19,6 +19,12 @@ from ipu_harness.runner import RunOptions, run_kernel
 
 _REGISTRY = Registry.load(kernel_tree())
 
+#: softmax* kernels without an A9_EXP site. A9_EXP is a log2(e) ROW read by the rebase before exp2
+#: (``MULT.RC.VV`` by a row the program never wrote). softmax_groups_tm multiplies by its scale in a
+#: CR (``exp2_scale``, ``MULT.RC.VE``: a temperature folds in), so it reads no such row and there is
+#: nothing for the alias to replace.
+SCALE_IN_A_CR = {"softmax_groups_tm"}
+
 CASES = [
     pytest.param(manifest, case, id=f"{name}-{case.name}")
     for name, manifest in sorted(_REGISTRY.manifests.items())
@@ -55,7 +61,10 @@ def test_a_profiled_case_equals_a_plain_one(manifest, case):
         # The kernels write their log2(e) row once, as an input; the detector
         # verifies the exponential without a declaration.
         exponential = report["aliases"]["A9_EXP"]["measurements"]
-        assert exponential and all(row["status"] == "verified" for row in exponential)
+        if manifest.name in SCALE_IN_A_CR:
+            assert "exp2_scale" in manifest.params and exponential == []
+        else:
+            assert exponential and all(row["status"] == "verified" for row in exponential)
 
 
 @pytest.mark.parametrize("width", [17, 50])
