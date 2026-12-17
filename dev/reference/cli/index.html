@@ -3455,6 +3455,18 @@ To run other values, add a case (<a href="../../how-to/write-a-kernel/">Write a 
 <td>fp32</td>
 </tr>
 <tr>
+<td><code>channel_scale_rows</code></td>
+<td><code>default</code></td>
+<td><code>rows=361</code>, <code>features=288</code>, <code>gate=1</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>channel_scale_rows</code></td>
+<td><code>shapes</code></td>
+<td><code>rows=(1, 2, 7)</code>, <code>features=(1, 128, 300)</code>, <code>gate=(0, 1)</code></td>
+<td>fp32</td>
+</tr>
+<tr>
 <td><code>concat_16x16x128x128</code></td>
 <td><code>default</code></td>
 <td><code>h=16</code>, <code>w=16</code>, <code>c_a=128</code>, <code>c_b=128</code></td>
@@ -3788,6 +3800,84 @@ To run other values, add a case (<a href="../../how-to/write-a-kernel/">Write a 
 <td><code>conv_universal_wide384</code></td>
 <td><code>w512</code></td>
 <td><code>in_channels=1</code>, <code>out_channels=2</code>, <code>height=4</code>, <code>width=512</code>, <code>kernel_size=3</code>, <code>dilation=1</code>, <code>padding=1</code>, <code>stride=1</code>, <code>groups=1</code>, <code>has_bias=False</code>, <code>apply_relu=False</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>deform_attn_tm</code></td>
+<td><code>default</code></td>
+<td><code>queries=2</code>, <code>heads=8</code>, <code>h0=6</code>, <code>w0=20</code>, <code>h1=3</code>, <code>w1=16</code>, <code>h2=2</code>, <code>w2=17</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>deform_attn_tm</code></td>
+<td><code>wide</code></td>
+<td><code>queries=1</code>, <code>heads=8</code>, <code>h0=3</code>, <code>w0=128</code>, <code>h1=9</code>, <code>w1=40</code>, <code>h2=1</code>, <code>w2=16</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>deform_attn_tm</code></td>
+<td><code>rtdetr</code></td>
+<td><code>queries=1</code>, <code>heads=8</code>, <code>h0=80</code>, <code>w0=80</code>, <code>h1=40</code>, <code>w1=40</code>, <code>h2=20</code>, <code>w2=20</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>deform_attn_tm</code></td>
+<td><code>bev_tsa</code></td>
+<td><code>queries=2</code>, <code>heads=8</code>, <code>levels=2</code>, <code>points=4</code>, <code>ref_groups=1</code>, <code>h0=7</code>, <code>w0=19</code>, <code>h1=7</code>, <code>w1=19</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>deform_attn_tm</code></td>
+<td><code>bev_sca</code></td>
+<td><code>queries=2</code>, <code>heads=8</code>, <code>levels=1</code>, <code>points=8</code>, <code>ref_groups=4</code>, <code>h0=15</code>, <code>w0=25</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>deform_attn_tm</code></td>
+<td><code>bev_dec</code></td>
+<td><code>queries=2</code>, <code>heads=8</code>, <code>levels=1</code>, <code>points=4</code>, <code>ref_groups=1</code>, <code>h0=9</code>, <code>w0=21</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>deform_attn_tm</code></td>
+<td><code>odd_points</code></td>
+<td><code>queries=1</code>, <code>heads=8</code>, <code>levels=3</code>, <code>points=3</code>, <code>ref_groups=2</code>, <code>h0=5</code>, <code>w0=30</code>, <code>h1=2</code>, <code>w1=16</code>, <code>h2=3</code>, <code>w2=20</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>deform_attn_tm</code></td>
+<td><code>five_points</code></td>
+<td><code>queries=1</code>, <code>heads=8</code>, <code>levels=2</code>, <code>points=5</code>, <code>h0=4</code>, <code>w0=33</code>, <code>h1=3</code>, <code>w1=16</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>deform_attn_tm</code></td>
+<td><code>one_point</code></td>
+<td><code>queries=1</code>, <code>heads=8</code>, <code>levels=1</code>, <code>points=1</code>, <code>ref_groups=1</code>, <code>h0=6</code>, <code>w0=24</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>deform_attn_tm</code></td>
+<td><code>seven_points</code></td>
+<td><code>queries=1</code>, <code>heads=8</code>, <code>levels=2</code>, <code>points=7</code>, <code>ref_groups=3</code>, <code>h0=5</code>, <code>w0=26</code>, <code>h1=3</code>, <code>w1=18</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>deform_attn_tm</code></td>
+<td><code>six_points</code></td>
+<td><code>queries=1</code>, <code>heads=8</code>, <code>levels=2</code>, <code>points=6</code>, <code>h0=4</code>, <code>w0=40</code>, <code>h1=2</code>, <code>w1=64</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>deform_attn_tm</code></td>
+<td><code>bevformer_tsa</code></td>
+<td><code>queries=1</code>, <code>heads=8</code>, <code>levels=2</code>, <code>points=4</code>, <code>ref_groups=1</code>, <code>h0=50</code>, <code>w0=50</code>, <code>h1=50</code>, <code>w1=50</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>deform_attn_tm</code></td>
+<td><code>bevformer_sca</code></td>
+<td><code>queries=1</code>, <code>heads=8</code>, <code>levels=1</code>, <code>points=8</code>, <code>ref_groups=4</code>, <code>h0=15</code>, <code>w0=25</code></td>
 <td>fp32</td>
 </tr>
 <tr>
@@ -4179,6 +4269,30 @@ To run other values, add a case (<a href="../../how-to/write-a-kernel/">Write a 
 <td><code>every_code</code></td>
 <td>none</td>
 <td>e4, e5</td>
+</tr>
+<tr>
+<td><code>gated_residual_rows</code></td>
+<td><code>default</code></td>
+<td><code>tokens=50</code>, <code>features=1024</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>gated_residual_rows</code></td>
+<td><code>resnet_exit</code></td>
+<td><code>tokens=6</code>, <code>features=128</code>, <code>act=1</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>gated_residual_rows</code></td>
+<td><code>resnet_wide</code></td>
+<td><code>tokens=3</code>, <code>features=256</code>, <code>act=1</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>gated_residual_rows</code></td>
+<td><code>shapes</code></td>
+<td><code>tokens=(1, 2, 7)</code>, <code>features=(1, 128, 300)</code></td>
+<td>fp32</td>
 </tr>
 <tr>
 <td><code>gather_rows</code></td>
@@ -5735,6 +5849,48 @@ To run other values, add a case (<a href="../../how-to/write-a-kernel/">Write a 
 <td>fp32</td>
 </tr>
 <tr>
+<td><code>resize_bilinear_tm</code></td>
+<td><code>default</code></td>
+<td><code>channels=64</code>, <code>h_in=5</code>, <code>w_in=6</code>, <code>h_out=10</code>, <code>w_out=12</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>resize_bilinear_tm</code></td>
+<td><code>align</code></td>
+<td><code>channels=64</code>, <code>h_in=5</code>, <code>w_in=6</code>, <code>h_out=10</code>, <code>w_out=12</code>, <code>align_corners=1</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>resize_bilinear_tm</code></td>
+<td><code>dpt_size</code></td>
+<td><code>channels=32</code>, <code>h_in=4</code>, <code>w_in=19</code>, <code>h_out=7</code>, <code>w_out=37</code>, <code>align_corners=(0, 1)</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>resize_bilinear_tm</code></td>
+<td><code>chunks</code></td>
+<td><code>channels=32</code>, <code>h_in=3</code>, <code>w_in=40</code>, <code>h_out=5</code>, <code>w_out=70</code>, <code>align_corners=(0, 1)</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>resize_bilinear_tm</code></td>
+<td><code>tiles</code></td>
+<td><code>channels=(200, 300)</code>, <code>h_in=3</code>, <code>w_in=3</code>, <code>h_out=(6, 4)</code>, <code>w_out=(7, 5)</code>, <code>align_corners=(0, 1)</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>resize_bilinear_tm</code></td>
+<td><code>identity_columns</code></td>
+<td><code>channels=16</code>, <code>h_in=6</code>, <code>w_in=4</code>, <code>h_out=3</code>, <code>w_out=4</code>, <code>align_corners=(0, 1)</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>resize_bilinear_tm</code></td>
+<td><code>two_by_two</code></td>
+<td><code>channels=16</code>, <code>h_in=2</code>, <code>w_in=2</code>, <code>h_out=9</code>, <code>w_out=3</code>, <code>align_corners=(0, 1)</code></td>
+<td>fp32</td>
+</tr>
+<tr>
 <td><code>rmsnorm</code></td>
 <td><code>default</code></td>
 <td><code>channels=960</code>, <code>tokens=241</code></td>
@@ -5879,6 +6035,150 @@ To run other values, add a case (<a href="../../how-to/write-a-kernel/">Write a 
 <td>fp32</td>
 </tr>
 <tr>
+<td><code>rnn_cell_tm</code></td>
+<td><code>default</code></td>
+<td><code>batch=3</code>, <code>hidden=256</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>rnn_cell_tm</code></td>
+<td><code>lstm</code></td>
+<td><code>batch=(1, 4)</code>, <code>hidden=(256, 512, 200)</code>, <code>lstm=True</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>rnn_cell_tm</code></td>
+<td><code>gru</code></td>
+<td><code>batch=(1, 5)</code>, <code>hidden=(64, 512, 129)</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>rnn_cell_tm</code></td>
+<td><code>dreamer</code></td>
+<td><code>batch=(1, 4)</code>, <code>hidden=(512, 1024)</code>, <code>dreamer=True</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>rnn_cell_tm</code></td>
+<td><code>dreamer_bias</code></td>
+<td><code>batch=2</code>, <code>hidden=128</code>, <code>dreamer=True</code>, <code>update_bias=(0.0, -2.5)</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>rnn_cell_tm</code></td>
+<td><code>wide</code></td>
+<td><code>batch=2</code>, <code>hidden=384</code>, <code>lstm=(False, True)</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>rnn_cell_tm</code></td>
+<td><code>envs</code></td>
+<td><code>batch=4096</code>, <code>hidden=256</code>, <code>lstm=True</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>rope</code></td>
+<td><code>default</code></td>
+<td><code>heads=15</code>, <code>head_dim=64</code>, <code>tokens=241</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>rope</code></td>
+<td><code>k_heads</code></td>
+<td><code>heads=5</code>, <code>head_dim=64</code>, <code>tokens=50</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>rope</code></td>
+<td><code>single</code></td>
+<td><code>heads=1</code>, <code>head_dim=64</code>, <code>tokens=1</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>rope</code></td>
+<td><code>openvla_tile_boundary</code></td>
+<td><code>heads=2</code>, <code>head_dim=128</code>, <code>tokens=129</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>rope</code></td>
+<td><code>openvla_32_heads</code></td>
+<td><code>heads=32</code>, <code>head_dim=128</code>, <code>tokens=8</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>rope</code></td>
+<td><code>tiny</code></td>
+<td><code>heads=(1, 3)</code>, <code>head_dim=2</code>, <code>tokens=128</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>rope_tm</code></td>
+<td><code>default</code></td>
+<td><code>tokens=50</code>, <code>width=960</code>, <code>features=960</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>rope_tm</code></td>
+<td><code>k_heads</code></td>
+<td><code>tokens=50</code>, <code>width=320</code>, <code>features=320</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>rope_tm</code></td>
+<td><code>fused_qk</code></td>
+<td><code>tokens=(1, 7)</code>, <code>width=1600</code>, <code>features=1280</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>rope_tm</code></td>
+<td><code>k_slice</code></td>
+<td><code>tokens=3</code>, <code>width=1600</code>, <code>start=896</code>, <code>features=384</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>rope_tm</code></td>
+<td><code>one_row</code></td>
+<td><code>tokens=(1, 4)</code>, <code>width=(64, 128)</code>, <code>features=128</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>rope_tm</code></td>
+<td><code>head_dims</code></td>
+<td><code>tokens=5</code>, <code>width=256</code>, <code>features=256</code>, <code>head_dim=(2, 16, 128)</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>rope_tm</code></td>
+<td><code>gemma_q</code></td>
+<td><code>tokens=(1, 5)</code>, <code>width=2048</code>, <code>features=2048</code>, <code>head_dim=256</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>rope_tm</code></td>
+<td><code>gemma_k</code></td>
+<td><code>tokens=(1, 4)</code>, <code>width=256</code>, <code>features=256</code>, <code>head_dim=256</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>rope_tm</code></td>
+<td><code>gemma_slice</code></td>
+<td><code>tokens=3</code>, <code>width=2560</code>, <code>start=2048</code>, <code>features=256</code>, <code>head_dim=256</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>rope_tm</code></td>
+<td><code>qwen3</code></td>
+<td><code>tokens=6</code>, <code>width=2048</code>, <code>features=2048</code>, <code>head_dim=128</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>rope_tm</code></td>
+<td><code>vlm_q</code></td>
+<td><code>tokens=241</code>, <code>width=960</code>, <code>features=960</code></td>
+<td>fp32</td>
+</tr>
+<tr>
 <td><code>sample_descriptors</code></td>
 <td><code>default</code></td>
 <td><code>height=2</code>, <code>width=3</code>, <code>channels=256</code></td>
@@ -5984,6 +6284,30 @@ To run other values, add a case (<a href="../../how-to/write-a-kernel/">Write a 
 <td><code>score_threshold</code></td>
 <td><code>single_score</code></td>
 <td><code>count=1</code>, <code>threshold=0.0</code>, <code>temperature=1.0</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>selective_scan_tm</code></td>
+<td><code>default</code></td>
+<td><code>tokens=4</code>, <code>channels=256</code>, <code>bc_lane=8</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>selective_scan_tm</code></td>
+<td><code>decode</code></td>
+<td><code>tokens=1</code>, <code>channels=(256, 200)</code>, <code>bc_lane=16</code>, <code>carry_in=True</code>, <code>carry_out=True</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>selective_scan_tm</code></td>
+<td><code>prefill</code></td>
+<td><code>tokens=(2, 5)</code>, <code>channels=(129, 384)</code>, <code>d_state=(16, 4)</code>, <code>bc_lane=3</code>, <code>carry_in=True</code>, <code>carry_out=True</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>selective_scan_tm</code></td>
+<td><code>fresh</code></td>
+<td><code>tokens=(1, 3)</code>, <code>channels=(128, 1024)</code>, <code>bc_lane=32</code>, <code>carry_out=(False, True)</code></td>
 <td>fp32</td>
 </tr>
 <tr>
@@ -6170,6 +6494,72 @@ To run other values, add a case (<a href="../../how-to/write-a-kernel/">Write a 
 <td><code>softmax_columns_packed</code></td>
 <td><code>sweep_09</code></td>
 <td><code>rows=(1,)</code>, <code>width=(64,)</code>, <code>scale=(3.0,)</code>, <code>seed=(8,)</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>softmax_groups_tm</code></td>
+<td><code>default</code></td>
+<td><code>rows=4</code>, <code>features=1024</code>, <code>group=32</code>, <code>mix_keep=1.0101009607315063</code>, <code>mix_floor=0.0003124999930150807</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>softmax_groups_tm</code></td>
+<td><code>simnorm</code></td>
+<td><code>rows=(1, 5)</code>, <code>features=512</code>, <code>group=8</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>softmax_groups_tm</code></td>
+<td><code>groups</code></td>
+<td><code>rows=(3, 70)</code>, <code>features=(128, 384)</code>, <code>group=(8, 16, 32, 64, 128)</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>softmax_groups_tm</code></td>
+<td><code>part_tile</code></td>
+<td><code>rows=3</code>, <code>features=(96, 160)</code>, <code>group=(16, 32)</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>softmax_groups_tm</code></td>
+<td><code>large_logits</code></td>
+<td><code>rows=2</code>, <code>features=256</code>, <code>group=(8, 32, 128)</code>, <code>spread=200.0</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>softmax_groups_tm</code></td>
+<td><code>temperature</code></td>
+<td><code>rows=2</code>, <code>features=256</code>, <code>group=(8, 64)</code>, <code>exp2_scale=2.885390043258667</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>softmax_groups_tm</code></td>
+<td><code>odd_groups</code></td>
+<td><code>rows=3</code>, <code>features=720</code>, <code>group=(3, 5, 9, 18, 24, 40, 48)</code>, <code>tile_packed=True</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>softmax_groups_tm</code></td>
+<td><code>seg_two</code></td>
+<td><code>rows=3</code>, <code>features=720</code>, <code>group=2</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>softmax_groups_tm</code></td>
+<td><code>rvt2_upsample</code></td>
+<td><code>rows=4</code>, <code>features=576</code>, <code>group=9</code>, <code>tile_packed=True</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>softmax_groups_tm</code></td>
+<td><code>dreamer48</code></td>
+<td><code>rows=2</code>, <code>features=1536</code>, <code>group=48</code>, <code>mix_keep=1.0101009607315063</code>, <code>mix_floor=0.00020833333837799728</code>, <code>tile_packed=True</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>softmax_groups_tm</code></td>
+<td><code>mppi</code></td>
+<td><code>rows=563</code>, <code>features=512</code>, <code>group=8</code></td>
 <td>fp32</td>
 </tr>
 <tr>
@@ -6614,6 +7004,84 @@ To run other values, add a case (<a href="../../how-to/write-a-kernel/">Write a 
 <td><code>softmax_rows_partial</code></td>
 <td><code>sweep_31</code></td>
 <td><code>n=(1,)</code>, <code>rows=(600,)</code>, <code>seed=(600,)</code>, <code>scale=(3.0,)</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>spatial_softmax_tm</code></td>
+<td><code>default</code></td>
+<td><code>channels=32</code>, <code>H=3</code>, <code>W=3</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>spatial_softmax_tm</code></td>
+<td><code>dp_per_channel</code></td>
+<td><code>channels=512</code>, <code>H=3</code>, <code>W=3</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>spatial_softmax_tm</code></td>
+<td><code>shapes</code></td>
+<td><code>channels=(5, 200)</code>, <code>H=(1, 2)</code>, <code>W=(2, 3, 7)</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>spatial_softmax_tm</code></td>
+<td><code>large_logits</code></td>
+<td><code>channels=64</code>, <code>H=4</code>, <code>W=4</code>, <code>spread=100.0</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>spatial_softmax_tm</code></td>
+<td><code>temperature</code></td>
+<td><code>channels=32</code>, <code>H=7</code>, <code>W=7</code>, <code>l2e=2.885390043258667</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>spatial_softmax_tm</code></td>
+<td><code>widest_map</code></td>
+<td><code>channels=130</code>, <code>H=8</code>, <code>W=16</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>swiglu_gate</code></td>
+<td><code>default</code></td>
+<td><code>channels=2048</code>, <code>tokens=50</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>swiglu_gate</code></td>
+<td><code>vlm</code></td>
+<td><code>channels=2560</code>, <code>tokens=241</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>swiglu_gate</code></td>
+<td><code>tiny</code></td>
+<td><code>channels=1</code>, <code>tokens=1</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>swiglu_gate</code></td>
+<td><code>straddle</code></td>
+<td><code>channels=3</code>, <code>tokens=129</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>swiglu_gate</code></td>
+<td><code>square</code></td>
+<td><code>channels=128</code>, <code>tokens=128</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>swiglu_gate</code></td>
+<td><code>sweep</code></td>
+<td><code>channels=5</code>, <code>tokens=(1, 127, 128, 255, 256, 300)</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>swiglu_gate</code></td>
+<td><code>wide</code></td>
+<td><code>channels=4</code>, <code>tokens=200</code></td>
 <td>fp32</td>
 </tr>
 <tr>

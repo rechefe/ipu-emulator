@@ -3027,7 +3027,7 @@ query the kernel computes wrongly. These tests guard it:</p>
 <h2 id="current-coverage">Current coverage<a class="headerlink" href="#current-coverage" title="Permanent link">&para;</a></h2>
 <p>Generated from <code>default_registry()</code> when the docs are built; it is the report
 <code>bazel run //kernels:query</code> prints.</p>
-<p>125 kernels, 45 operations.</p>
+<p>136 kernels, 56 operations.</p>
 <table>
 <thead>
 <tr>
@@ -3106,6 +3106,13 @@ query the kernel computes wrongly. These tests guard it:</p>
 <td><code>channel_peak</code></td>
 <td><code>channel_peak</code></td>
 <td><code>//kernels/detect/channel_peak</code></td>
+<td>fp32</td>
+<td></td>
+</tr>
+<tr>
+<td><code>channel_scale_rows</code></td>
+<td><code>channel_scale_rows</code></td>
+<td><code>//kernels/elementwise/channel_scale_rows</code></td>
 <td>fp32</td>
 <td></td>
 </tr>
@@ -3257,6 +3264,13 @@ query the kernel computes wrongly. These tests guard it:</p>
 <td>1x1 conv2d + folded batch-norm bias + ReLU (FP32, width &lt;= 128)</td>
 </tr>
 <tr>
+<td><code>deform_attn</code></td>
+<td><code>deform_attn_tm</code></td>
+<td><code>//kernels/sampling/deform_attn_tm</code></td>
+<td>fp32</td>
+<td></td>
+</tr>
+<tr>
 <td><code>depth_to_space</code></td>
 <td><code>depth_to_space</code></td>
 <td><code>//kernels/reshape/depth_to_space</code></td>
@@ -3289,6 +3303,13 @@ query the kernel computes wrongly. These tests guard it:</p>
 <td><code>fully_connected</code></td>
 <td><code>//kernels/linear/fully_connected</code></td>
 <td>e4, e5, dynamic</td>
+<td></td>
+</tr>
+<tr>
+<td><code>gated_residual_rows</code></td>
+<td><code>gated_residual_rows</code></td>
+<td><code>//kernels/elementwise/gated_residual_rows</code></td>
+<td>fp32</td>
 <td></td>
 </tr>
 <tr>
@@ -3789,6 +3810,13 @@ query the kernel computes wrongly. These tests guard it:</p>
 <td>Layer 4: 192 channels x 64 tokens, one channel per row</td>
 </tr>
 <tr>
+<td><code>resize_bilinear</code></td>
+<td><code>resize_bilinear_tm</code></td>
+<td><code>//kernels/sampling/resize_bilinear_tm</code></td>
+<td>fp32</td>
+<td></td>
+</tr>
+<tr>
 <td><code>rmsnorm</code></td>
 <td><code>rmsnorm</code></td>
 <td><code>//kernels/normalize/rmsnorm</code></td>
@@ -3806,6 +3834,27 @@ query the kernel computes wrongly. These tests guard it:</p>
 <td><code>rmsnorm_rows</code></td>
 <td><code>rmsnorm_rows</code></td>
 <td><code>//kernels/normalize/rmsnorm_rows</code></td>
+<td>fp32</td>
+<td></td>
+</tr>
+<tr>
+<td><code>rnn_cell_tm</code></td>
+<td><code>rnn_cell_tm</code></td>
+<td><code>//kernels/elementwise/rnn_cell_tm</code></td>
+<td>fp32</td>
+<td></td>
+</tr>
+<tr>
+<td><code>rope</code></td>
+<td><code>rope</code></td>
+<td><code>//kernels/elementwise/rope</code></td>
+<td>fp32</td>
+<td></td>
+</tr>
+<tr>
+<td><code>rope_tm</code></td>
+<td><code>rope_tm</code></td>
+<td><code>//kernels/elementwise/rope_tm</code></td>
 <td>fp32</td>
 <td></td>
 </tr>
@@ -3834,6 +3883,13 @@ query the kernel computes wrongly. These tests guard it:</p>
 <td><code>score_threshold</code></td>
 <td><code>score_threshold</code></td>
 <td><code>//kernels/detect/score_threshold</code></td>
+<td>fp32</td>
+<td></td>
+</tr>
+<tr>
+<td><code>selective_scan</code></td>
+<td><code>selective_scan_tm</code></td>
+<td><code>//kernels/elementwise/selective_scan_tm</code></td>
 <td>fp32</td>
 <td></td>
 </tr>
@@ -3869,6 +3925,27 @@ query the kernel computes wrongly. These tests guard it:</p>
 <td><code>softmax</code></td>
 <td><code>softmax_rows_partial</code></td>
 <td><code>//kernels/softmax/softmax_rows_partial</code></td>
+<td>fp32</td>
+<td></td>
+</tr>
+<tr>
+<td><code>softmax_groups</code></td>
+<td><code>softmax_groups_tm</code></td>
+<td><code>//kernels/softmax/softmax_groups_tm</code></td>
+<td>fp32</td>
+<td></td>
+</tr>
+<tr>
+<td><code>spatial_softmax_tm</code></td>
+<td><code>spatial_softmax_tm</code></td>
+<td><code>//kernels/softmax/spatial_softmax_tm</code></td>
+<td>fp32</td>
+<td></td>
+</tr>
+<tr>
+<td><code>swiglu_gate</code></td>
+<td><code>swiglu_gate</code></td>
+<td><code>//kernels/elementwise/swiglu_gate</code></td>
 <td>fp32</td>
 <td></td>
 </tr>
