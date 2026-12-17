@@ -4511,6 +4511,246 @@ To run other values, add a case (<a href="../../how-to/write-a-kernel/">Write a 
 <td>fp32</td>
 </tr>
 <tr>
+<td><code>groupnorm_cm</code></td>
+<td><code>default</code></td>
+<td><code>channels=32</code>, <code>groups=2</code>, <code>h=6</code>, <code>w=8</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>groupnorm_cm</code></td>
+<td><code>acts</code></td>
+<td><code>channels=8</code>, <code>groups=2</code>, <code>h=5</code>, <code>w=5</code>, <code>act=(0, 1, 2, 3, 4)</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>groupnorm_cm</code></td>
+<td><code>tiles</code></td>
+<td><code>channels=144</code>, <code>groups=9</code>, <code>h=2</code>, <code>w=3</code>, <code>act=0</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>groupnorm_cm</code></td>
+<td><code>odd</code></td>
+<td><code>channels=(24, 40)</code>, <code>groups=(1, 2)</code>, <code>h=4</code>, <code>w=10</code>, <code>pad=2</code>, <code>act=1</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>groupnorm_mish</code></td>
+<td><code>default</code></td>
+<td><code>channels=512</code>, <code>T=16</code>, <code>groups=8</code>, <code>film=True</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>groupnorm_mish</code></td>
+<td><code>dp3</code></td>
+<td><code>channels=(1024, 2048)</code>, <code>T=4</code>, <code>groups=8</code>, <code>film=(False, True)</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>groupnorm_mish</code></td>
+<td><code>dp3_t8</code></td>
+<td><code>channels=1024</code>, <code>T=8</code>, <code>groups=8</code>, <code>film=False</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>groupnorm_mish</code></td>
+<td><code>small</code></td>
+<td><code>channels=26</code>, <code>T=16</code>, <code>groups=2</code>, <code>film=(False, True)</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>groupnorm_mish</code></td>
+<td><code>one_step</code></td>
+<td><code>channels=64</code>, <code>T=1</code>, <code>groups=8</code>, <code>film=(False, True)</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>groupnorm_mish</code></td>
+<td><code>edges</code></td>
+<td><code>channels=(1, 129, 200)</code>, <code>T=(128, 7)</code>, <code>groups=1</code>, <code>film=True</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>groupnorm_mish</code></td>
+<td><code>odd_groups</code></td>
+<td><code>channels=200</code>, <code>T=5</code>, <code>groups=8</code>, <code>film=True</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>groupnorm_mish</code></td>
+<td><code>constant</code></td>
+<td><code>channels=32</code>, <code>T=16</code>, <code>groups=4</code>, <code>film=False</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>groupnorm_mish</code></td>
+<td><code>block_tails</code></td>
+<td><code>channels=(2, 3, 130, 131, 257)</code>, <code>T=3</code>, <code>groups=1</code>, <code>film=(False, True)</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>groupnorm_mish</code></td>
+<td><code>many_groups</code></td>
+<td><code>channels=128</code>, <code>T=16</code>, <code>groups=(64, 32)</code>, <code>film=True</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>groupnorm_mish</code></td>
+<td><code>widest</code></td>
+<td><code>channels=4096</code>, <code>T=4</code>, <code>groups=8</code>, <code>film=(False, True)</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>groupnorm_mish_tm</code></td>
+<td><code>default</code></td>
+<td><code>channels=512</code>, <code>T=16</code>, <code>groups=8</code>, <code>film=True</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>groupnorm_mish_tm</code></td>
+<td><code>default_plain</code></td>
+<td><code>channels=512</code>, <code>T=16</code>, <code>groups=8</code>, <code>film=False</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>groupnorm_mish_tm</code></td>
+<td><code>dp3</code></td>
+<td><code>channels=(1024, 2048)</code>, <code>T=4</code>, <code>groups=8</code>, <code>film=(False, True)</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>groupnorm_mish_tm</code></td>
+<td><code>dp3_t8</code></td>
+<td><code>channels=1024</code>, <code>T=8</code>, <code>groups=8</code>, <code>film=(False, True)</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>groupnorm_mish_tm</code></td>
+<td><code>small</code></td>
+<td><code>channels=26</code>, <code>T=16</code>, <code>groups=2</code>, <code>film=(False, True)</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>groupnorm_mish_tm</code></td>
+<td><code>one_step</code></td>
+<td><code>channels=(64, 300)</code>, <code>T=1</code>, <code>groups=(4,)</code>, <code>film=(False, True)</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>groupnorm_mish_tm</code></td>
+<td><code>edges</code></td>
+<td><code>channels=(1, 129, 200)</code>, <code>T=(2, 3, 33)</code>, <code>groups=1</code>, <code>film=True</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>groupnorm_mish_tm</code></td>
+<td><code>odd_groups</code></td>
+<td><code>channels=(200, 1600)</code>, <code>T=5</code>, <code>groups=8</code>, <code>film=(False, True)</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>groupnorm_mish_tm</code></td>
+<td><code>many_groups</code></td>
+<td><code>channels=128</code>, <code>T=16</code>, <code>groups=(64, 32)</code>, <code>film=True</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>groupnorm_mish_tm</code></td>
+<td><code>constant</code></td>
+<td><code>channels=32</code>, <code>T=16</code>, <code>groups=4</code>, <code>film=(False, True)</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>groupnorm_mish_tm</code></td>
+<td><code>widest</code></td>
+<td><code>channels=4096</code>, <code>T=4</code>, <code>groups=8</code>, <code>film=(False, True)</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>groupnorm_mish_tm</code></td>
+<td><code>acts</code></td>
+<td><code>channels=200</code>, <code>T=9</code>, <code>groups=8</code>, <code>act=(0, 1, 2, 3, 4)</code>, <code>film=(False, True)</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>groupnorm_mish_tm</code></td>
+<td><code>slope</code></td>
+<td><code>channels=200</code>, <code>T=(10, 11)</code>, <code>groups=8</code>, <code>act=1</code>, <code>film=(False, True)</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>groupnorm_mish_tm</code></td>
+<td><code>resnet_gn</code></td>
+<td><code>channels=64</code>, <code>T=1764</code>, <code>groups=4</code>, <code>act=1</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>groupnorm_mish_tm</code></td>
+<td><code>resnet_gn_112</code></td>
+<td><code>channels=64</code>, <code>T=12544</code>, <code>groups=4</code>, <code>act=1</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>groupnorm_mish_tm</code></td>
+<td><code>long_t</code></td>
+<td><code>channels=300</code>, <code>T=64</code>, <code>groups=3</code>, <code>film=(False, True)</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>groupnorm_mish_tm</code></td>
+<td><code>p64</code></td>
+<td><code>channels=64</code>, <code>T=35</code>, <code>w64=7</code>, <code>groups=4</code>, <code>act=1</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>groupnorm_mish_tm</code></td>
+<td><code>p64_even</code></td>
+<td><code>channels=64</code>, <code>T=30</code>, <code>w64=6</code>, <code>groups=4</code>, <code>act=1</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>groupnorm_mish_tm</code></td>
+<td><code>p64_part</code></td>
+<td><code>channels=40</code>, <code>T=10</code>, <code>w64=5</code>, <code>groups=4</code>, <code>act=(0, 2)</code>, <code>film=(False, True)</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>groupnorm_mish_tm</code></td>
+<td><code>p64_h1</code></td>
+<td><code>channels=32</code>, <code>T=3</code>, <code>w64=3</code>, <code>groups=2</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>groupnorm_mish_tm</code></td>
+<td><code>p64_1x2</code></td>
+<td><code>channels=32</code>, <code>T=2</code>, <code>w64=2</code>, <code>groups=2</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>groupnorm_mish_tm</code></td>
+<td><code>p64_dp</code></td>
+<td><code>channels=64</code>, <code>T=361</code>, <code>w64=19</code>, <code>groups=4</code>, <code>act=1</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>groupnorm_mish_tm</code></td>
+<td><code>cosmos_small</code></td>
+<td><code>channels=(128, 256, 512)</code>, <code>T=64</code>, <code>groups=32</code>, <code>act=(0, 3)</code>, <code>eps=9.999999974752427e-07</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>groupnorm_mish_tm</code></td>
+<td><code>cosmos</code></td>
+<td><code>channels=(256, 512)</code>, <code>T=3072</code>, <code>groups=32</code>, <code>act=3</code>, <code>eps=9.999999974752427e-07</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>groupnorm_mish_tm</code></td>
+<td><code>cosmos_l0</code></td>
+<td><code>channels=(128, 256)</code>, <code>T=20480</code>, <code>groups=32</code>, <code>act=3</code>, <code>eps=9.999999974752427e-07</code></td>
+<td>fp32</td>
+</tr>
+<tr>
 <td><code>identity</code></td>
 <td><code>default</code></td>
 <td><code>rows=3</code></td>
@@ -4562,6 +4802,90 @@ To run other values, add a case (<a href="../../how-to/write-a-kernel/">Write a 
 <td><code>layernorm_64x192</code></td>
 <td><code>default</code></td>
 <td><code>channels=192</code>, <code>tokens=64</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>layernorm_rows</code></td>
+<td><code>default</code></td>
+<td><code>batch=2</code>, <code>features=64</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>layernorm_rows</code></td>
+<td><code>siglip</code></td>
+<td><code>batch=32</code>, <code>features=768</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>layernorm_rows</code></td>
+<td><code>siglip_1024</code></td>
+<td><code>batch=1024</code>, <code>features=768</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>layernorm_rows</code></td>
+<td><code>widths</code></td>
+<td><code>batch=(1, 3)</code>, <code>features=(1, 128, 129, 300)</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>layernorm_rows</code></td>
+<td><code>tiles</code></td>
+<td><code>batch=5</code>, <code>features=(256, 4096)</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>layernorm_rows</code></td>
+<td><code>wide</code></td>
+<td><code>batch=2</code>, <code>features=4608</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>layernorm_rows</code></td>
+<td><code>widest</code></td>
+<td><code>batch=1</code>, <code>features=28672</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>layernorm_rows</code></td>
+<td><code>relu</code></td>
+<td><code>batch=(1, 4)</code>, <code>features=(64, 129, 768)</code>, <code>act=1</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>layernorm_rows</code></td>
+<td><code>acts</code></td>
+<td><code>batch=3</code>, <code>features=(64, 256, 300)</code>, <code>act=(2, 3, 4)</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>layernorm_rows</code></td>
+<td><code>tdmpc2</code></td>
+<td><code>batch=8</code>, <code>features=512</code>, <code>act=2</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>layernorm_rows</code></td>
+<td><code>tdmpc2_512</code></td>
+<td><code>batch=512</code>, <code>features=512</code>, <code>act=2</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>layernorm_rows</code></td>
+<td><code>hpt</code></td>
+<td><code>batch=4</code>, <code>features=256</code>, <code>act=3</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>layernorm_rows</code></td>
+<td><code>constant</code></td>
+<td><code>batch=3</code>, <code>features=(64, 256, 300, 768)</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>layernorm_rows</code></td>
+<td><code>large_eps</code></td>
+<td><code>batch=4</code>, <code>features=200</code>, <code>eps=0.5</code></td>
 <td>fp32</td>
 </tr>
 <tr>
@@ -5408,6 +5732,150 @@ To run other values, add a case (<a href="../../how-to/write-a-kernel/">Write a 
 <td><code>residual_add_64x192</code></td>
 <td><code>default</code></td>
 <td><code>tokens=64</code>, <code>channels=192</code>, <code>per_row=1</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>rmsnorm</code></td>
+<td><code>default</code></td>
+<td><code>channels=960</code>, <code>tokens=241</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>rmsnorm</code></td>
+<td><code>expert</code></td>
+<td><code>channels=720</code>, <code>tokens=50</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>rmsnorm</code></td>
+<td><code>one_channel</code></td>
+<td><code>channels=1</code>, <code>tokens=129</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>rmsnorm</code></td>
+<td><code>block_straddle</code></td>
+<td><code>channels=129</code>, <code>tokens=241</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>rmsnorm</code></td>
+<td><code>tokens</code></td>
+<td><code>channels=200</code>, <code>tokens=(1, 128, 129)</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>rmsnorm</code></td>
+<td><code>openvla</code></td>
+<td><code>channels=4096</code>, <code>tokens=8</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>rmsnorm</code></td>
+<td><code>no_eps</code></td>
+<td><code>channels=256</code>, <code>tokens=100</code>, <code>eps=0.0</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>rmsnorm</code></td>
+<td><code>large_eps</code></td>
+<td><code>channels=96</code>, <code>tokens=130</code>, <code>eps=0.25</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>rmsnorm_heads_tm</code></td>
+<td><code>default</code></td>
+<td><code>tokens=67</code>, <code>heads=32</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>rmsnorm_heads_tm</code></td>
+<td><code>shapes</code></td>
+<td><code>tokens=(1, 32, 65, 129)</code>, <code>heads=2</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>rmsnorm_heads_tm</code></td>
+<td><code>eps</code></td>
+<td><code>tokens=3</code>, <code>heads=4</code>, <code>eps=0.25</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>rmsnorm_rows</code></td>
+<td><code>default</code></td>
+<td><code>tokens=241</code>, <code>features=960</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>rmsnorm_rows</code></td>
+<td><code>expert</code></td>
+<td><code>tokens=50</code>, <code>features=720</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>rmsnorm_rows</code></td>
+<td><code>widths</code></td>
+<td><code>tokens=(1, 3)</code>, <code>features=(1, 128, 129, 300)</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>rmsnorm_rows</code></td>
+<td><code>groups</code></td>
+<td><code>tokens=(128, 129, 130, 257)</code>, <code>features=(64, 256)</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>rmsnorm_rows</code></td>
+<td><code>unweighted</code></td>
+<td><code>tokens=(1, 2, 129, 241)</code>, <code>features=(64, 960)</code>, <code>weight=False</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>rmsnorm_rows</code></td>
+<td><code>adarms</code></td>
+<td><code>tokens=(2, 50)</code>, <code>features=1024</code>, <code>eps=1e-06</code>, <code>modulate=True</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>rmsnorm_rows</code></td>
+<td><code>adarms_shapes</code></td>
+<td><code>tokens=(1, 3, 129)</code>, <code>features=(64, 300)</code>, <code>modulate=True</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>rmsnorm_rows</code></td>
+<td><code>acts</code></td>
+<td><code>tokens=(1, 2, 129)</code>, <code>features=(64, 300)</code>, <code>act=(1, 2, 3)</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>rmsnorm_rows</code></td>
+<td><code>dreamer</code></td>
+<td><code>tokens=16</code>, <code>features=768</code>, <code>act=3</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>rmsnorm_rows</code></td>
+<td><code>dreamer_conv</code></td>
+<td><code>tokens=200</code>, <code>features=96</code>, <code>act=3</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>rmsnorm_rows</code></td>
+<td><code>wide</code></td>
+<td><code>tokens=8</code>, <code>features=4096</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>rmsnorm_rows</code></td>
+<td><code>widest</code></td>
+<td><code>tokens=2</code>, <code>features=32640</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>rmsnorm_rows</code></td>
+<td><code>large_eps</code></td>
+<td><code>tokens=4</code>, <code>features=200</code>, <code>eps=0.5</code></td>
 <td>fp32</td>
 </tr>
 <tr>

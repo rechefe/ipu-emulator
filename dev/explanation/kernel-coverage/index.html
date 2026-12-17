@@ -3027,7 +3027,7 @@ query the kernel computes wrongly. These tests guard it:</p>
 <h2 id="current-coverage">Current coverage<a class="headerlink" href="#current-coverage" title="Permanent link">&para;</a></h2>
 <p>Generated from <code>default_registry()</code> when the docs are built; it is the report
 <code>bazel run //kernels:query</code> prints.</p>
-<p>118 kernels, 38 operations.</p>
+<p>125 kernels, 45 operations.</p>
 <table>
 <thead>
 <tr>
@@ -3306,6 +3306,27 @@ query the kernel computes wrongly. These tests guard it:</p>
 <td></td>
 </tr>
 <tr>
+<td><code>groupnorm_cm</code></td>
+<td><code>groupnorm_cm</code></td>
+<td><code>//kernels/normalize/groupnorm_cm</code></td>
+<td>fp32</td>
+<td></td>
+</tr>
+<tr>
+<td><code>groupnorm_mish</code></td>
+<td><code>groupnorm_mish</code></td>
+<td><code>//kernels/normalize/groupnorm_mish</code></td>
+<td>fp32</td>
+<td></td>
+</tr>
+<tr>
+<td><code>groupnorm_mish_tm</code></td>
+<td><code>groupnorm_mish_tm</code></td>
+<td><code>//kernels/normalize/groupnorm_mish_tm</code></td>
+<td>fp32</td>
+<td></td>
+</tr>
+<tr>
 <td><code>identity</code></td>
 <td><code>identity</code></td>
 <td><code>//kernels/reshape/identity</code></td>
@@ -3346,6 +3367,13 @@ query the kernel computes wrongly. These tests guard it:</p>
 <td><code>//kernels/normalize:layernorm_64x192</code></td>
 <td>fp32</td>
 <td>Layer 4: 192 channels, 64 tokens</td>
+</tr>
+<tr>
+<td><code>layernorm_rows</code></td>
+<td><code>layernorm_rows</code></td>
+<td><code>//kernels/normalize/layernorm_rows</code></td>
+<td>fp32</td>
+<td></td>
 </tr>
 <tr>
 <td><code>linear_act</code></td>
@@ -3759,6 +3787,27 @@ query the kernel computes wrongly. These tests guard it:</p>
 <td><code>//kernels/elementwise:residual_add_64x192</code></td>
 <td>fp32</td>
 <td>Layer 4: 192 channels x 64 tokens, one channel per row</td>
+</tr>
+<tr>
+<td><code>rmsnorm</code></td>
+<td><code>rmsnorm</code></td>
+<td><code>//kernels/normalize/rmsnorm</code></td>
+<td>fp32</td>
+<td></td>
+</tr>
+<tr>
+<td><code>rmsnorm_heads_tm</code></td>
+<td><code>rmsnorm_heads_tm</code></td>
+<td><code>//kernels/normalize/rmsnorm_heads_tm</code></td>
+<td>fp32</td>
+<td></td>
+</tr>
+<tr>
+<td><code>rmsnorm_rows</code></td>
+<td><code>rmsnorm_rows</code></td>
+<td><code>//kernels/normalize/rmsnorm_rows</code></td>
+<td>fp32</td>
+<td></td>
 </tr>
 <tr>
 <td><code>sample_descriptors</code></td>
