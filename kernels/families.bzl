@@ -51,7 +51,18 @@ KERNELS = {
         "matmul_x128_c4",
     ],
     "mobilevit": [],
-    "normalize": ["l2_normalize_channels", "layernorm", "packed_layernorm"],
+    "normalize": [
+        "groupnorm_cm",
+        "groupnorm_mish",
+        "groupnorm_mish_tm",
+        "l2_normalize_channels",
+        "layernorm",
+        "layernorm_rows",
+        "packed_layernorm",
+        "rmsnorm",
+        "rmsnorm_heads_tm",
+        "rmsnorm_rows",
+    ],
     "pooling": [
         "global_avgpool_tm",
         "maxpool2d_nms",
@@ -99,4 +110,5 @@ KERNELS = {
 FAMILY_DEPS = {
     "attention": ["softmax"],
     "linear": ["pooling"],
+    "normalize": ["linear"],
 }
