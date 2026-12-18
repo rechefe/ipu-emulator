@@ -333,7 +333,10 @@ mod tests {
             DebugProgress::Stop(StopReasons::from_bits(StopReasons::ENTRY))
         );
         assert!(model.at_stop());
-        assert!(model.reset().is_err());
+        assert!(model.reset(1).is_err());
+        assert!(model.bind_tables(None).is_err());
+        assert!(model.write_xmem(0, &[1]).is_ok());
+        assert!(model.write_xmem_metadata(0, 1).is_ok());
         assert!(model.set_fault_enable(fault::F1, false).is_err());
         assert!(model.check_pc_writable().is_ok());
         assert!(model.write_register_bytes("lr", 0, &[1, 0, 0, 0]).is_ok());
@@ -393,7 +396,7 @@ mod tests {
         assert_eq!(model.debug_take_records().len(), 5);
         assert_eq!(model.debug_kept(), 0);
         // The caller never finishes the run: a reset ends it.
-        model.reset().expect("not at a stop");
+        model.reset(1).expect("not at a stop");
         assert_eq!(model.debug_cycles(), None);
         assert!(model.run_quietly(Some(3)).is_ok());
     }

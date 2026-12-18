@@ -12,13 +12,15 @@
 
 use std::borrow::Cow;
 
-use ipu_emu_core::machine::RegValue;
+use ipu_emu_core::machine::{self, RegValue, XmemEvent};
 use ipu_emu_core::numerics::activations::{self, AaqError, ActivationParams};
 use ipu_emu_core::numerics::{lanes, nx8};
+use ipu_emu_core::record::RegWrite;
 use ipu_emu_core::{CommitRecord, DebugProgress, Discard, LoadError, Model, RunCursor};
+use ipu_emu_core::{model, xmem};
 use pyo3::exceptions::{PyNotImplementedError, PyValueError};
 use pyo3::prelude::*;
-use pyo3::types::PyBytes;
+use pyo3::types::{PyBytes, PyDict};
 
 /// A configuration error, as `ValueError(message)`.
 fn config_error(message: String) -> PyErr {
@@ -28,8 +30,54 @@ fn config_error(message: String) -> PyErr {
 /// An op of a record: (slot, mnemonic, ((operand, value), ...), emulator_only).
 type SlotOpTuple = (&'static str, &'static str, Vec<(&'static str, u32)>, bool);
 
-/// A scalar register write: (bank, index, value).
-type RegWriteTuple = (&'static str, u32, u32);
+/// A register write: (bank, index, value, None) of a scalar register,
+/// (bank, offset, None, data) of a vector one.
+type RegWriteTuple = (&'static str, u32, Option<u32>, Option<Cow<'static, [u8]>>);
+
+/// A row access (`ipu_emu.xmem_access.XmemAccess`): (word, pc, mnemonic,
+/// write, cr, base, lr, offset, storage_row).
+type AccessTuple = (
+    u64,
+    u32,
+    &'static str,
+    bool,
+    u32,
+    u32,
+    u32,
+    u32,
+    Option<u32>,
+);
+
+/// An XMEM event: (address, size, None) of a read, (0, 0, access) of an access.
+type EventTuple = (u64, u64, Option<AccessTuple>);
+
+fn event_tuple(event: XmemEvent) -> EventTuple {
+    match event {
+        XmemEvent::Read { address, size } => (address, size, None),
+        XmemEvent::Access {
+            word,
+            pc,
+            mnemonic,
+            write,
+            cr,
+            base,
+            lr,
+            offset,
+            storage_row,
+        } => (
+            0,
+            0,
+            Some((word, pc, mnemonic, write, cr, base, lr, offset, storage_row)),
+        ),
+    }
+}
+
+fn reg_write_tuple(write: RegWrite) -> RegWriteTuple {
+    match write {
+        RegWrite::Scalar { bank, index, value } => (bank, index, Some(value), None),
+        RegWrite::Vector { bank, offset, data } => (bank, offset, None, Some(Cow::Owned(data))),
+    }
+}
 
 /// A record: (cycle, pc_before, pc_after, slots, reg_writes, outcome, fault),
 /// the fault being (F-n's n, pc) or None.
@@ -43,7 +91,7 @@ type RecordTuple = (
     Option<(u8, u32)>,
 );
 
-fn record_tuple(record: &CommitRecord) -> RecordTuple {
+fn record_tuple(record: CommitRecord) -> RecordTuple {
     let slots = record
         .slots
         .iter()
@@ -58,11 +106,7 @@ fn record_tuple(record: &CommitRecord) -> RecordTuple {
         })
         .collect();
     let fault = record.fault.map(|fault| (fault.id, fault.pc));
-    let reg_writes = record
-        .reg_writes
-        .iter()
-        .map(|write| (write.bank, write.index, write.value))
-        .collect();
+    let reg_writes = record.reg_writes.into_iter().map(reg_write_tuple).collect();
     (
         record.cycle,
         record.pc_before,
@@ -101,11 +145,14 @@ const RECORD_WORDS: u64 = 4096;
 
 #[pymethods]
 impl NativeModel {
-    /// A model at reset, whose runs fault F-9 after `cycle_limit` words (0: never).
+    /// A model at reset, whose runs fault F-9 after `cycle_limit` words (0:
+    /// never), with `element_bytes` bytes per element (1: NX8, 4: FP32).
     #[new]
-    fn new(cycle_limit: i64) -> Self {
+    fn new(cycle_limit: i64, element_bytes: usize) -> Self {
+        let mut model = Model::new(cycle_limit);
+        model.set_element_bytes(element_bytes);
         NativeModel {
-            model: Model::new(cycle_limit),
+            model,
             kept: Vec::new(),
             running: None,
             peak: 0,
@@ -117,10 +164,11 @@ impl NativeModel {
         self.model.check_writable().map_err(config_error)
     }
 
-    /// Return to reset; IMEM, the program and the cycle limit are kept.
-    /// ValueError at a debug run's stop.
-    fn reset(&mut self) -> PyResult<()> {
-        self.model.reset().map_err(config_error)?;
+    /// Return to reset in the format of `element_bytes` bytes per element;
+    /// IMEM, the program and the cycle limit are kept. ValueError at a debug
+    /// run's stop.
+    fn reset(&mut self, element_bytes: usize) -> PyResult<()> {
+        self.model.reset(element_bytes).map_err(config_error)?;
         self.kept.clear();
         self.running = None;
         Ok(())
@@ -149,7 +197,7 @@ impl NativeModel {
     fn debug_take_records(&mut self) -> Vec<RecordTuple> {
         self.model
             .debug_take_records()
-            .iter()
+            .into_iter()
             .map(record_tuple)
             .collect()
     }
@@ -158,7 +206,8 @@ impl NativeModel {
     /// Returns (reasons, words retired, last retired PC or None) at a stop;
     /// None once the run ended on a HALT or a fault. A run that keeps records
     /// returns ("", words, PC) every few thousand words, for the caller to
-    /// take them and call again. Signals are taken between words: Ctrl-C
+    /// take them and call again; so does one that left XMEM events for
+    /// `take_events`. Signals are taken between words: Ctrl-C
     /// raises KeyboardInterrupt with the run between words.
     fn debug_next_stop(
         &mut self,
@@ -168,7 +217,7 @@ impl NativeModel {
         keep_records: bool,
     ) -> PyResult<Option<(String, u64, Option<u32>)>> {
         breakpoints.sort_unstable();
-        let budget = if keep_records {
+        let budget = if keep_records || self.model.events_kept() {
             RECORD_WORDS
         } else {
             SIGNAL_WORDS
@@ -184,7 +233,7 @@ impl NativeModel {
                 DebugProgress::Stop(reasons) => reasons.describe(),
                 DebugProgress::Paused => {
                     py.check_signals()?;
-                    if !keep_records {
+                    if !keep_records && !self.model.events_waiting() {
                         continue;
                     }
                     String::new()
@@ -214,6 +263,64 @@ impl NativeModel {
     fn debug_finish(&mut self, interrupted: bool) -> PyResult<(u64, Option<u32>, bool)> {
         let end = self.model.debug_finish(interrupted).map_err(config_error)?;
         Ok((end.cycles, end.last_pc, end.quit))
+    }
+
+    /// `size` bytes of XMEM from `address` (ValueError outside XMEM). The
+    /// bytes object is filled in place: no copy between Rust and Python.
+    fn read_xmem<'py>(
+        &self,
+        py: Python<'py>,
+        address: u64,
+        size: usize,
+    ) -> PyResult<Bound<'py, PyBytes>> {
+        PyBytes::new_with(py, size, |out| {
+            self.model.read_xmem(address, out).map_err(config_error)
+        })
+    }
+
+    /// Write `data` (bytes, read in place; a bytearray is copied once) from
+    /// `address`, only while halted (ValueError otherwise or outside XMEM).
+    fn write_xmem(&mut self, address: u64, data: Cow<'_, [u8]>) -> PyResult<()> {
+        self.model.write_xmem(address, &data).map_err(config_error)
+    }
+
+    /// The metadata word of the unit at `address` (ValueError for no unit).
+    fn read_xmem_metadata(&self, address: u64) -> PyResult<u16> {
+        self.model.read_xmem_metadata(address).map_err(config_error)
+    }
+
+    /// Set the metadata word of the unit at `address`, only while halted.
+    fn write_xmem_metadata(&mut self, address: u64, word: u16) -> PyResult<()> {
+        self.model
+            .write_xmem_metadata(address, word)
+            .map_err(config_error)
+    }
+
+    /// Bind a checked table set, (table ID, first row, rows) each; None
+    /// unbinds. Only while halted.
+    fn bind_tables(&mut self, tables: Option<Vec<(u32, u32, u32)>>) -> PyResult<()> {
+        self.model
+            .bind_tables(tables.as_deref())
+            .map_err(config_error)
+    }
+
+    /// Words begun since the model was made.
+    fn words_begun(&self) -> u64 {
+        self.model.words_begun()
+    }
+
+    /// Start or stop keeping XMEM events for `take_events`.
+    fn keep_events(&mut self, keep: bool) {
+        self.model.keep_events(keep);
+    }
+
+    /// The XMEM events kept since the last take, oldest first.
+    fn take_events(&mut self) -> Vec<EventTuple> {
+        self.model
+            .take_events()
+            .into_iter()
+            .map(event_tuple)
+            .collect()
     }
 
     /// Set or clear F-`fault`'s enable bit (ValueError for F-2 to F-6 cleared).
@@ -309,7 +416,7 @@ impl NativeModel {
     /// Run one word; its record.
     fn step(&mut self) -> PyResult<RecordTuple> {
         let record = self.model.step().map_err(config_error)?;
-        Ok(record_tuple(&record))
+        Ok(record_tuple(record))
     }
 
     /// Start a run to a HALT, a fault or the cycle limit (`None`: the
@@ -322,20 +429,33 @@ impl NativeModel {
     /// Run the run `run_begin` started. Returns the words it retired once it
     /// ended. With `keep_records`, it returns None every few thousand words,
     /// its records waiting for `take_records`, for the caller to take them
-    /// and call again. Signals are taken between words: Ctrl-C raises
+    /// and call again; so it does after a chunk that left XMEM events for
+    /// `take_events`, so that the events kept stay bounded. `words` (a test
+    /// hook) sets the chunk. Signals are taken between words: Ctrl-C raises
     /// KeyboardInterrupt with the model between words, and the run is over.
-    fn run_more(&mut self, py: Python<'_>, keep_records: bool) -> PyResult<Option<u64>> {
+    #[pyo3(signature = (keep_records, words = None))]
+    fn run_more(
+        &mut self,
+        py: Python<'_>,
+        keep_records: bool,
+        words: Option<u64>,
+    ) -> PyResult<Option<u64>> {
         let Some(mut cursor) = self.running.take() else {
             return Err(config_error("no run is in progress".to_string()));
         };
         loop {
+            let budget = words.unwrap_or(if keep_records || self.model.events_kept() {
+                RECORD_WORDS
+            } else {
+                SIGNAL_WORDS
+            });
             // Other Python threads run meanwhile, as they do beside a Python run.
             let (model, kept) = (&mut self.model, &mut self.kept);
             let done = py.detach(|| {
                 if keep_records {
-                    model.run_some(&mut cursor, kept, RECORD_WORDS)
+                    model.run_some(&mut cursor, kept, budget)
                 } else {
-                    model.run_some(&mut cursor, &mut Discard, SIGNAL_WORDS)
+                    model.run_some(&mut cursor, &mut Discard, budget)
                 }
             });
             self.peak = self.peak.max(self.kept.len());
@@ -343,11 +463,17 @@ impl NativeModel {
                 return Ok(Some(cursor.cycles()));
             }
             py.check_signals()?;
-            if keep_records {
+            if keep_records || self.model.events_waiting() {
                 self.running = Some(cursor);
                 return Ok(None);
             }
         }
+    }
+
+    /// Whether a run `run_begin` started is in progress (a reset or a load
+    /// ends it).
+    fn running(&self) -> bool {
+        self.running.is_some()
     }
 
     /// The most records the model held for Python at once (kept by a run
@@ -361,10 +487,7 @@ impl NativeModel {
     #[pyo3(signature = (limit = None))]
     fn take_records(&mut self, limit: Option<usize>) -> Vec<RecordTuple> {
         let count = limit.map_or(self.kept.len(), |limit| limit.min(self.kept.len()));
-        self.kept
-            .drain(..count)
-            .map(|record| record_tuple(&record))
-            .collect()
+        self.kept.drain(..count).map(record_tuple).collect()
     }
 
     /// (state, pc, F-n's n or None).
@@ -639,6 +762,41 @@ fn nx8_table<'py>(
     Ok(PyBytes::new(py, &out))
 }
 
+/// Every instruction of the ISA once: (slot, mnemonic, whether it is
+/// ported, whether it has a fault predicate, whether it writes (`True`) or
+/// reads (`False`) an XMEM row, else `None`).
+#[pyfunction]
+fn instruction_facts() -> Vec<(&'static str, &'static str, bool, bool, Option<bool>)> {
+    ipu_emu_core::instruction_facts()
+        .into_iter()
+        .map(|f| {
+            let i = f.instruction;
+            (
+                i.slot.name(),
+                i.mnemonic,
+                f.ported,
+                f.has_check,
+                f.xmem_write,
+            )
+        })
+        .collect()
+}
+
+/// The emulator constants Rust holds by hand, by their Python names
+/// (`ipu_emu.geometry`, `ipu_emu.host_access`, `ipu_emu.xmem`,
+/// `ipu_emu.xmem_access`), for the test that compares them.
+#[pyfunction]
+fn emulator_constants(py: Python<'_>) -> PyResult<Bound<'_, PyDict>> {
+    let constants = PyDict::new(py);
+    constants.set_item("EIGHT_BIT_ROWS", machine::EIGHT_BIT_ROWS)?;
+    constants.set_item("WIDE_SUFFIX", machine::WIDE_SUFFIX)?;
+    constants.set_item("TABLE_IDS", model::TABLE_IDS)?;
+    constants.set_item("ADDRESS_OPERANDS", model::ADDRESS_OPERANDS.to_vec())?;
+    constants.set_item("METADATA_UNIT_BYTES", xmem::METADATA_UNIT_BYTES)?;
+    constants.set_item("PAGE_BYTES", xmem::PAGE_BYTES)?;
+    Ok(constants)
+}
+
 /// The Rust reference model (planning/rust-port). `ValueError(message)` is a
 /// configuration error; `NotImplementedError(slot, mnemonic, pc)` a program
 /// that uses an instruction not ported yet.
@@ -646,8 +804,9 @@ fn nx8_table<'py>(
 mod _native {
     #[pymodule_export]
     use super::{
-        NativeModel, numerics_aaq_activation, numerics_aaq_error, numerics_activation,
-        numerics_lanes, numerics_narrow, numerics_pack_f32, numerics_widen, nx8_decode,
-        nx8_dynamic_scores, nx8_encode_row, nx8_table,
+        NativeModel, emulator_constants, instruction_facts, numerics_aaq_activation,
+        numerics_aaq_error, numerics_activation, numerics_lanes, numerics_narrow,
+        numerics_pack_f32, numerics_widen, nx8_decode, nx8_dynamic_scores, nx8_encode_row,
+        nx8_table,
     };
 }

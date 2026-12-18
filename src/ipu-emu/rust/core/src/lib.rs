@@ -14,12 +14,13 @@ pub mod model;
 pub mod numerics;
 pub mod record;
 pub mod word;
+pub mod xmem;
 
 mod dispatch;
 mod slots;
 
 pub use model::{
-    DebugEnd, DebugProgress, LoadError, Model, NotPorted, RunCursor, RunState, Stats, Status,
-    StopReasons,
+    DebugEnd, DebugProgress, InstructionFacts, LoadError, Model, NotPorted, RunCursor, RunState,
+    Stats, Status, StopReasons, instruction_facts,
 };
 pub use record::{CommitRecord, Discard, FaultInfo, Outcome};

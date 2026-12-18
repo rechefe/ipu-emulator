@@ -6,20 +6,24 @@
 says, with the same results as the Python backend, bit for bit (D2, D11), for
 what it has ported: loading, stepping and running programs whose every
 instruction has a Rust handler, their status, statistics and flags, reset, the
-fault enables, IMEM reads, the registers and the PC, ``debug_run`` with its
-``RunControl``, and the alias profile (:mod:`ipu_emu.rust_alias`). Like the
-Python backend, a model with no program loaded runs IMEM's empty words as
-idle words up to its end, then faults F-2. Any other method (XMEM and its
-tables), and ``load_program`` of a program that uses an instruction with no
-handler, raise :class:`~ipu_emu.errors.NotYetPortedError` and change
+fault enables, IMEM reads, the registers and the PC, XMEM and its metadata,
+the table set, the XMEM observers, ``debug_run`` with its ``RunControl``, and
+the alias profile (:mod:`ipu_emu.rust_alias`). Like the Python backend, a
+model with no program loaded runs IMEM's empty words as idle words up to its
+end, then faults F-2. ``load_program`` of a program that uses an instruction
+with no handler raises :class:`~ipu_emu.errors.NotYetPortedError` and changes
 nothing. The host's arguments are checked by the same functions as on the
-Python backend (:mod:`ipu_emu.host_access`), so a refusal reads the same.
+Python backend (:mod:`ipu_emu.host_access`, :mod:`ipu_emu.xmem`,
+:mod:`ipu_emu.geometry`), so a refusal reads the same.
 
 A run stays in Rust: no Python object is made per word unless a trace or an
-alias profile asks for the records, which cross a few thousand at a time. A
-debug run returns to Python only at its stops (and, profiled, to hand its
-records over). Either takes Ctrl-C between words, as Python does, and
-releases the GIL while it runs.
+alias profile asks for the records, which cross a few thousand at a time, or
+an XMEM observer is attached. A debug run returns to Python only at its stops
+(and, profiled or observed, to hand its records or events over). Either takes
+Ctrl-C between words, as Python does, and releases the GIL while it runs.
+
+The XMEM observers hear what they hear on the Python backend, in the same
+order, but after the word (:mod:`ipu_emu.rust_xmem`).
 
 The alias profile differs from the Python backend's in three ways
 (reference-model-api.md, Backends): the model fills it when each ``step``,
@@ -44,7 +48,7 @@ import math
 import operator
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
-from typing import Any, NoReturn
+from typing import Any
 
 import numpy as np
 import numpy.typing as npt
@@ -54,19 +58,28 @@ from ipu_emu.alias_profile import AliasProfile
 from ipu_emu.commit import CommitRecord, FaultInfo, Outcome, RegWrite, SlotOp
 from ipu_emu.emulator import DebugAction
 from ipu_emu.errors import ConfigurationError, EmulatorFault, NotYetPortedError
-from ipu_emu.host_access import check_pc, register, register_write, vector_bank_write
+from ipu_emu.geometry import table_row_fault
+from ipu_emu.host_access import (
+    check_pc,
+    checked_tables,
+    register,
+    register_write,
+    vector_bank_write,
+)
 from ipu_emu.ipu_state import DEFAULT_CYCLE_LIMIT, check_format
 from ipu_emu.program_file import program_words
 from ipu_emu.run_control import RunControl
 from ipu_emu.run_status import RunResult, RunState, Stats, Status
 from ipu_emu.rust_alias import RustAliasProfiler, check_profilable
+from ipu_emu.rust_xmem import RustXmemObservers
 from ipu_emu.stats import RunStats
 from ipu_emu.trace import TraceWriter, program_trace_header
+from ipu_emu.xmem import check_metadata_word, check_xmem_range, metadata_unit
 from ipu_emu.xmem_access import XmemAccess
 from ipu_isa.codec.word import DecodedWord, pack_program
 from ipu_isa.errors import IsaValueError
 from ipu_isa.faults import ArithmeticEvent, FaultId
-from ipu_isa.formats import ElementFormat
+from ipu_isa.formats import FORMATS, ElementFormat
 from ipu_isa.geometry import INST_MEM_WORDS
 from ipu_isa.nx8 import EncodedRow, Nx8Format
 
@@ -84,8 +97,9 @@ _U32_MAX = (1 << 32) - 1
 
 #: An op of a native record: (slot, mnemonic, ((operand, value), ...), emulator_only).
 _NativeOp = tuple[str, str, list[tuple[str, int]], bool]
-#: A scalar register write of a native record: (bank, index, value).
-_NativeWrite = tuple[str, int, int]
+#: A register write of a native record: (bank, index, value, None) of a
+#: scalar register, (bank, offset, None, data) of a vector one.
+_NativeWrite = tuple[str, int, int | None, bytes | None]
 #: A native record: (cycle, pc_before, pc_after, ops, reg_writes, outcome,
 #: (F-n's n, pc) or None).
 _NativeRecord = tuple[
@@ -96,7 +110,12 @@ _NativeRecord = tuple[
 def _record(native: _NativeRecord) -> CommitRecord:
     cycle, pc_before, pc_after, ops, writes, outcome, fault = native
     slots = tuple(SlotOp(slot, mnemonic, dict(fields), emu) for slot, mnemonic, fields, emu in ops)
-    reg_writes = tuple(RegWrite(bank, index=index, value=value) for bank, index, value in writes)
+    reg_writes = tuple(
+        RegWrite(bank, index=at, value=value)
+        if data is None
+        else RegWrite(bank, offset=at, data=data)
+        for bank, at, value, data in writes
+    )
     info = None if fault is None else FaultInfo(FaultId(fault[0]).label, fault[1])
     return CommitRecord(
         cycle,
@@ -162,8 +181,8 @@ def _pcs(values: Iterable[object]) -> list[int]:
     return pcs
 
 
-def _not_ported(method: str) -> NoReturn:
-    raise NotYetPortedError(f"ReferenceModel.{method}")
+def _element_bytes(fmt: ElementFormat) -> int:
+    return FORMATS[fmt].element_bytes
 
 
 @contextmanager
@@ -199,16 +218,18 @@ class RustModel:
                 "the Rust backend is not built: run under Bazel (//src/ipu-emu:ipu_emu_lib)"
             )
         self._fmt = check_format(fmt)
-        self._native = _native.NativeModel(DEFAULT_CYCLE_LIMIT)
-        self._observers: list[Callable[..., None]] = []
+        self._native = _native.NativeModel(DEFAULT_CYCLE_LIMIT, _element_bytes(self._fmt))
+        self._tables: dict[int, tuple[int, int]] | None = None
+        self._xmem = RustXmemObservers(self._native)
+        # Words a run goes in Rust between its returns to Python (None: the
+        # extension's; a test sets it).
+        self._chunk_words: int | None = None
         # The ``enabled`` value of each set_fault_enable since the last reset,
         # as given: Python's FaultControl stores it unconverted, and
         # fault_enabled returns it (Rust holds a bit).
         self._enables: dict[FaultId, Any] = {}
         # The attached alias profile's recorder (None: no profile, no record kept).
         self._profiler: RustAliasProfiler | None = None
-
-    # -- ported --------------------------------------------------------------
 
     def load_program(self, words: bytes | Sequence[int]) -> None:
         """See ``ReferenceModel.load_program``."""
@@ -233,7 +254,7 @@ class RustModel:
         profiler = self._profiler
         if profiler is not None:
             profiler.sync()
-        with _native_errors():
+        with self._xmem.then_deliver(), _native_errors():
             native = self._native.step()
         if profiler is not None:
             profiler.feed((native,))
@@ -244,7 +265,9 @@ class RustModel:
         """See ``ReferenceModel.run``. The run goes a chunk at a time in
         Rust: Ctrl-C raises ``KeyboardInterrupt`` between words, as in Python,
         and a traced or profiled run hands its records over every few
-        thousand words, so that it holds a bounded number."""
+        thousand words, so that it holds a bounded number. With an XMEM
+        observer attached, each chunk's events are delivered after it; a
+        callback that resets the model or loads a program ends the run."""
         with _native_errors():
             self._native.check_not_at_stop()
         try:
@@ -260,9 +283,13 @@ class RustModel:
         with _native_errors():
             self._native.run_begin(limit)
         numbering = itertools.count()  # the trace's record numbers
+        cycles = 0
         try:
-            while (cycles := self._native.run_more(keep)) is None:
+            while self._native.running():  # until it ends, or a callback resets the model
+                with self._xmem.then_deliver(), _native_errors():
+                    done = self._native.run_more(keep, self._chunk_words)
                 self._drain(trace, numbering)
+                cycles = cycles if done is None else done
         finally:
             self._drain(trace, numbering)
             if profiler is not None:
@@ -312,9 +339,10 @@ class RustModel:
             self._native.check_not_at_stop()
         checked = check_format(fmt)
         with _native_errors():
-            self._native.reset()
+            self._native.reset(_element_bytes(checked))
         self._enables.clear()
         self._fmt = checked
+        self._tables = None
 
     def set_fault_enable(self, fault: FaultId, enabled: bool) -> None:
         """See ``ReferenceModel.set_fault_enable``."""
@@ -380,24 +408,81 @@ class RustModel:
         self._native.set_pc(check_pc(pc, past_imem=True, what="a PC is"))
 
     def observe_xmem_reads(self, callback: Callable[[int, int], None]) -> Callable[[], None]:
-        """See ``ReferenceModel.observe_xmem_reads``. No instruction Rust runs
-        reads XMEM yet, so *callback* is never called."""
-        return self._observe(callback)
+        """See ``ReferenceModel.observe_xmem_reads``."""
+        return self._xmem.observe_reads(callback)
 
     def observe_xmem_writes(self, callback: Callable[[int, int], None]) -> Callable[[], None]:
         """See ``ReferenceModel.observe_xmem_writes``. No instruction Rust runs
-        writes XMEM yet, so *callback* is never called."""
-        return self._observe(callback)
+        writes XMEM yet: only the host's writes are reported."""
+        return self._xmem.observe_writes(callback)
 
     def observe_xmem_accesses(self, callback: Callable[[XmemAccess], None]) -> Callable[[], None]:
-        """See ``ReferenceModel.observe_xmem_accesses``. No instruction Rust
-        runs accesses XMEM yet, so *callback* is never called."""
-        return self._observe(callback)
+        """See ``ReferenceModel.observe_xmem_accesses``."""
+        return self._xmem.observe_accesses(callback)
+
+    def read_xmem(self, address: int, size: int) -> bytes:
+        """See ``ReferenceModel.read_xmem``."""
+        check_xmem_range("read", address, size)
+        with _native_errors():
+            data: bytes = self._native.read_xmem(address, size)
+        return data
+
+    def write_xmem(self, address: int, data: bytes) -> None:
+        """See ``ReferenceModel.write_xmem``. Rust reads ``bytes`` in place
+        and copies a ``bytearray`` once; anything else is made ``bytes``
+        first, as on the Python backend."""
+        with _native_errors():
+            self._native.check_writable()
+        if not isinstance(data, (bytes, bytearray)):
+            data = bytes(data)
+        size = len(data)
+        check_xmem_range("write", address, size)
+        with _native_errors():
+            self._native.write_xmem(address, data)
+        self._xmem.host_wrote(address, size)
+
+    def read_xmem_metadata(self, address: int) -> int:
+        """See ``ReferenceModel.read_xmem_metadata``."""
+        metadata_unit(address)
+        with _native_errors():
+            word: int = self._native.read_xmem_metadata(address)
+        return word
+
+    def write_xmem_metadata(self, address: int, word: int) -> None:
+        """See ``ReferenceModel.write_xmem_metadata``."""
+        with _native_errors():
+            self._native.check_writable()
+        metadata_unit(address)
+        checked = check_metadata_word(word)
+        with _native_errors():
+            self._native.write_xmem_metadata(address, checked)
+
+    def bind_tables(self, tables: Mapping[int, tuple[int, int]] | None) -> None:
+        """See ``ReferenceModel.bind_tables``."""
+        with _native_errors():
+            self._native.check_not_at_stop()
+            self._native.check_writable()
+        if tables is None:
+            self._native.bind_tables(None)
+            self._tables = None
+            return
+        checked = checked_tables(_element_bytes(self._fmt), tables)
+        entries = [(table, first, rows) for table, (first, rows) in checked.items()]
+        with _native_errors():
+            self._native.bind_tables(entries)
+        self._tables = checked
 
     def tables(self) -> Mapping[int, tuple[int, int]] | None:
-        """See ``ReferenceModel.tables``: ``None``, as ``bind_tables`` is not
-        ported yet."""
-        return None
+        """See ``ReferenceModel.tables``."""
+        return None if self._tables is None else dict(self._tables)
+
+    def table_row(self, table_id: int, offset: int) -> int:
+        """See ``ReferenceModel.table_row``."""
+        detail = table_row_fault(self._tables, _element_bytes(self._fmt), table_id, offset)
+        if detail is not None:
+            raise ConfigurationError(detail)
+        first = table_id if self._tables is None else self._tables[table_id][0]
+        return first + offset
 
     def trace_header(self) -> dict[str, Any]:
         """See ``ReferenceModel.trace_header``."""
@@ -458,8 +543,9 @@ class RustModel:
             # ended already). Rust takes signals only between words.
             interrupted = True
         finally:
-            records = self._native.debug_take_records()
-            cycles, _, quit = self._native.debug_finish(interrupted)
+            with self._xmem.then_deliver():
+                records = self._native.debug_take_records()
+                cycles, _, quit = self._native.debug_finish(interrupted)
             if profiler is not None:
                 profiler.feed(records)
                 profiler.fill()
@@ -481,7 +567,7 @@ class RustModel:
         ends. *breakpoints* and *target* are the control's, read at the start."""
         keep = self._profiler is not None
         while True:
-            with _native_errors():
+            with self._xmem.then_deliver(), _native_errors():
                 stop = self._native.debug_next_stop(
                     breakpoints, target[0] if target else None, keep
                 )
@@ -507,43 +593,6 @@ class RustModel:
         ``RunControl`` reports a word; ``None`` for no PC or an empty entry."""
         raw = None if pc is None else self._native.read_imem(pc)
         return None if raw is None else DecodedWord.from_word(int.from_bytes(raw, "little"))
-
-    def _observe(self, callback: Callable[..., None]) -> Callable[[], None]:
-        """Keep *callback* until the returned function detaches it. The XMEM
-        slots' port (LOAD, ACC, AAQ) calls them."""
-        self._observers.append(callback)
-
-        def detach() -> None:
-            if callback in self._observers:
-                self._observers.remove(callback)
-
-        return detach
-
-    # -- not yet ported ------------------------------------------------------
-
-    def read_xmem(self, address: int, size: int) -> bytes:
-        """Not yet ported."""
-        _not_ported("read_xmem")
-
-    def write_xmem(self, address: int, data: bytes) -> None:
-        """Not yet ported."""
-        _not_ported("write_xmem")
-
-    def read_xmem_metadata(self, address: int) -> int:
-        """Not yet ported."""
-        _not_ported("read_xmem_metadata")
-
-    def write_xmem_metadata(self, address: int, word: int) -> None:
-        """Not yet ported."""
-        _not_ported("write_xmem_metadata")
-
-    def bind_tables(self, tables: Mapping[int, tuple[int, int]] | None) -> None:
-        """Not yet ported."""
-        _not_ported("bind_tables")
-
-    def table_row(self, table_id: int, offset: int) -> int:
-        """Not yet ported."""
-        _not_ported("table_row")
 
     def attach_alias_profile(self, profile: AliasProfile) -> None:
         """See ``ReferenceModel.attach_alias_profile``: the checks of
@@ -613,6 +662,21 @@ def _f64_bytes(values: npt.ArrayLike) -> bytes:
 def _batch(raw: tuple[bytes, bytes]) -> tuple[npt.NDArray[np.float64], npt.NDArray[np.uint8]]:
     values, status = raw
     return np.frombuffer(values, dtype=_F64), np.frombuffer(status, dtype=np.uint8)
+
+
+def _native_instruction_facts() -> list[tuple[str, str, bool, bool, bool | None]]:
+    """Every instruction of the ISA once: (slot, mnemonic, whether Rust runs
+    it, whether it has a fault predicate for the check phase, whether it
+    writes (``True``) or reads (``False``) an XMEM row, else ``None``).
+    Test-only."""
+    facts: list[tuple[str, str, bool, bool, bool | None]] = _extension().instruction_facts()
+    return facts
+
+
+def _native_constants() -> dict[str, Any]:
+    """The emulator constants Rust holds by hand, by their Python names. Test-only."""
+    constants: dict[str, Any] = _extension().emulator_constants()
+    return constants
 
 
 def _native_activation(

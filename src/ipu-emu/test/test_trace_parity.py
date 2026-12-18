@@ -13,7 +13,7 @@ from parity_replay import Case, HostCall, python_model
 from trace_parity import counts, trace_difference
 
 from ipu_as.lark_tree import assemble
-from ipu_emu.reference import ReferenceModel, RunResult
+from ipu_emu.reference import NotYetPortedError, ReferenceModel, RunResult
 from ipu_isa.formats import ElementFormat
 
 LOOP = "SET LR2 CR6 ;;\nloop:\nINC LR0 1 ;;\nBLT.S LR0 LR2 loop ; BREAK ;;\nHALT ;;"
@@ -74,3 +74,29 @@ def test_a_program_neither_backend_traces_is_not_compared():
     after = counts()
     assert after["not compared"] == before["not compared"] + 1
     assert after["compared"] == before["compared"]
+
+
+#: A LOAD-slot program: Rust runs it, but not its alias profile.
+LOADS = "LD.MULT R0 LR0 CR3 ;;\nLD.MASK LR0 CR3 ;;\nHALT ;;"
+
+
+def test_a_program_whose_profile_rust_has_not_ported_is_traced_with_no_profile():
+    before = counts()
+    assert trace_difference(_case(LOADS)) is None
+    after = counts()
+    assert after["profiles not ported"] == before["profiles not ported"] + 1
+    assert after["compared"] == before["compared"] + 1
+
+
+def test_a_record_difference_is_found_with_no_profile():
+    class _ShiftedUnprofiled(_Shifted):
+        """Refuses the alias profile as the Rust backend does for LOAD."""
+
+        def attach_alias_profile(self, profile: Any) -> None:
+            raise NotYetPortedError("the alias profile of load LD.MULT")
+
+    difference = trace_difference(
+        _case(LOADS), lambda fmt: _ShiftedUnprofiled(fmt, backend="python")
+    )
+    assert difference is not None
+    assert difference.startswith("trace line 1:")

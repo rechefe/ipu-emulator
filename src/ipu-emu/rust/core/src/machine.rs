@@ -1,8 +1,12 @@
 //! The machine state the slot handlers act on.
 
+use std::sync::LazyLock;
+
 use crate::isa::{
-    CR_COUNT, CR_READ_ONLY, DEFAULT_DS, LCR_HALF_CODES, LR_COUNT, LcrHalf, REGISTER_BANKS,
+    CR_COUNT, CR_READ_ONLY, DEFAULT_DS, LANES, LCR_HALF_CODES, LR_COUNT, LcrHalf, REGISTER_BANKS,
+    XMEM_BYTES,
 };
+use crate::xmem::XMem;
 
 /// The CR half the default DS is kept in at reset: `CR15.L`
 /// (`ipu_emu.ipu_config.DEFAULT_DS_CR`, `DEFAULT_DS_HIGH`; an emulator
@@ -17,6 +21,59 @@ pub const DEFAULT_DS_HIGH: bool = false;
 /// fill below: `test_rust_scalar_slots` compares every R_MASK register with
 /// Python's after load and reset.
 const MASK_BANK: &str = "r_mask";
+
+/// The XMEM rows an NX8 program may address: the first 2 MB
+/// (`ipu_emu.geometry.EIGHT_BIT_ROWS`; an emulator limit, not an ISA fact:
+/// `test_rust_load_slot` compares the two).
+pub const EIGHT_BIT_ROWS: u64 = 16384;
+
+/// The suffix of the bank that holds a vector register in FP32 mode
+/// (`ipu_emu.geometry.WIDE_REGISTERS`; `test_rust_load_slot` compares the
+/// two).
+pub const WIDE_SUFFIX: &str = "_wide_debug";
+
+/// A bank's `REGISTER_BANKS` index, and its FP32 counterpart's (the bank
+/// itself when it has none).
+#[derive(Clone, Copy, Debug)]
+pub struct BankPair {
+    pub narrow: usize,
+    pub wide: usize,
+}
+
+fn bank_pair(name: &str) -> BankPair {
+    let narrow = RegFile::bank(name).unwrap_or_else(|| panic!("no register bank {name}"));
+    let wide = RegFile::bank(&format!("{name}{WIDE_SUFFIX}")).unwrap_or(narrow);
+    BankPair { narrow, wide }
+}
+
+/// The banks the LOAD slot writes (`ipu_emu.geometry.vector_registers`).
+pub static RA: LazyLock<BankPair> = LazyLock::new(|| bank_pair("r"));
+pub static R_CYCLIC: LazyLock<BankPair> = LazyLock::new(|| bank_pair("r_cyclic"));
+pub static R_META: LazyLock<BankPair> = LazyLock::new(|| bank_pair("r_meta"));
+pub static R_CYCLIC_META: LazyLock<BankPair> = LazyLock::new(|| bank_pair("r_cyclic_meta"));
+pub static R_MASK: LazyLock<BankPair> = LazyLock::new(|| bank_pair(MASK_BANK));
+
+/// An XMEM event a program caused, for the host's observers
+/// (`ReferenceModel.observe_xmem_reads`, `observe_xmem_accesses`), in the
+/// order Python reports them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum XmemEvent {
+    /// An op that addresses a row issued (`ipu_emu.xmem_access`), in word
+    /// number `word` (`Model::words_begun` counting it).
+    Access {
+        word: u64,
+        pc: u32,
+        mnemonic: &'static str,
+        write: bool,
+        cr: u32,
+        base: u32,
+        lr: u32,
+        offset: u32,
+        storage_row: Option<u32>,
+    },
+    /// `size` bytes read from `address`.
+    Read { address: u64, size: u64 },
+}
 
 /// Why the program stopped.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -105,6 +162,16 @@ impl RegFile {
         })
     }
 
+    /// Bytes `[start, end)` of vector bank `bank`; `None` outside it.
+    pub fn read_bytes(&self, bank: usize, start: usize, end: usize) -> Option<&[u8]> {
+        self.vectors.get(bank)?.get(start..end)
+    }
+
+    /// Bank `bank`'s bytes (empty for a scalar bank).
+    pub fn vector_mut(&mut self, bank: usize) -> &mut [u8] {
+        &mut self.vectors[bank]
+    }
+
     /// Write `data` at byte `offset` of bank `bank` (a scalar bank's
     /// registers are little-endian words). Whether it fit.
     pub fn write_bytes(&mut self, bank: usize, offset: usize, data: &[u8]) -> bool {
@@ -134,7 +201,7 @@ impl RegFile {
 }
 
 /// One IPU: what its handlers read and write.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct Ipu {
     /// The program counter.
     pub pc: u32,
@@ -149,6 +216,37 @@ pub struct Ipu {
     pub lr_written: u32,
     /// Set by a BREAK slot that fires.
     pub broke: bool,
+    /// XMEM: its bytes and metadata.
+    pub xmem: XMem,
+    /// Bytes of one element: 1 (NX8) or 4 (FP32).
+    pub element_bytes: usize,
+    /// The bound table set (`ReferenceModel.bind_tables`), by table ID:
+    /// (first row, rows); `None` when none is bound.
+    pub tables: Option<Vec<Option<(u32, u32)>>>,
+    /// The vector ranges this word wrote: (bank, start, end).
+    pub vector_writes: Vec<(usize, usize, usize)>,
+    /// The XMEM events not yet taken; `None` while no host observes them.
+    pub events: Option<Vec<XmemEvent>>,
+}
+
+impl Default for Ipu {
+    /// An IPU at reset, in NX8 mode, with XMEM zero and no table set bound.
+    fn default() -> Self {
+        Ipu {
+            pc: 0,
+            halt: None,
+            regs: RegFile::default(),
+            snapshot_lr: [0; LR_COUNT],
+            snapshot_cr: [0; CR_COUNT],
+            lr_written: 0,
+            broke: false,
+            xmem: XMem::default(),
+            element_bytes: 1,
+            tables: None,
+            vector_writes: Vec::new(),
+            events: None,
+        }
+    }
 }
 
 impl Ipu {
@@ -158,6 +256,101 @@ impl Ipu {
         self.snapshot_cr = self.regs.cr;
         self.lr_written = 0;
         self.broke = false;
+        self.vector_writes.clear();
+    }
+
+    /// Put the LRs back to their cycle-start values (the check phase's undo).
+    pub fn undo_lr_writes(&mut self) {
+        self.regs.lr = self.snapshot_lr;
+        self.lr_written = 0;
+    }
+
+    /// CR `index` at cycle start.
+    pub fn snapshot_cr(&self, index: u32) -> u32 {
+        self.snapshot_cr[index as usize]
+    }
+
+    /// Whether the model runs in FP32 mode (`ipu_emu.geometry.fp32_mode`).
+    pub fn wide(&self) -> bool {
+        self.element_bytes != 1
+    }
+
+    /// `pair`'s bank in the active element width.
+    pub fn bank(&self, pair: BankPair) -> usize {
+        if self.wide() { pair.wide } else { pair.narrow }
+    }
+
+    /// Bytes of one XMEM row in the active format.
+    pub fn row_bytes(&self) -> usize {
+        LANES * self.element_bytes
+    }
+
+    /// Whether `row` is no XMEM row of the active mode
+    /// (`ipu_emu.geometry.xmem_row_fault`).
+    pub fn row_faults(&self, row: u64) -> bool {
+        if !self.wide() && row >= EIGHT_BIT_ROWS {
+            return true;
+        }
+        row * self.row_bytes() as u64 >= XMEM_BYTES
+    }
+
+    /// The bound table `table`'s (first row, rows), if it is bound.
+    fn table(&self, table: u32) -> Option<(u32, u32)> {
+        let tables = self.tables.as_ref()?;
+        tables.get(table as usize).copied().flatten()
+    }
+
+    /// The first row of the bound table `table`, when a set is bound and
+    /// names it (`XmemAccess.storage_row`).
+    pub fn storage_row(&self, table: u32) -> Option<u32> {
+        self.table(table).map(|(first, _)| first)
+    }
+
+    /// The row `table` and `offset` name: `table + offset` with no table set
+    /// bound, else the table's first row plus `offset`; `None` when that is
+    /// no legal row (fault F-6, `ipu_emu.geometry.table_row_check`).
+    pub fn table_row(&self, table: u32, offset: u32) -> Option<u64> {
+        let row = if self.tables.is_none() {
+            u64::from(table) + u64::from(offset)
+        } else {
+            let (first, rows) = self.table(table)?;
+            if offset >= rows {
+                return None;
+            }
+            u64::from(first) + u64::from(offset)
+        };
+        (!self.row_faults(row)).then_some(row)
+    }
+
+    /// Read `size` bytes of XMEM row `row` into bank `bank` from byte
+    /// `start`, as a program reads (an observed read).
+    pub fn load_row(&mut self, row: u64, size: usize, bank: usize, start: usize) {
+        let address = row * self.row_bytes() as u64;
+        let dest = &mut self.regs.vector_mut(bank)[start..start + size];
+        self.xmem.read_into(address as usize, dest);
+        self.vector_writes.push((bank, start, start + size));
+        if let Some(events) = &mut self.events {
+            events.push(XmemEvent::Read {
+                address,
+                size: size as u64,
+            });
+        }
+    }
+
+    /// The metadata word a load copies beside row `row`: the side store's in
+    /// NX8 mode, 0 in FP32 mode. Python reports no read of it to the host.
+    pub fn row_metadata(&self, row: u64) -> u16 {
+        if self.wide() {
+            0
+        } else {
+            self.xmem.metadata(row as usize * self.row_bytes())
+        }
+    }
+
+    /// Write `data` at byte `start` of vector bank `bank` (a slot's write).
+    pub fn write_vector(&mut self, bank: usize, start: usize, data: &[u8]) {
+        self.regs.vector_mut(bank)[start..start + data.len()].copy_from_slice(data);
+        self.vector_writes.push((bank, start, start + data.len()));
     }
 
     /// LR `index` at cycle start.

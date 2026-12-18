@@ -280,7 +280,8 @@ class ReferenceModel:
         """The *size* bytes of XMEM from byte *address*.
 
         Raises:
-            ConfigurationError: The range is outside XMEM.
+            ConfigurationError: *address* or *size* is not an int, or the
+                range is outside XMEM.
         """
         return self._model.read_xmem(address, size)
 
@@ -292,8 +293,8 @@ class ReferenceModel:
             data: The bytes.
 
         Raises:
-            ConfigurationError: The model is running or faulted, or the range
-                is outside XMEM.
+            ConfigurationError: The model is running or faulted, *address* is
+                not an int, or the range is outside XMEM.
         """
         self._model.write_xmem(address, data)
 
@@ -308,7 +309,8 @@ class ReferenceModel:
             The word; 0 when it was never written.
 
         Raises:
-            ConfigurationError: *address* is outside XMEM or not unit-aligned.
+            ConfigurationError: *address* is not an int, is outside XMEM or is
+                not unit-aligned.
         """
         return self._model.read_xmem_metadata(address)
 
@@ -322,7 +324,8 @@ class ReferenceModel:
 
         Raises:
             ConfigurationError: The model is running or faulted; *address* is
-                outside XMEM or not unit-aligned; *word* is not 16-bit unsigned.
+                not an int, outside XMEM or not unit-aligned; *word* is not
+                16-bit unsigned.
         """
         self._model.write_xmem_metadata(address, word)
 
@@ -333,6 +336,18 @@ class ReferenceModel:
         Inspector) takes them from here. Host accesses (:meth:`read_xmem`,
         :meth:`write_xmem`) are not reported. Returns a function that stops
         the reports.
+
+        When the callback is called differs by backend. On the Python
+        backend it is called during the step or run, as the word runs. On
+        the Rust backend the events are kept and the callback is called when
+        the ``step``, ``run`` or ``debug_run`` returns (a long run delivers
+        them after each chunk of words, then goes on; a debug run at each
+        stop, before its callback): the model has already run on, so state
+        read inside the callback is the state then, not the word's. If a
+        callback raises, the error propagates from that call, the model has
+        already advanced, and the events not yet delivered are dropped. If
+        the call itself raised, that error is the one raised, a callback's
+        error kept as its context.
         """
         return self._model.observe_xmem_reads(callback)
 
@@ -349,11 +364,26 @@ class ReferenceModel:
         """Report every XMEM row the program reads or writes (2.1.0), with the
         registers that addressed it: ``callback(access)`` with an
         :class:`~ipu_emu.xmem_access.XmemAccess` (the base CR and the offset
-        LR, their numbers and values), as each op issues, so an access that
-        faults F-6 is reported too. Unlike :meth:`observe_xmem_reads`, it
+        LR, their numbers and values), as each op issues. A word that faults
+        (F-6 for a row outside XMEM or its table included) issues no op, so
+        its accesses are not reported. Unlike :meth:`observe_xmem_reads`, it
         names the table an access belongs to (its base CR) and the row within
-        it (the offset). Host accesses are not reported. Returns a function
-        that stops the reports.
+        it (the offset). Host accesses are not reported. ``access.cycle``
+        counts the words begun since the callback was attached, from 0; a
+        callback attached by another callback sees only later words. Returns
+        a function that stops the reports.
+
+        When the callback is called differs by backend. On the Python
+        backend it is called during the step or run, as the word runs. On
+        the Rust backend the events are kept and the callback is called when
+        the ``step``, ``run`` or ``debug_run`` returns (a long run delivers
+        them after each chunk of words, then goes on; a debug run at each
+        stop, before its callback): the model has already run on, so state
+        read inside the callback is the state then, not the word's. If a
+        callback raises, the error propagates from that call, the model has
+        already advanced, and the events not yet delivered are dropped. If
+        the call itself raised, that error is the one raised, a callback's
+        error kept as its context.
         """
         return self._model.observe_xmem_accesses(callback)
 
@@ -377,8 +407,9 @@ class ReferenceModel:
                 copied.
 
         Raises:
-            ConfigurationError: The model is running or faulted, an ID is not
-                0-15, a table has no rows or reaches outside XMEM.
+            ConfigurationError: The model is running or faulted, an ID, first
+                row or row count is not an int, an ID is not 0-15, a table has
+                no rows or reaches outside XMEM.
         """
         self._model.bind_tables(tables)
 

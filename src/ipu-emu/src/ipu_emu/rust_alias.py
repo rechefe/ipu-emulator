@@ -107,8 +107,12 @@ def _replayed(op: IssuedOp) -> bool:
     )
 
 
-#: A native record: (cycle, pc_before, pc_after, ops, reg_writes, outcome, fault).
-NativeRecord = tuple[int, int, int, list[Any], list[tuple[str, int, int]], str, Any]
+#: A native record: (cycle, pc_before, pc_after, ops, reg_writes, outcome,
+#: fault); a register write is (bank, index, value, None) of a scalar
+#: register, (bank, offset, None, data) of a vector one.
+NativeRecord = tuple[
+    int, int, int, list[Any], list[tuple[str, int, int | None, bytes | None]], str, Any
+]
 
 
 class NativeReads(Protocol):
@@ -294,8 +298,8 @@ class RustAliasProfiler:
         # slots write no other register, so the live file the slots after LR
         # read is the snapshot with these writes. Anything else would break
         # that ordering: refuse it rather than replay it wrong.
-        for bank, index, value in writes:
-            if bank == "lr" and index in written:
+        for bank, index, value, _ in writes:
+            if bank == "lr" and index in written and value is not None:
                 live.lr[index] = value
             elif bank in ("lr", "cr"):
                 raise NotYetPortedError(f"the alias profile of a write to {bank}{index} at {pc}")

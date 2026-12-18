@@ -14,7 +14,10 @@ truth and no opcode is ever written by hand in Rust.
   one the handler ignores). A handler whose names differ, or that names no
   instruction of its slot, is a :class:`HandlerError`: the build fails. An
   instruction with no handler is not yet ported; the Rust model refuses a
-  program that uses one.
+  program that uses one. An instruction that can fault on register values
+  has a predicate beside its handler, ``check_<name>(ipu, <operands>)``
+  returning the fault's ID or ``None`` (``ipu_emu.cycle``'s check phase),
+  under the same naming rule.
 """
 
 from __future__ import annotations
@@ -29,10 +32,11 @@ from ipu_isa.codec.word import FieldSpec, word_bytes, word_layout
 from ipu_isa.constants import CR_READ_ONLY_INITIAL_VALUES
 from ipu_isa.cr_halves import DEFAULT_DS, lcr_half_code
 from ipu_isa.faults import ArithmeticEvent, FaultId, reserved_operand_codes
-from ipu_isa.geometry import INST_MEM_WORDS
+from ipu_isa.formats import NX8_METADATA_BITS
+from ipu_isa.geometry import INST_MEM_WORDS, LANES, XMEM_BYTES
 from ipu_isa.incr_mod_pow2_k import LR_MOD_POW2_K_MIN
 from ipu_isa.operand_types import LCR_HALF_NAMES, OperandKind, OperandType
-from ipu_isa.registers import REGISTER_DEFINITIONS, lrd_pair
+from ipu_isa.registers import REGISTER_DEFINITIONS, get_mult_stage_map, lrd_pair
 from ipu_isa.slots import Slot
 from ipu_isa.tags import Tag
 from ipu_isa.timing import SLOT_EXECUTION_ORDER, View
@@ -40,6 +44,7 @@ from ipu_isa.view import Instruction, Isa, isa
 
 __all__ = [
     "HandlerError",
+    "check_fn",
     "generate_rust_tables",
     "parse_handlers",
     "render_dispatch",
@@ -340,6 +345,8 @@ def _machine() -> str:
             codes.append(f"LcrHalf::CrHalf {{ index: {operand.index}, high: {high} }}")
     pairs = ", ".join(f"({lo}, {hi})" for lo, hi in (lrd_pair(n) for n in range(lr_count // 2)))
     events = ", ".join(f'"{event.value}"' for event in ArithmeticEvent)
+    stage = get_mult_stage_map()
+    stage_index = ", ".join(str(index) for _, index in stage)
     return (
         "/// One register bank (`ipu_isa.registers.REGISTER_DEFINITIONS`).\n"
         "#[derive(Debug)]\n"
@@ -375,7 +382,15 @@ def _machine() -> str:
         f"pub static LRD_PAIRS: [(usize, usize); {lr_count // 2}] = [{pairs}];\n\n"
         "/// The arithmetic events (`ipu_isa.faults.ArithmeticEvent`); bit `n` of a\n"
         "/// flag mask is event `n`.\n"
-        f"pub static ARITH_EVENTS: [&str; {len(ArithmeticEvent)}] = [{events}];\n"
+        f"pub static ARITH_EVENTS: [&str; {len(ArithmeticEvent)}] = [{events}];\n\n"
+        "/// Elements of one XMEM row (`ipu_isa.geometry.LANES`).\n"
+        f"pub const LANES: usize = {LANES};\n"
+        "/// Bytes of XMEM, in every element format (`ipu_isa.geometry.XMEM_BYTES`).\n"
+        f"pub const XMEM_BYTES: u64 = {XMEM_BYTES};\n"
+        "/// Bytes of an NX8 row's metadata word (`ipu_isa.formats.NX8_METADATA_BITS`).\n"
+        f"pub const METADATA_WORD_BYTES: usize = {NX8_METADATA_BITS // 8};\n"
+        "/// Each `MultStageReg` code's register in its bank (`get_mult_stage_map`).\n"
+        f"pub static MULT_STAGE_INDEX: [usize; {len(stage)}] = [{stage_index}];\n"
     )
 
 
@@ -413,11 +428,12 @@ def render_isa_tables(view: Isa | None = None) -> str:
     )
 
 
-_HANDLER = re.compile(r"\bfn\s+(execute_\w+)\s*(?:<[^>]*>)?\s*\(([^)]*)\)", re.MULTILINE)
+_HANDLER = re.compile(r"\bfn\s+((?:execute|check)_\w+)\s*(?:<[^>]*>)?\s*\(([^)]*)\)", re.MULTILINE)
 
 
 def parse_handlers(source: str) -> dict[str, tuple[str, ...]]:
-    """The ``execute_*`` functions of a slot module and their parameter names.
+    """The ``execute_*`` and ``check_*`` functions of a slot module and their
+    parameter names.
 
     Args:
         source: A ``slots/<module>.rs`` file's text.
@@ -450,32 +466,54 @@ def _check_handler(module: str, name: str, params: Sequence[str], instruction: I
         )
 
 
+#: The registers a ported instruction of another slot may read forwarded, by
+#: the slot that writes them. That slot runs first and writes them in place,
+#: so a later slot's read of the live register is the forwarded value (the
+#: LOAD slot's LR offsets, #347).
+_FORWARDED_READS = {"lr": Slot.LR}
+
+
 def _check_reads(instruction: Instruction) -> None:
-    """The Rust model resolves every read from the word's start: a ported
-    instruction whose read sees another view fails the build until Rust
-    supports it."""
+    """The Rust model resolves a read from the word's start, or another
+    slot's forwarded LR read from the live LRs: a ported instruction whose read sees another
+    view fails the build until Rust supports it."""
     for access in instruction.reads():
-        if access.view is not View.CYCLE_START:
-            raise HandlerError(
-                f"{instruction.slot.value}/{instruction.mnemonic} reads {access.register} "
-                f"as {access.view}; the Rust model reads only cycle_start views"
-            )
+        if access.view is View.CYCLE_START:
+            continue
+        writer = _FORWARDED_READS.get(access.register)
+        if access.view is View.FORWARDED and writer not in (None, instruction.slot):
+            continue
+        raise HandlerError(
+            f"{instruction.slot.value}/{instruction.mnemonic} reads {access.register} "
+            f"as {access.view}; the Rust model reads only cycle_start views, "
+            "and forwarded LRs outside the LR slot"
+        )
+
+
+def check_fn(instruction: Instruction) -> str:
+    """The name of ``instruction``'s fault predicate (``ipu_emu.ipu``'s rule)."""
+    return instruction.execute_fn.replace("execute_", "check_", 1)
 
 
 def _ported(
     view: Isa, handlers: Mapping[str, Mapping[str, tuple[str, ...]]]
-) -> list[tuple[Instruction, str]]:
-    """(instruction, module) of every instruction with a handler; checks them all."""
+) -> list[tuple[Instruction, str, bool]]:
+    """(instruction, module, has a predicate) of every instruction with a
+    handler; checks them all."""
     ported = []
     for slot in view.spec_slot_order:
         module = rust_module(slot)
         found = dict(handlers.get(module, {}))
         for instruction in view.instructions(slot):
             params = found.pop(instruction.execute_fn, None)
-            if params is not None:
-                _check_handler(module, instruction.execute_fn, params, instruction)
-                _check_reads(instruction)
-                ported.append((instruction, module))
+            if params is None:
+                continue
+            _check_handler(module, instruction.execute_fn, params, instruction)
+            _check_reads(instruction)
+            check = found.pop(check_fn(instruction), None)
+            if check is not None:
+                _check_handler(module, check_fn(instruction), check, instruction)
+            ported.append((instruction, module, check is not None))
         if found:
             names = ", ".join(sorted(found))
             raise HandlerError(f"slots/{module}.rs: {names} names no {slot.value} instruction")
@@ -502,13 +540,19 @@ def render_dispatch(view: Isa | None, handlers: Mapping[str, str]) -> str:
     view = isa() if view is None else view
     ported = _ported(view, {module: parse_handlers(text) for module, text in handlers.items()})
     arms = []
-    for instruction, module in ported:
+    check_arms = []
+    for instruction, module, has_check in ported:
         args = "".join(f", op.operands[{k}]" for k in range(len(instruction.operands)))
-        arms.append(
-            f"        (Slot::{_pascal(instruction.slot.value)}, {instruction.opcode}) => "
-            f"slots::{module}::{instruction.execute_fn}(ipu{args}),\n"
-        )
-    pattern = " | ".join(f"(Slot::{_pascal(i.slot.value)}, {i.opcode})" for i, _ in ported)
+        key = f"(Slot::{_pascal(instruction.slot.value)}, {instruction.opcode})"
+        arms.append(f"        {key} => slots::{module}::{instruction.execute_fn}(ipu{args}),\n")
+        if has_check:
+            check_arms.append(
+                f"        {key} => slots::{module}::{check_fn(instruction)}(ipu{args}),\n"
+            )
+    pattern = " | ".join(f"(Slot::{_pascal(i.slot.value)}, {i.opcode})" for i, _, _ in ported)
+    checked = " | ".join(
+        f"(Slot::{_pascal(i.slot.value)}, {i.opcode})" for i, _, has in ported if has
+    )
     return (
         f"{_HEADER}\n"
         "//! Which instructions the Rust emulator runs, and the call of each handler.\n\n"
@@ -526,6 +570,18 @@ def render_dispatch(view: Isa | None, handlers: Mapping[str, str]) -> str:
         f"{''.join(arms)}"
         '        _ => unreachable!("{} {} is not ported", op.instruction.slot.name(), '
         "op.instruction.mnemonic),\n"
+        "    }\n"
+        "}\n\n"
+        "/// Whether `instruction` has a fault predicate (`check`).\n"
+        "pub fn has_check(instruction: &InstructionSpec) -> bool {\n"
+        f"    matches!((instruction.slot, instruction.opcode), {checked or '(_, _) if false'})\n"
+        "}\n\n"
+        "/// The fault (F-n's n) `op`'s predicate finds, if it has one\n"
+        "/// (`ipu_emu.cycle`'s check phase); `None` for an op without one.\n"
+        "pub fn check(ipu: &Ipu, op: &DecodedOp) -> Option<u8> {\n"
+        "    match (op.instruction.slot, op.instruction.opcode) {\n"
+        f"{''.join(check_arms)}"
+        "        _ => None,\n"
         "    }\n"
         "}\n"
     )

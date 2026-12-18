@@ -340,6 +340,16 @@ def test_a_program_run_twice_counts_once():
     assert (session.summary()["runs"], session.summary()["programs"]) == (2, 1)
 
 
+def test_a_test_that_patches_is_not_replayed_nor_judged():
+    session = ReplaySession(rust=_buggy(_WrongPc))
+    session.start("test_x", patched=True)
+    run("NOP ;;\nHALT ;;")
+    assert session.finish() == []
+    summary = session.summary()
+    assert (summary["runs"], summary["programs"]) == (1, 0)
+    assert summary["unreplayable"] == {parity_session.PATCHED: 1}
+
+
 def test_a_state_never_run_is_not_replayed():
     session = ReplaySession()
     with session.recording("test_x"):
@@ -476,3 +486,24 @@ def test_a_test_skipped_in_setup_leaves_no_recording_behind(pytester):
     result = pytester.runpytest_inprocess("-p", "replay_plugin", "-p", "no:cacheprovider")
     result.assert_outcomes(passed=1, skipped=1)
     assert parity_session._recording is outer
+
+
+def test_a_test_using_monkeypatch_is_not_replayed(pytester):
+    pytester.makepyfile(replay_plugin=Path(conftest.__file__).read_text())
+    pytester.makepyfile(
+        test_inner="""
+        from emu_support import run
+
+        def test_patches(monkeypatch):
+            run("HALT ;;", prototyping=False)
+
+        def test_plain():
+            run("NOP ;;\\nHALT ;;", prototyping=False)
+        """
+    )
+    pytester.syspathinsert()
+    result = pytester.runpytest_inprocess("-p", "replay_plugin", "-p", "no:cacheprovider")
+    result.assert_outcomes(passed=2)
+    if not conftest.build_enabled():
+        result.stdout.fnmatch_lines(["*ported: 1/1 programs ran at parity (2 runs*"])
+        result.stdout.fnmatch_lines([f"*1  {parity_session.PATCHED}"])

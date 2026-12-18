@@ -33,7 +33,7 @@ SUMMARY_FILE = "parity_replay.json"
 @pytest.hookimpl(tryfirst=True)
 def pytest_runtest_setup(item: pytest.Item) -> None:
     if _SESSION is not None:
-        _SESSION.start(item.nodeid)
+        _SESSION.start(item.nodeid, patched="monkeypatch" in getattr(item, "fixturenames", ()))
 
 
 @pytest.hookimpl(wrapper=True)

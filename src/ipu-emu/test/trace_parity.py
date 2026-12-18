@@ -9,7 +9,10 @@ files (trace.v1: the header line, then one record per line) must be the same
 bytes, and the two runs must return the same result. Each run has an
 :class:`~ipu_emu.reference.AliasProfile` attached, and the two reports
 (``to_dict()``) must be equal. A difference turns the verdict into
-``failed``, which fails the test that ran the program. A program neither
+``failed``, which fails the test that ran the program. A program whose alias
+profile the Rust backend has not ported (a LOAD-slot instruction, #347) is
+traced again on both backends with no profile attached: its traces and
+results are compared, its profile is not (counted apart). A program neither
 backend wrote a trace of (both raised the same error first) counts as not
 compared, and the session fails when fewer programs than
 ``--trace-parity-minimum`` were compared.
@@ -43,25 +46,36 @@ _JUDGED = ("passed", "partial")
 
 #: How many programs' traces and profiles were compared, how many differed,
 #: and how many wrote no trace on either backend (not compared).
-_COUNTS = {"compared": 0, "differed": 0, "profiles differed": 0, "not compared": 0}
+_COUNTS = {
+    "compared": 0,
+    "differed": 0,
+    "profiles differed": 0,
+    "profiles not ported": 0,
+    "not compared": 0,
+}
+
+#: The start of the error the Rust backend raises for a program whose alias
+#: profile it has not ported.
+_PROFILE_NOT_PORTED = "not yet ported to the Rust backend: the alias profile of "
 
 
 def counts() -> dict[str, int]:
     """The session's counts so far: compared, differed, profiles differed,
-    not compared."""
+    profiles not ported, not compared."""
     return dict(_COUNTS)
 
 
 def _traced_run(
-    model: ReferenceModel, case: Case, path: Path, profile: AliasProfile
+    model: ReferenceModel, case: Case, path: Path, profile: AliasProfile | None
 ) -> tuple[str, Any]:
     """Set *case* up on *model* and run it with a trace to *path* and
-    *profile* attached; the run's result, or the type and message of the
-    emulator error it raised."""
+    *profile* attached (if any); the run's result, or the type and message of
+    the emulator error it raised."""
     try:
         for call in case.inputs:
             call(model)
-        model.attach_alias_profile(profile)
+        if profile is not None:
+            model.attach_alias_profile(profile)
         model.load_program(list(case.words))
         if case.start_pc:
             model.write_pc(case.start_pc)
@@ -75,13 +89,11 @@ def trace_difference(case: Case, rust: ModelFactory = rust_model) -> str | None:
     """Where the backends' traces or alias profiles of *case* differ: the
     first differing line (or the run results, or the report's first differing
     entry); ``None`` when the traces are the same bytes and the reports equal."""
-    with tempfile.TemporaryDirectory() as tmp:
-        runs = {}
-        for name, factory in (("python", python_model), ("rust", rust)):
-            path = Path(tmp, f"{name}.jsonl")
-            profile = AliasProfile(metadata={"case": "parity"})
-            result = _traced_run(factory(case.fmt), case, path, profile)
-            runs[name] = (result, path.read_bytes() if path.exists() else b"", profile.to_dict())
+    runs = _traced_runs(case, rust, profiled=True)
+    rust_result = runs["rust"][0]
+    if rust_result[0] == "NotYetPortedError" and rust_result[1].startswith(_PROFILE_NOT_PORTED):
+        _COUNTS["profiles not ported"] += 1
+        runs = _traced_runs(case, rust, profiled=False)
     (python_result, python, expected_report) = runs["python"]
     (rust_result, traced, report) = runs["rust"]
     if rust_result == python_result and not python and not traced:
@@ -100,6 +112,22 @@ def trace_difference(case: Case, rust: ModelFactory = rust_model) -> str | None:
         if a != b:
             return f"trace line {line}: python {a[:300]!r}, rust {b[:300]!r}"
     return f"trace: python has {len(expected)} lines, rust {len(got)}"
+
+
+def _traced_runs(
+    case: Case, rust: ModelFactory, *, profiled: bool
+) -> dict[str, tuple[tuple[str, Any], bytes, Any]]:
+    """*case* traced on each backend (profiled, or with no profile): its
+    result, its trace's bytes and its alias report (``None`` unprofiled)."""
+    runs = {}
+    with tempfile.TemporaryDirectory() as tmp:
+        for name, factory in (("python", python_model), ("rust", rust)):
+            path = Path(tmp, f"{name}.jsonl")
+            profile = AliasProfile(metadata={"case": "parity"}) if profiled else None
+            result = _traced_run(factory(case.fmt), case, path, profile)
+            report = None if profile is None else profile.to_dict()
+            runs[name] = (result, path.read_bytes() if path.exists() else b"", report)
+    return runs
 
 
 def report_difference(expected: Any, got: Any, where: str = "report") -> str:
@@ -152,6 +180,7 @@ def pytest_terminal_summary(terminalreporter: Any) -> None:
         f"traces and alias profiles compared: {_COUNTS['compared']} programs, "
         f"{_COUNTS['differed']} differed (trace.v1, byte for byte), "
         f"{_COUNTS['profiles differed']} of them in the alias profile; "
+        f"{_COUNTS['profiles not ported']} traced with no profile (not ported to Rust); "
         f"{_COUNTS['not compared']} wrote no trace (not compared)"
     )
     minimum = terminalreporter.config.getoption("--trace-parity-minimum")
