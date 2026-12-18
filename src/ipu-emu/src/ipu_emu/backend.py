@@ -2,7 +2,7 @@
 (planning/rust-port, D12).
 
 Two backends implement the reference-model API: ``python`` (this package's
-emulator, the oracle and the default) and ``rust`` (``ipu_emu._native``, built
+emulator, the reference and the default) and ``rust`` (``ipu_emu._native``, built
 from ``src/ipu-emu/rust``). The first of these that is set picks one:
 
 1. ``ReferenceModel(backend=...)``;

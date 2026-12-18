@@ -30,6 +30,15 @@ pub struct FaultInfo {
     pub pc: u32,
 }
 
+/// A scalar register write: register `index` of bank `bank` holds `value` at
+/// the end of the word (`ipu_emu.commit.RegWrite`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RegWrite {
+    pub bank: &'static str,
+    pub index: u32,
+    pub value: u32,
+}
+
 /// One word, as the commit record schema describes it.
 #[derive(Clone, Debug)]
 pub struct CommitRecord {
@@ -39,6 +48,8 @@ pub struct CommitRecord {
     pub pc_after: u32,
     /// The word's non-NOP ops, in issue order.
     pub slots: Vec<DecodedOp>,
+    /// The registers the word wrote, by bank name then index.
+    pub reg_writes: Vec<RegWrite>,
     pub outcome: Outcome,
     pub fault: Option<FaultInfo>,
 }

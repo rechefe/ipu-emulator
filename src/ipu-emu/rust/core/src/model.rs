@@ -2,9 +2,9 @@
 //! records around the machine (`ipu_emu.reference.ReferenceModel`).
 
 use crate::dispatch;
-use crate::isa::{INST_MEM_WORDS, Slot, WORD_BYTES, fault};
-use crate::machine::{Halt, Ipu};
-use crate::record::{CommitRecord, Discard, FaultInfo, Outcome, RecordSink};
+use crate::isa::{ARITH_EVENTS, INST_MEM_WORDS, LR_COUNT, Slot, WORD_BYTES, fault};
+use crate::machine::{Halt, Ipu, RegFile, RegValue};
+use crate::record::{CommitRecord, Discard, FaultInfo, Outcome, RecordSink, RegWrite};
 use crate::word::{DecodedOp, DecodedWord, decode_word, idle_word};
 
 /// Whether the model runs, stopped normally, or stopped on a fault.
@@ -63,14 +63,55 @@ pub enum LoadError {
     NotPorted(NotPorted),
 }
 
+/// Fault IDs a `Faults` bit holds: F-0 to F-15.
+const FAULT_IDS: u8 = u16::BITS as u8;
+
+/// Fails for a fault ID no `Faults` bit holds (`_native` takes any `u8`).
+fn check_fault_id(id: u8) -> Result<(), String> {
+    if id < FAULT_IDS {
+        Ok(())
+    } else {
+        Err(format!("F-{id} is no fault"))
+    }
+}
+
+/// The faults whose behaviour when disabled is not decided (OQ-2): their
+/// enable bits cannot be cleared (`ipu_emu.fault_control.UNDECIDED`). Written
+/// by hand, with its message: `test_rust_scalar_slots`'s
+/// `test_fault_enables_are_set_or_refused_identically` clears every fault
+/// on both backends and requires the same result or message.
+const UNDECIDED: [u8; 5] = [fault::F2, fault::F3, fault::F4, fault::F5, fault::F6];
+
+/// The fault control registers (`ipu_emu.fault_control.FaultControl`): an
+/// enable bit and a sticky flag per fault, bit `n` for F-n. The default is
+/// the reset value: every fault enabled, no flag set (IPU-FLT-6).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Faults {
+    disabled: u16,
+    sticky: u16,
+}
+
+impl Faults {
+    fn enabled(&self, id: u8) -> bool {
+        self.disabled & (1 << id) == 0
+    }
+}
+
 /// One IPU as the RTL verification sees it.
 pub struct Model {
     ipu: Ipu,
     program: Vec<DecodedWord>,
+    /// The words loaded into IMEM, as the program file holds them; `None` for
+    /// an entry no program wrote. A shorter program leaves the rest in place.
+    imem: Vec<Option<[u8; WORD_BYTES]>>,
     started: bool,
     cycle_limit: i64,
     next_record: u64,
     stats: Stats,
+    faults: Faults,
+    /// The sticky arithmetic flags, bit `n` for `ARITH_EVENTS[n]`. No ported
+    /// instruction raises an arithmetic event yet (ACC and AAQ do).
+    arith: u32,
 }
 
 impl Model {
@@ -83,11 +124,122 @@ impl Model {
         Model {
             ipu: Ipu::default(),
             program: vec![idle_word(); INST_MEM_WORDS as usize],
+            imem: vec![None; INST_MEM_WORDS as usize],
             started: false,
             cycle_limit,
             next_record: 0,
             stats: Stats::default(),
+            faults: Faults::default(),
+            arith: 0,
         }
+    }
+
+    /// Return to reset (`IpuState.reset`): the registers, the PC, the
+    /// statistics, the fault enables and flags and the arithmetic flags. IMEM,
+    /// the program and the cycle limit are kept; record numbering restarts.
+    pub fn reset(&mut self) {
+        self.ipu = Ipu::default();
+        self.started = false;
+        self.next_record = 0;
+        self.stats = Stats::default();
+        self.faults = Faults::default();
+        self.arith = 0;
+    }
+
+    /// Set or clear F-`id`'s enable bit. Clearing F-2 to F-6 is refused: what
+    /// a word does with one disabled is not decided (OQ-2).
+    pub fn set_fault_enable(&mut self, id: u8, enabled: bool) -> Result<(), String> {
+        check_fault_id(id)?;
+        if !enabled && UNDECIDED.contains(&id) {
+            return Err(format!(
+                "F-{id} cannot be disabled: what a word does with it disabled is not defined (OQ-2)"
+            ));
+        }
+        if enabled {
+            self.faults.disabled &= !(1 << id);
+        } else {
+            self.faults.disabled |= 1 << id;
+        }
+        Ok(())
+    }
+
+    /// F-`id`'s enable bit.
+    pub fn fault_enabled(&self, id: u8) -> Result<bool, String> {
+        check_fault_id(id)?;
+        Ok(self.faults.enabled(id))
+    }
+
+    /// The faults whose sticky flag is set, by ID.
+    pub fn fault_flags(&self) -> Vec<u8> {
+        (0..16)
+            .filter(|id| self.faults.sticky & (1 << id) != 0)
+            .collect()
+    }
+
+    /// The arithmetic events whose sticky flag is set, by name.
+    pub fn arith_flags(&self) -> Vec<&'static str> {
+        (ARITH_EVENTS.iter().enumerate())
+            .filter(|(bit, _)| self.arith & (1 << bit) != 0)
+            .map(|(_, name)| *name)
+            .collect()
+    }
+
+    /// Register `index` of bank `bank` (`machine::RegFile::bank`); `None`
+    /// when there is none.
+    pub fn read_register(&self, bank: &str, index: usize) -> Option<RegValue<'_>> {
+        self.ipu.regs.read(RegFile::bank(bank)?, index)
+    }
+
+    /// Write `data` at byte `offset` of bank `bank`, only while halted. The
+    /// caller checks the bank, the range and (for a CR) that it is writable.
+    pub fn write_register_bytes(
+        &mut self,
+        bank: &str,
+        offset: usize,
+        data: &[u8],
+    ) -> Result<(), String> {
+        self.check_writable()?;
+        let fits = RegFile::bank(bank).is_some_and(|b| self.ipu.regs.write_bytes(b, offset, data));
+        if fits {
+            Ok(())
+        } else {
+            Err(format!(
+                "{bank}[{offset}:{}] is no register range",
+                offset.saturating_add(data.len())
+            ))
+        }
+    }
+
+    /// Fails unless the host may write the PC: halted, and not after a run
+    /// that halted (reset or load first).
+    pub fn check_pc_writable(&self) -> Result<(), String> {
+        self.check_writable()?;
+        if self.started {
+            return Err(
+                "the PC of a model that halted after running is not written: \
+                        reset or load a program first"
+                    .to_string(),
+            );
+        }
+        Ok(())
+    }
+
+    /// Set the PC; the caller has checked it ([`Model::check_pc_writable`]
+    /// and the range).
+    pub fn set_pc(&mut self, pc: u32) {
+        self.ipu.pc = pc;
+    }
+
+    /// The word loaded at IMEM entry `pc`; `None` for an empty entry or a
+    /// `pc` past IMEM.
+    pub fn read_imem(&self, pc: usize) -> Option<&[u8; WORD_BYTES]> {
+        self.imem.get(pc)?.as_ref()
+    }
+
+    /// The loaded program's IMEM entries (every entry before a program is
+    /// loaded).
+    pub fn program_words(&self) -> &[Option<[u8; WORD_BYTES]>] {
+        &self.imem[..self.program.len()]
     }
 
     /// The run state, PC and fault.
@@ -144,8 +296,12 @@ impl Model {
                 }));
             }
         }
+        for (entry, word) in self.imem.iter_mut().zip(words) {
+            *entry = Some(*word);
+        }
         self.program = program;
-        self.ipu = Ipu::default();
+        self.ipu.pc = 0;
+        self.ipu.halt = None;
         self.started = false;
         self.next_record = 0;
         self.stats = Stats::default();
@@ -176,8 +332,12 @@ impl Model {
         let mut cycles: u64 = 0;
         while self.ipu.halt.is_none() {
             if limit != 0 && i128::from(cycles) >= i128::from(limit) {
-                self.fault(fault::F9, sink);
-                break;
+                if self.faults.enabled(fault::F9) {
+                    self.fault(fault::F9, sink);
+                    break;
+                }
+                // Disabled: the run goes on past the limit, with F-9 sticky.
+                self.faults.sticky |= 1 << fault::F9;
             }
             if self.cycle(sink) {
                 cycles += 1;
@@ -211,7 +371,11 @@ impl Model {
         }
     }
 
-    /// Run the word at the PC; whether it retired (else it faulted).
+    /// Run the word at the PC; whether it retired (else it faulted). The
+    /// BREAK slot is not evaluated (`honour_break=False`). As in
+    /// `ipu_emu.cycle`: F-1 (or, disabled, its flag) before anything runs,
+    /// the snapshot, then the slots in issue order, F-3 before the first LR
+    /// sub-slot writes.
     fn cycle<S: RecordSink>(&mut self, sink: &mut S) -> bool {
         let pc = self.ipu.pc;
         let Some(word) = self.program.get(pc as usize) else {
@@ -219,10 +383,26 @@ impl Model {
             return false;
         };
         if word.reserved {
-            self.fault(fault::F1, sink);
-            return false;
+            if self.faults.enabled(fault::F1) {
+                self.fault(fault::F1, sink);
+                return false;
+            }
+            self.faults.sticky |= 1 << fault::F1;
         }
+        self.ipu.begin_word();
+        let mut lr_checked = false;
         for op in &word.ops {
+            match op.instruction.slot {
+                Slot::Break => continue,
+                Slot::Lr if !lr_checked => {
+                    lr_checked = true;
+                    if word.lr_conflict {
+                        self.fault(fault::F3, sink);
+                        return false;
+                    }
+                }
+                _ => {}
+            }
             dispatch::execute(&mut self.ipu, op);
         }
         self.stats.cycles += 1;
@@ -231,20 +411,39 @@ impl Model {
             _ => Outcome::Retired,
         };
         if S::KEEPS {
-            let slots = word.ops.iter().filter(|op| !op.is_nop()).copied().collect();
-            self.emit(sink, pc, slots, outcome, None);
+            let slots = word
+                .ops
+                .iter()
+                .filter(|op| !op.is_nop() && op.instruction.slot != Slot::Break)
+                .copied()
+                .collect();
+            let reg_writes = self.reg_writes();
+            self.emit(sink, pc, slots, reg_writes, outcome, None);
         } else {
             self.next_record += 1;
         }
         true
     }
 
+    /// The registers the word wrote, at their values now, by bank then index.
+    fn reg_writes(&self) -> Vec<RegWrite> {
+        (0..LR_COUNT)
+            .filter(|index| self.ipu.lr_written & (1 << index) != 0)
+            .map(|index| RegWrite {
+                bank: "lr",
+                index: index as u32,
+                value: self.ipu.regs.lr[index],
+            })
+            .collect()
+    }
+
     /// Fault F-`id` at the PC: nothing of the word retires.
     fn fault<S: RecordSink>(&mut self, id: u8, sink: &mut S) {
         let pc = self.ipu.pc;
         self.ipu.halt = Some(Halt::Faulted { pc, fault: id });
+        self.faults.sticky |= 1 << id;
         let fault = Some(FaultInfo { id, pc });
-        self.emit(sink, pc, Vec::new(), Outcome::Fault, fault);
+        self.emit(sink, pc, Vec::new(), Vec::new(), Outcome::Fault, fault);
     }
 
     fn emit<S: RecordSink>(
@@ -252,6 +451,7 @@ impl Model {
         sink: &mut S,
         pc_before: u32,
         slots: Vec<DecodedOp>,
+        reg_writes: Vec<RegWrite>,
         outcome: Outcome,
         fault: Option<FaultInfo>,
     ) {
@@ -260,6 +460,7 @@ impl Model {
             pc_before,
             pc_after: self.ipu.pc,
             slots,
+            reg_writes,
             outcome,
             fault,
         });
@@ -280,5 +481,22 @@ mod tests {
         assert_eq!(status.state, RunState::Faulted);
         assert_eq!(status.pc, INST_MEM_WORDS);
         assert_eq!(status.fault, Some(fault::F2));
+    }
+
+    #[test]
+    fn a_fault_id_past_the_enable_bits_is_an_error() {
+        let mut model = Model::new(0);
+        assert!(model.set_fault_enable(FAULT_IDS, true).is_err());
+        assert!(model.set_fault_enable(u8::MAX, false).is_err());
+        assert!(model.fault_enabled(FAULT_IDS).is_err());
+        assert_eq!(model.fault_enabled(fault::F1), Ok(true));
+    }
+
+    #[test]
+    fn a_register_range_past_usize_is_an_error() {
+        let mut model = Model::new(0);
+        let error = model.write_register_bytes("r", usize::MAX, &[1, 2]);
+        assert!(error.is_err());
+        assert!(model.write_register_bytes("lr", usize::MAX, &[1]).is_err());
     }
 }

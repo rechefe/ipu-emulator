@@ -1,7 +1,8 @@
 //! Program words, decoded through the generated layout (`ipu_isa.codec.word`).
 
 use crate::isa::{
-    Field, ISSUE_ORDER, ISSUE_POSITIONS, InstructionSpec, IssuePosition, MAX_OPERANDS, WORD_BYTES,
+    Field, ISSUE_ORDER, ISSUE_POSITIONS, InstructionSpec, IssuePosition, LRD_PAIRS, LrWrite,
+    MAX_OPERANDS, Slot, WORD_BYTES,
 };
 
 /// One slot instance of a word, decoded: its instruction and its encoded
@@ -23,6 +24,20 @@ impl DecodedOp {
         let names = self.instruction.operands.iter().map(|operand| operand.name);
         names.zip(self.operands.iter().copied())
     }
+
+    /// The LRs an LR op writes (`ipu_emu.cycle._lr_targets`): none, one, or
+    /// a pair, as the generated `lr_write` says. As a mask, bit `n` for LR
+    /// `n`, and a count.
+    fn lr_targets(&self) -> (u32, u32) {
+        match self.instruction.lr_write {
+            LrWrite::None => (0, 0),
+            LrWrite::Lr(operand) => (1 << self.operands[operand], 1),
+            LrWrite::Pair(operand) => {
+                let (lo, hi) = LRD_PAIRS[self.operands[operand] as usize];
+                ((1 << lo) | (1 << hi), 2)
+            }
+        }
+    }
 }
 
 /// One word: an op per slot instance, in issue order.
@@ -32,6 +47,20 @@ pub struct DecodedWord {
     /// Fault F-1: a slot holds an undefined opcode or a reserved operand code
     /// (that slot decodes as its NOP).
     pub reserved: bool,
+    /// Fault F-3: two LR sub-slots write the same LR.
+    pub lr_conflict: bool,
+}
+
+/// Whether two of `ops`' LR sub-slots write one LR (`Schedule.lr_conflict`).
+fn lr_conflict(ops: &[DecodedOp]) -> bool {
+    let mut mask = 0;
+    let mut count = 0;
+    for op in ops.iter().filter(|op| op.instruction.slot == Slot::Lr) {
+        let (targets, n) = op.lr_targets();
+        mask |= targets;
+        count += n;
+    }
+    mask.count_ones() != count
 }
 
 /// The bits of `field` in a little-endian word.
@@ -81,6 +110,7 @@ pub fn idle_word() -> DecodedWord {
     DecodedWord {
         ops: std::array::from_fn(|index| nop(&ISSUE_ORDER[index])),
         reserved: false,
+        lr_conflict: false,
     }
 }
 
@@ -94,5 +124,10 @@ pub fn decode_word(bytes: &[u8; WORD_BYTES]) -> DecodedWord {
             nop(position)
         })
     });
-    DecodedWord { ops, reserved }
+    let lr_conflict = lr_conflict(&ops);
+    DecodedWord {
+        ops,
+        reserved,
+        lr_conflict,
+    }
 }

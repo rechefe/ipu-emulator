@@ -1,5 +1,5 @@
 """The Python backend of :class:`~ipu_emu.reference.ReferenceModel`: this
-package's emulator, the oracle every other backend is checked against
+package's emulator, the reference every other backend is checked against
 (planning/rust-port, D1).
 
 :class:`PythonModel` does what each ``ReferenceModel`` method's docstring
@@ -24,8 +24,9 @@ from ipu_emu.host_access import (
     check_steppable,
     checked_table_set,
     register,
+    register_write,
     run_status,
-    vector_bank_bytes,
+    vector_bank_write,
 )
 from ipu_emu.ipu import Ipu
 from ipu_emu.ipu_state import IpuState
@@ -36,7 +37,6 @@ from ipu_emu.run_status import RunResult, RunState, Stats, Status
 from ipu_emu.trace import TraceWriter, trace_header
 from ipu_emu.xmem_access import XmemAccess, XmemAccessObserver
 from ipu_isa.codec.word import DecodedWord
-from ipu_isa.constants import CR_READ_ONLY_INITIAL_VALUES
 from ipu_isa.faults import ArithmeticEvent, FaultId
 from ipu_isa.formats import ElementFormat
 
@@ -109,31 +109,13 @@ class PythonModel:
     def write_register(self, name: str, value: int | bytes, index: int) -> None:
         """See ``ReferenceModel.write_register``."""
         self._host_writable()
-        definition, size = register(name, index)
-        if name == "cr" and index in CR_READ_ONLY_INITIAL_VALUES:
-            raise ConfigurationError(f"CR{index} is read-only to the host")
-        if definition["vector"]:
-            if not isinstance(value, (bytes, bytearray)) or len(value) != size:
-                raise ConfigurationError(f"{name}[{index}] takes {size} bytes")
-            data = bytes(value)
-        else:
-            if (
-                isinstance(value, bool)
-                or not isinstance(value, int)
-                or not 0 <= value < 1 << (8 * size)
-            ):
-                raise ConfigurationError(f"{name}[{index}] takes an unsigned {8 * size}-bit int")
-            data = value.to_bytes(size, "little")
-        self._state.regfile.mutable(name, index * size, size)[:] = data
+        offset, data = register_write(name, value, index)
+        self._state.regfile.mutable(name, offset, len(data))[:] = data
 
     def write_register_bytes(self, name: str, offset: int, data: bytes) -> None:
         """See ``ReferenceModel.write_register_bytes``."""
         self._host_writable()
-        size = vector_bank_bytes(name)
-        if offset < 0 or offset + len(data) > size:
-            raise ConfigurationError(
-                f"{name}[{offset}:{offset + len(data)}] is outside the bank's {size} bytes"
-            )
+        vector_bank_write(name, offset, data)
         self._state.regfile.mutable(name, offset, len(data))[:] = bytes(data)
 
     def write_pc(self, pc: int) -> None:

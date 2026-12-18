@@ -13,6 +13,7 @@ from ipu_emu.errors import ConfigurationError
 from ipu_emu.geometry import xmem_row_fault
 from ipu_emu.ipu_state import INST_MEM_SIZE, IpuState
 from ipu_emu.run_status import RunState, Status
+from ipu_isa.constants import CR_READ_ONLY_INITIAL_VALUES
 from ipu_isa.registers import REGISTER_DEFINITIONS, RegisterDefinition
 
 __all__ = [
@@ -21,6 +22,8 @@ __all__ = [
     "check_steppable",
     "checked_table_set",
     "register",
+    "register_write",
+    "vector_bank_write",
     "run_status",
     "vector_bank_bytes",
 ]
@@ -37,6 +40,39 @@ def register(name: str, index: int) -> tuple[RegisterDefinition, int]:
     if not 0 <= index < definition["count"]:
         raise ConfigurationError(f"{name} has registers 0..{definition['count'] - 1}, not {index}")
     return definition, definition["size_bytes"]
+
+
+def register_write(name: str, value: int | bytes, index: int) -> tuple[int, bytes]:
+    """The bytes ``write_register(name, value, index)`` writes, and the bank
+    offset it writes them at, once the write is checked.
+
+    Raises:
+        ConfigurationError: No such register, a read-only CR, or a value
+            that is not the register's size.
+    """
+    definition, size = register(name, index)
+    if name == "cr" and index in CR_READ_ONLY_INITIAL_VALUES:
+        raise ConfigurationError(f"CR{index} is read-only to the host")
+    if definition["vector"]:
+        if not isinstance(value, (bytes, bytearray)) or len(value) != size:
+            raise ConfigurationError(f"{name}[{index}] takes {size} bytes")
+        return index * size, bytes(value)
+    if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value < 1 << (8 * size):
+        raise ConfigurationError(f"{name}[{index}] takes an unsigned {8 * size}-bit int")
+    return index * size, value.to_bytes(size, "little")
+
+
+def vector_bank_write(name: str, offset: int, data: bytes) -> None:
+    """Check ``write_register_bytes(name, offset, data)``.
+
+    Raises:
+        ConfigurationError: No such vector bank, or the range is outside it.
+    """
+    size = vector_bank_bytes(name)
+    if offset < 0 or offset + len(data) > size:
+        raise ConfigurationError(
+            f"{name}[{offset}:{offset + len(data)}] is outside the bank's {size} bytes"
+        )
 
 
 def vector_bank_bytes(name: str) -> int:

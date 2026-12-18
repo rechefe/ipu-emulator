@@ -4,14 +4,16 @@
 :class:`RustModel` drives ``ipu_emu._native``, the extension built from
 ``src/ipu-emu/rust``. It does what each ``ReferenceModel`` method's docstring
 says, with the same results as the Python backend, bit for bit (D2, D11), for
-what it has ported: ``load_program``, ``step``, ``run``, ``status``, ``stats``
-and ``element_format``, for programs whose every instruction has a Rust
-handler. Like the Python backend, a model with no program loaded runs IMEM's
-empty words as idle words up to its end, then faults F-2. Any other method
-(``debug_run`` with its ``RunControl``, the alias profile, the XMEM observers,
-host reads and writes), and ``load_program`` of a program that uses an
-instruction with no handler, raise :class:`~ipu_emu.errors.NotYetPortedError`
-and change nothing.
+what it has ported: loading, stepping and running programs whose every
+instruction has a Rust handler, their status, statistics and flags, reset, the
+fault enables, IMEM reads, the registers and the PC. Like the Python backend,
+a model with no program loaded runs IMEM's empty words as idle words up to its
+end, then faults F-2. Any other method (``debug_run`` with its
+``RunControl``, the alias profile, XMEM and its tables), and ``load_program``
+of a program that uses an instruction with no handler, raise
+:class:`~ipu_emu.errors.NotYetPortedError` and change nothing. The host's
+arguments are checked by the same functions as on the Python backend
+(:mod:`ipu_emu.host_access`), so a refusal reads the same.
 
 A run stays in Rust: no Python object is made per word unless a trace asks
 for the records.
@@ -36,17 +38,18 @@ import numpy.typing as npt
 
 from ipu_emu.activations import ActivationParams
 from ipu_emu.alias_profile import AliasProfile
-from ipu_emu.commit import CommitRecord, FaultInfo, Outcome, SlotOp
+from ipu_emu.commit import CommitRecord, FaultInfo, Outcome, RegWrite, SlotOp
 from ipu_emu.emulator import DebugAction
 from ipu_emu.errors import ConfigurationError, NotYetPortedError
+from ipu_emu.host_access import check_pc, register, register_write, vector_bank_write
 from ipu_emu.ipu_state import DEFAULT_CYCLE_LIMIT, check_format
 from ipu_emu.program_file import program_words
 from ipu_emu.run_control import RunControl
 from ipu_emu.run_status import RunResult, RunState, Stats, Status
 from ipu_emu.stats import RunStats
-from ipu_emu.trace import TraceWriter
+from ipu_emu.trace import TraceWriter, program_trace_header
 from ipu_emu.xmem_access import XmemAccess
-from ipu_isa.codec.word import pack_program
+from ipu_isa.codec.word import DecodedWord, pack_program
 from ipu_isa.errors import IsaValueError
 from ipu_isa.faults import ArithmeticEvent, FaultId
 from ipu_isa.formats import ElementFormat
@@ -64,15 +67,35 @@ _I64_MAX = (1 << 63) - 1
 
 #: An op of a native record: (slot, mnemonic, ((operand, value), ...), emulator_only).
 _NativeOp = tuple[str, str, list[tuple[str, int]], bool]
-#: A native record: (cycle, pc_before, pc_after, ops, outcome, (F-n's n, pc) or None).
-_NativeRecord = tuple[int, int, int, list[_NativeOp], str, tuple[int, int] | None]
+#: A scalar register write of a native record: (bank, index, value).
+_NativeWrite = tuple[str, int, int]
+#: A native record: (cycle, pc_before, pc_after, ops, reg_writes, outcome,
+#: (F-n's n, pc) or None).
+_NativeRecord = tuple[
+    int, int, int, list[_NativeOp], list[_NativeWrite], str, tuple[int, int] | None
+]
 
 
 def _record(native: _NativeRecord) -> CommitRecord:
-    cycle, pc_before, pc_after, ops, outcome, fault = native
+    cycle, pc_before, pc_after, ops, writes, outcome, fault = native
     slots = tuple(SlotOp(slot, mnemonic, dict(fields), emu) for slot, mnemonic, fields, emu in ops)
+    reg_writes = tuple(RegWrite(bank, index=index, value=value) for bank, index, value in writes)
     info = None if fault is None else FaultInfo(FaultId(fault[0]).label, fault[1])
-    return CommitRecord(cycle, pc_before, pc_after, slots, outcome=_outcome(outcome), fault=info)
+    return CommitRecord(
+        cycle,
+        pc_before,
+        pc_after,
+        slots,
+        reg_writes,
+        outcome=_outcome(outcome),
+        fault=info,
+    )
+
+
+def _imem_word(raw: bytes) -> int:
+    """An IMEM entry's word as ``read_imem`` returns it: decoded and encoded
+    again, as the Python backend keeps it."""
+    return DecodedWord.from_word(int.from_bytes(raw, "little")).to_word()
 
 
 def _outcome(name: str) -> Outcome:
@@ -119,6 +142,11 @@ class RustModel:
             )
         self._fmt = check_format(fmt)
         self._native = _native.NativeModel(DEFAULT_CYCLE_LIMIT)
+        self._observers: list[Callable[..., None]] = []
+        # The ``enabled`` value of each set_fault_enable since the last reset,
+        # as given: Python's FaultControl stores it unconverted, and
+        # fault_enabled returns it (Rust holds a bit).
+        self._enables: dict[FaultId, Any] = {}
 
     # -- ported --------------------------------------------------------------
 
@@ -179,35 +207,112 @@ class RustModel:
             effective_mac_utilization=run.effective_mac_utilization,
         )
 
-    # -- not yet ported ------------------------------------------------------
-
     def reset(self, fmt: ElementFormat) -> None:
-        """Not yet ported."""
-        _not_ported("reset")
+        """See ``ReferenceModel.reset``. (A loaded program has no
+        ``ACTIVATE.EXACT``, the one FP32-only instruction: Rust has not ported it.)"""
+        checked = check_format(fmt)
+        self._native.reset()
+        self._enables.clear()
+        self._fmt = checked
 
     def set_fault_enable(self, fault: FaultId, enabled: bool) -> None:
-        """Not yet ported."""
-        _not_ported("set_fault_enable")
+        """See ``ReferenceModel.set_fault_enable``."""
+        hash(fault)  # as in Python, which keys a dict by it: TypeError if unhashable
+        try:
+            fid = FaultId(fault)
+        except (ValueError, TypeError):
+            return  # as in Python: an enable bit of no fault is never read
+        # Rust refuses to clear F-2 to F-6 with FaultControl's message.
+        with _native_errors():
+            self._native.set_fault_enable(fid.value, bool(enabled))
+        self._enables[fid] = enabled
+
+    def fault_enabled(self, fault: FaultId) -> bool:
+        """See ``ReferenceModel.fault_enabled``."""
+        if not isinstance(fault, FaultId):
+            raise ConfigurationError(f"{fault!r} is no FaultId")
+        enabled: bool = self._enables.get(fault, self._native.fault_enabled(fault.value))
+        return enabled
+
+    def fault_flags(self) -> frozenset[FaultId]:
+        """See ``ReferenceModel.fault_flags``."""
+        return frozenset(FaultId(fault) for fault in self._native.fault_flags())
+
+    def arith_flags(self) -> frozenset[ArithmeticEvent]:
+        """See ``ReferenceModel.arith_flags``."""
+        return frozenset(ArithmeticEvent(name) for name in self._native.arith_flags())
 
     def read_imem(self, pc: int) -> int | None:
-        """Not yet ported."""
-        _not_ported("read_imem")
+        """See ``ReferenceModel.read_imem``."""
+        raw = self._native.read_imem(check_pc(pc, past_imem=False, what="IMEM has words"))
+        return None if raw is None else _imem_word(raw)
 
     def read_register(self, name: str, index: int) -> int | bytes:
-        """Not yet ported."""
-        _not_ported("read_register")
+        """See ``ReferenceModel.read_register``."""
+        definition, _ = register(name, index)
+        if definition["vector"]:
+            return self._native.read_vector(name, index)
+        return self._native.read_scalar(name, index)
 
     def write_register(self, name: str, value: int | bytes, index: int) -> None:
-        """Not yet ported."""
-        _not_ported("write_register")
+        """See ``ReferenceModel.write_register``."""
+        with _native_errors():
+            self._native.check_writable()
+        offset, data = register_write(name, value, index)
+        with _native_errors():
+            self._native.write_register_bytes(name, offset, data)
 
     def write_register_bytes(self, name: str, offset: int, data: bytes) -> None:
-        """Not yet ported."""
-        _not_ported("write_register_bytes")
+        """See ``ReferenceModel.write_register_bytes``."""
+        with _native_errors():
+            self._native.check_writable()
+        vector_bank_write(name, offset, data)
+        with _native_errors():
+            self._native.write_register_bytes(name, offset, bytes(data))
 
     def write_pc(self, pc: int) -> None:
-        """Not yet ported."""
-        _not_ported("write_pc")
+        """See ``ReferenceModel.write_pc``."""
+        with _native_errors():
+            self._native.check_pc_writable()
+        self._native.set_pc(check_pc(pc, past_imem=True, what="a PC is"))
+
+    def observe_xmem_reads(self, callback: Callable[[int, int], None]) -> Callable[[], None]:
+        """See ``ReferenceModel.observe_xmem_reads``. No instruction Rust runs
+        reads XMEM yet, so *callback* is never called."""
+        return self._observe(callback)
+
+    def observe_xmem_writes(self, callback: Callable[[int, int], None]) -> Callable[[], None]:
+        """See ``ReferenceModel.observe_xmem_writes``. No instruction Rust runs
+        writes XMEM yet, so *callback* is never called."""
+        return self._observe(callback)
+
+    def observe_xmem_accesses(self, callback: Callable[[XmemAccess], None]) -> Callable[[], None]:
+        """See ``ReferenceModel.observe_xmem_accesses``. No instruction Rust
+        runs accesses XMEM yet, so *callback* is never called."""
+        return self._observe(callback)
+
+    def tables(self) -> Mapping[int, tuple[int, int]] | None:
+        """See ``ReferenceModel.tables``: ``None``, as ``bind_tables`` is not
+        ported yet."""
+        return None
+
+    def trace_header(self) -> dict[str, Any]:
+        """See ``ReferenceModel.trace_header``."""
+        words = (0 if raw is None else _imem_word(raw) for raw in self._native.program_words())
+        return program_trace_header(self._fmt, words)
+
+    def _observe(self, callback: Callable[..., None]) -> Callable[[], None]:
+        """Keep *callback* until the returned function detaches it. The XMEM
+        slots' port (LOAD, ACC, AAQ) calls them."""
+        self._observers.append(callback)
+
+        def detach() -> None:
+            if callback in self._observers:
+                self._observers.remove(callback)
+
+        return detach
+
+    # -- not yet ported ------------------------------------------------------
 
     def read_xmem(self, address: int, size: int) -> bytes:
         """Not yet ported."""
@@ -225,25 +330,9 @@ class RustModel:
         """Not yet ported."""
         _not_ported("write_xmem_metadata")
 
-    def observe_xmem_reads(self, callback: Callable[[int, int], None]) -> Callable[[], None]:
-        """Not yet ported."""
-        _not_ported("observe_xmem_reads")
-
-    def observe_xmem_writes(self, callback: Callable[[int, int], None]) -> Callable[[], None]:
-        """Not yet ported."""
-        _not_ported("observe_xmem_writes")
-
-    def observe_xmem_accesses(self, callback: Callable[[XmemAccess], None]) -> Callable[[], None]:
-        """Not yet ported."""
-        _not_ported("observe_xmem_accesses")
-
     def bind_tables(self, tables: Mapping[int, tuple[int, int]] | None) -> None:
         """Not yet ported."""
         _not_ported("bind_tables")
-
-    def tables(self) -> Mapping[int, tuple[int, int]] | None:
-        """Not yet ported."""
-        _not_ported("tables")
 
     def table_row(self, table_id: int, offset: int) -> int:
         """Not yet ported."""
@@ -266,22 +355,6 @@ class RustModel:
     def alias_profile(self) -> AliasProfile | None:
         """Not yet ported."""
         _not_ported("alias_profile")
-
-    def fault_enabled(self, fault: FaultId) -> bool:
-        """Not yet ported."""
-        _not_ported("fault_enabled")
-
-    def fault_flags(self) -> frozenset[FaultId]:
-        """Not yet ported."""
-        _not_ported("fault_flags")
-
-    def arith_flags(self) -> frozenset[ArithmeticEvent]:
-        """Not yet ported."""
-        _not_ported("arith_flags")
-
-    def trace_header(self) -> dict[str, Any]:
-        """Not yet ported."""
-        _not_ported("trace_header")
 
 
 # ---------------------------------------------------------------------------

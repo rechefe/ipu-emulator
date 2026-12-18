@@ -22,7 +22,7 @@ accesses", IPU-FLT-7) raises :class:`~ipu_emu.errors.ConfigurationError`:
 the host acts between cycles, never inside one.
 
 Two backends implement it (2.4.0, planning/rust-port): the Python emulator
-(``ipu_emu.python_model``, the default and the oracle) and its Rust port
+(``ipu_emu.python_model``, the default and the reference) and its Rust port
 (``ipu_emu.rust_model``). ``ReferenceModel`` is the only place they meet: the
 same calls give the same results on both, bit for bit, for what the Rust
 backend has ported; the rest raises :class:`~ipu_emu.errors.NotYetPortedError`
@@ -117,7 +117,7 @@ class ReferenceModel:
             default) or ``FP32`` (:meth:`reset` changes it; 2.0.0 removed the
             other formats, ADR 0007).
         backend: The implementation that runs it (2.4.0): ``"python"`` (the
-            emulator, the oracle) or ``"rust"`` (the Rust port, which raises
+            emulator, the reference) or ``"rust"`` (the Rust port, which raises
             :class:`~ipu_emu.errors.NotYetPortedError` for what it does not
             implement yet). ``None`` takes ``IPU_EMU_BACKEND``, then the
             build's (``--config=rust``), then ``"python"``
