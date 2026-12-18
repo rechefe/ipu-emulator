@@ -35,6 +35,8 @@ from parity_replay import Case, ModelFactory, Verdict, python_model, rust_model
 
 from ipu_emu.errors import EmulatorError
 from ipu_emu.reference import AliasProfile, ReferenceModel, TraceWriter
+from ipu_emu.rust_alias import PROFILED_SLOTS
+from ipu_isa.slots import Slot
 
 __all__ = ["counts", "report_difference", "trace_difference"]
 
@@ -57,6 +59,17 @@ _COUNTS = {
 #: The start of the error the Rust backend raises for a program whose alias
 #: profile it has not ported.
 _PROFILE_NOT_PORTED = "not yet ported to the Rust backend: the alias profile of "
+
+
+def _profile_not_ported(result: tuple[str, Any]) -> bool:
+    """Whether *result* is Rust refusing the alias profile of an op in a slot
+    it does not profile (LOAD, MULT, ...). The replay's own guards (a word
+    that faults, an unexpected write, an op of a profiled slot) name no such
+    slot, so a Rust bug they catch still fails the program."""
+    if result[0] != "NotYetPortedError" or not result[1].startswith(_PROFILE_NOT_PORTED):
+        return False
+    slot = result[1][len(_PROFILE_NOT_PORTED) :].split(" ", 1)[0]
+    return slot in {s.value for s in Slot} and slot not in PROFILED_SLOTS
 
 
 def counts() -> dict[str, int]:
@@ -91,7 +104,7 @@ def trace_difference(case: Case, rust: ModelFactory = rust_model) -> str | None:
     entry); ``None`` when the traces are the same bytes and the reports equal."""
     runs = _traced_runs(case, rust, profiled=True)
     rust_result = runs["rust"][0]
-    if rust_result[0] == "NotYetPortedError" and rust_result[1].startswith(_PROFILE_NOT_PORTED):
+    if _profile_not_ported(rust_result):
         _COUNTS["profiles not ported"] += 1
         runs = _traced_runs(case, rust, profiled=False)
     (python_result, python, expected_report) = runs["python"]
