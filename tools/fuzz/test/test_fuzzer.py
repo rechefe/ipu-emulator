@@ -52,8 +52,9 @@ def _handled() -> set[tuple[str, str]]:
     }
 
 
-#: A handler definition, by a plain line match: not ``parse_handlers``' parser.
-_FN_EXECUTE = re.compile(r"^\s*(?:pub(?:\([^)]*\))?\s+)?fn\s+(execute_\w+)", re.MULTILINE)
+#: A handler or fault predicate definition, by a plain line match: not
+#: ``parse_handlers``' parser.
+_FN_EXECUTE = re.compile(r"^\s*(?:pub(?:\([^)]*\))?\s+)?fn\s+((?:execute|check)_\w+)", re.MULTILINE)
 
 
 def test_handler_parser_finds_every_handler() -> None:

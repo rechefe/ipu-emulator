@@ -34,6 +34,7 @@ other (E04-14).
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from functools import cache
 from types import MappingProxyType
 from typing import TYPE_CHECKING, NamedTuple, Protocol
@@ -73,13 +74,16 @@ __all__ = [
     "lrd_bytes",
     "lrd_lr_indices",
     "partition_vector",
+    "row_fault",
     "row_size_bytes",
     "vector_registers",
     "xmem_element_width_bytes",
     "xmem_row_addr",
     "xmem_row_check",
     "table_row",
+    "table_fault",
     "table_row_check",
+    "table_row_fault",
     "xmem_row_fault",
     "xmem_row_size_bytes",
 ]
@@ -312,15 +316,21 @@ def xmem_row_fault(state: IpuState, row: int) -> str | None:
     A pure check of the row itself; :func:`xmem_row_addr` raises on it, and
     the precise-fault check phase (E04-20) evaluates it before the word runs.
     """
+    return row_fault(xmem_element_width_bytes(state), row)
+
+
+def row_fault(element_bytes: int, row: int) -> str | None:
+    """:func:`xmem_row_fault` in the format of *element_bytes* bytes per element."""
+    row_bytes = LANES * element_bytes
     if row < 0:
         return f"XMEM row must be non-negative; got {row}"
-    if not _is_wide(state) and row >= EIGHT_BIT_ROWS:
+    if element_bytes == _EIGHT_BIT_ELEMENT_BYTES and row >= EIGHT_BIT_ROWS:
         return (
             f"XMEM row {row} is out of range in NX8 mode "
             f"(rows 0..{EIGHT_BIT_ROWS - 1}, the first "
-            f"{EIGHT_BIT_ROWS * xmem_row_size_bytes(state) >> 20} MB of XMEM)"
+            f"{EIGHT_BIT_ROWS * row_bytes >> 20} MB of XMEM)"
         )
-    addr = row * xmem_row_size_bytes(state)
+    addr = row * row_bytes
     if addr >= XMEM_SIZE_BYTES:
         return (
             f"XMEM row {row} is out of range: byte address {addr} exceeds "
@@ -331,7 +341,14 @@ def xmem_row_fault(state: IpuState, row: int) -> str | None:
 
 def _table_fault(state: IpuState, table: int, offset: int) -> str | None:
     """Why *table* and *offset* name no row of a bound table set, or ``None``."""
-    tables = state.table_map
+    return table_fault(state.table_map, table, offset)
+
+
+def table_fault(
+    tables: Mapping[int, tuple[int, int]] | None, table: int, offset: int
+) -> str | None:
+    """Why *table* and *offset* name no row of the table set *tables*, or
+    ``None`` (also when no set is bound)."""
     if tables is None:
         return None
     entry = tables.get(table)
@@ -371,12 +388,22 @@ def table_row_check(state: IpuState, table: int, offset: int) -> tuple[FaultId, 
     The table (bound set only: its ID is bound, the offset inside it), then the
     row it resolves to (:func:`xmem_row_fault`).
     """
-    if state.table_map is None:
-        return xmem_row_check(state, table + offset)
-    detail = _table_fault(state, table, offset)
+    detail = table_row_fault(state.table_map, xmem_element_width_bytes(state), table, offset)
+    return None if detail is None else (FaultId.F6, detail)
+
+
+def table_row_fault(
+    tables: Mapping[int, tuple[int, int]] | None, element_bytes: int, table: int, offset: int
+) -> str | None:
+    """Why *table* and *offset* name no legal XMEM row, with the table set
+    *tables* bound in the format of *element_bytes* bytes per element, or
+    ``None``: :func:`table_row_check`'s detail."""
+    if tables is None:
+        return row_fault(element_bytes, table + offset)
+    detail = table_fault(tables, table, offset)
     if detail is not None:
-        return FaultId.F6, detail
-    return xmem_row_check(state, table_row(state, table, offset))
+        return detail
+    return row_fault(element_bytes, tables[table][0] + offset)
 
 
 def xmem_row_check(state: IpuState, row: int) -> tuple[FaultId, str] | None:

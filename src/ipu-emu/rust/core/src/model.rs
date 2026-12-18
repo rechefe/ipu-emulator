@@ -2,10 +2,56 @@
 //! records around the machine (`ipu_emu.reference.ReferenceModel`).
 
 use crate::dispatch;
-use crate::isa::{ARITH_EVENTS, INST_MEM_WORDS, LR_COUNT, Slot, WORD_BYTES, fault};
-use crate::machine::{Halt, Ipu, RegFile, RegValue};
+use crate::isa::{
+    ARITH_EVENTS, INST_MEM_WORDS, ISSUE_ORDER, InstructionSpec, LR_COUNT, REGISTER_BANKS, Slot,
+    WORD_BYTES, XMEM_BYTES, fault,
+};
+use crate::machine::{Halt, Ipu, RegFile, RegValue, XmemEvent};
 use crate::record::{CommitRecord, Discard, FaultInfo, Outcome, RecordSink, RegWrite};
 use crate::word::{DecodedOp, DecodedWord, decode_word, idle_word};
+use crate::xmem::METADATA_UNIT_BYTES;
+
+/// The table IDs a table set may bind, `0..TABLE_IDS`: an emulator constant,
+/// as `ipu_emu.host_access.TABLE_IDS` (the Python wrapper checks it first;
+/// `test_rust_load_slot` compares the two).
+pub const TABLE_IDS: u32 = 16;
+
+/// The operands that address an XMEM row, (base CR, offset LR), in the
+/// order `ipu_emu.xmem_access.ADDRESS_OPERANDS` lists them
+/// (`test_rust_load_slot` compares the two).
+pub const ADDRESS_OPERANDS: [(&str, &str); 2] = [("base", "offset"), ("table_id", "table_offset")];
+
+/// Whether a non-NOP op of `instruction` reads (`Some(false)`) or writes
+/// (`Some(true)`) an XMEM row: the statistic it bumps, as `ipu_emu.ipu`'s
+/// `_SLOT_STAT` and `_INSTRUCTION_STAT` map it. An emulator fact, not the
+/// ISA's: `test_rust_load_slot` compares it with Python's for every
+/// instruction.
+pub fn xmem_write(instruction: &InstructionSpec) -> Option<bool> {
+    match (instruction.slot, instruction.mnemonic) {
+        (_, "NOP") => None,
+        (_, "LD.LUT") | (Slot::Load, _) => Some(false),
+        (Slot::Aaq | Slot::AaqExact, _) => Some(true),
+        _ => None,
+    }
+}
+
+/// The operand columns of `op`'s (base CR, offset LR) pair, if it has one
+/// (`ipu_emu.xmem_access.address_operands`).
+fn address_pair(op: &DecodedOp) -> Option<(usize, usize)> {
+    let operands = op.instruction.operands;
+    let find = |name: &str| operands.iter().position(|operand| operand.name == name);
+    ADDRESS_OPERANDS
+        .iter()
+        .find_map(|(base, offset)| Some((find(base)?, find(offset)?)))
+}
+
+/// An XMEM range outside the allocation, as `ipu_emu.xmem.XMem` words it.
+fn bounds_error(kind: &str, address: u64, size: u64) -> String {
+    format!(
+        "XMEM {kind} out of bounds: address={address}, size={size}, end={}, max={XMEM_BYTES}",
+        address + size
+    )
+}
 
 mod debug;
 
@@ -120,6 +166,8 @@ pub struct Model {
     quit: bool,
     /// The debug run in progress, if any ([`Model::debug_begin`]).
     debug: Option<debug::DebugRun>,
+    /// Words begun since the model was made (an observer's word count).
+    words_begun: u64,
 }
 
 /// What a step, run or debug run in progress does with a BREAK slot.
@@ -157,6 +205,40 @@ impl RunCursor {
     }
 }
 
+/// What the Rust model knows of one instruction ([`instruction_facts`]).
+#[derive(Clone, Copy, Debug)]
+pub struct InstructionFacts {
+    pub instruction: &'static InstructionSpec,
+    /// It has a handler.
+    pub ported: bool,
+    /// It has a fault predicate for the check phase.
+    pub has_check: bool,
+    /// [`xmem_write`].
+    pub xmem_write: Option<bool>,
+}
+
+/// Every instruction of the ISA once, in issue order, and what the Rust
+/// model knows of it (for the tests that hold it to Python's).
+pub fn instruction_facts() -> Vec<InstructionFacts> {
+    let mut found: Vec<InstructionFacts> = Vec::new();
+    for position in &ISSUE_ORDER {
+        for &instruction in position.instructions {
+            if !found
+                .iter()
+                .any(|f| std::ptr::eq(f.instruction, instruction))
+            {
+                found.push(InstructionFacts {
+                    instruction,
+                    ported: dispatch::ported(instruction),
+                    has_check: dispatch::has_check(instruction),
+                    xmem_write: xmem_write(instruction),
+                });
+            }
+        }
+    }
+    found
+}
+
 impl Model {
     /// A model at reset with no program, whose runs fault F-9 after
     /// `cycle_limit` words (0: never; negative: before the first word, as in
@@ -176,6 +258,7 @@ impl Model {
             arith: 0,
             quit: false,
             debug: None,
+            words_begun: 0,
         }
     }
 
@@ -197,9 +280,12 @@ impl Model {
     /// Return to reset (`IpuState.reset`): the registers, the PC, the
     /// statistics, the fault enables and flags and the arithmetic flags. IMEM,
     /// the program and the cycle limit are kept; record numbering restarts.
-    pub fn reset(&mut self) -> Result<(), String> {
+    pub fn reset(&mut self, element_bytes: usize) -> Result<(), String> {
         self.check_not_at_stop()?;
+        let events = self.ipu.events.take();
         self.ipu = Ipu::default();
+        self.ipu.element_bytes = element_bytes;
+        self.ipu.events = events;
         self.started = false;
         self.next_record = 0;
         self.stats = Stats::default();
@@ -209,6 +295,118 @@ impl Model {
         // A debug run its caller never finished (the caller raised between
         // its start and its first stop) ends here.
         self.debug = None;
+        Ok(())
+    }
+
+    /// Set the element format's bytes per element (1: NX8, 4: FP32) of a
+    /// model just made.
+    pub fn set_element_bytes(&mut self, element_bytes: usize) {
+        self.ipu.element_bytes = element_bytes;
+    }
+
+    /// Words begun since the model was made: idle words and words that fault
+    /// after their first slot included (`ipu_emu.cycle.CycleObserver.begin`).
+    pub fn words_begun(&self) -> u64 {
+        self.words_begun
+    }
+
+    /// Start or stop keeping XMEM events for [`Model::take_events`].
+    pub fn keep_events(&mut self, keep: bool) {
+        if !keep {
+            self.ipu.events = None;
+        } else if self.ipu.events.is_none() {
+            self.ipu.events = Some(Vec::new());
+        }
+    }
+
+    /// Whether XMEM events are kept ([`Model::keep_events`]).
+    pub fn events_kept(&self) -> bool {
+        self.ipu.events.is_some()
+    }
+
+    /// Whether XMEM events wait for [`Model::take_events`].
+    pub fn events_waiting(&self) -> bool {
+        self.ipu
+            .events
+            .as_ref()
+            .is_some_and(|events| !events.is_empty())
+    }
+
+    /// The XMEM events kept since the last take, oldest first.
+    pub fn take_events(&mut self) -> Vec<XmemEvent> {
+        self.ipu
+            .events
+            .as_mut()
+            .map(std::mem::take)
+            .unwrap_or_default()
+    }
+
+    /// `size` bytes of XMEM from `address`, written by `fill` into a buffer
+    /// of that size (the host's read: no event).
+    pub fn read_xmem(&self, address: u64, out: &mut [u8]) -> Result<(), String> {
+        let size = out.len() as u64;
+        if address.checked_add(size).is_none_or(|end| end > XMEM_BYTES) {
+            return Err(bounds_error("read", address, size));
+        }
+        self.ipu.xmem.read_into(address as usize, out);
+        Ok(())
+    }
+
+    /// Write `data` to XMEM from `address`, only while halted or at a debug run's stop.
+    pub fn write_xmem(&mut self, address: u64, data: &[u8]) -> Result<(), String> {
+        self.check_writable()?;
+        let size = data.len() as u64;
+        if address.checked_add(size).is_none_or(|end| end > XMEM_BYTES) {
+            return Err(bounds_error("write", address, size));
+        }
+        self.ipu.xmem.write(address as usize, data);
+        Ok(())
+    }
+
+    fn metadata_unit(address: u64) -> Result<usize, String> {
+        let unit = METADATA_UNIT_BYTES as u64;
+        if address.checked_add(unit).is_none_or(|end| end > XMEM_BYTES) {
+            return Err(bounds_error("metadata access", address, unit));
+        }
+        if !address.is_multiple_of(unit) {
+            return Err(format!(
+                "XMEM metadata address {address} is not aligned to a {unit}-byte unit"
+            ));
+        }
+        Ok(address as usize)
+    }
+
+    /// The metadata word of the unit at `address` (no event).
+    pub fn read_xmem_metadata(&self, address: u64) -> Result<u16, String> {
+        Ok(self.ipu.xmem.metadata(Self::metadata_unit(address)?))
+    }
+
+    /// Set the metadata word of the unit at `address`, only while halted or at a
+    /// debug run's stop.
+    pub fn write_xmem_metadata(&mut self, address: u64, word: u16) -> Result<(), String> {
+        self.check_writable()?;
+        let unit = Self::metadata_unit(address)?;
+        self.ipu.xmem.set_metadata(unit, word);
+        Ok(())
+    }
+
+    /// Bind a table set, checked by the caller: (table ID, first row, rows)
+    /// each; `None` unbinds. Only while halted, not at a debug run's stop
+    /// (`PythonModel.bind_tables`).
+    pub fn bind_tables(&mut self, tables: Option<&[(u32, u32, u32)]>) -> Result<(), String> {
+        self.check_not_at_stop()?;
+        self.check_writable()?;
+        if let Some(&(id, _, _)) = tables.into_iter().flatten().find(|e| e.0 >= TABLE_IDS) {
+            return Err(format!("table ID {id} is not 0..{}", TABLE_IDS - 1));
+        }
+        self.ipu.tables = tables.map(|entries| {
+            let len = entries.iter().map(|&(id, _, _)| id as usize + 1).max();
+            let mut set = vec![None; len.unwrap_or(0)];
+            for &(id, first, rows) in entries {
+                set[id as usize] = Some((first, rows));
+            }
+            set
+        });
         Ok(())
     }
 
@@ -515,7 +713,9 @@ impl Model {
         if honour_break && Self::break_fires(&mut self.ipu, word) {
             return Cycle::Break;
         }
+        self.words_begun += 1;
         let mut lr_checked = false;
+        let mut checked = false;
         for op in &word.ops {
             match op.instruction.slot {
                 Slot::Break => continue,
@@ -526,7 +726,19 @@ impl Model {
                         return Cycle::Faulted;
                     }
                 }
+                Slot::Lr => {}
+                _ if !checked => {
+                    checked = true;
+                    if let Some(id) = self.check_phase(word) {
+                        self.ipu.undo_lr_writes();
+                        self.fault(id, sink);
+                        return Cycle::Faulted;
+                    }
+                }
                 _ => {}
+            }
+            if !op.is_nop() {
+                Self::issue(&mut self.stats, &mut self.ipu, self.words_begun, op, pc);
             }
             dispatch::execute(&mut self.ipu, op);
         }
@@ -580,16 +792,90 @@ impl Model {
         ipu.broke
     }
 
-    /// The registers the word wrote, at their values now, by bank then index.
+    /// The check phase (`ipu_emu.cycle.Cycle._check`): every op's fault
+    /// predicate, after the LR slot; the lowest fault found.
+    fn check_phase(&self, word: &DecodedWord) -> Option<u8> {
+        word.ops
+            .iter()
+            .filter_map(|op| dispatch::check(&self.ipu, op))
+            .min()
+    }
+
+    /// An op issues: its statistic, and its row access for the observers
+    /// (`ipu_emu.xmem_access.XmemAccessObserver.issued`), in word number
+    /// `word`.
+    fn issue(stats: &mut Stats, ipu: &mut Ipu, word: u64, op: &DecodedOp, pc: u32) {
+        let Some(write) = xmem_write(op.instruction) else {
+            return;
+        };
+        if write {
+            stats.xmem_writes += 1;
+        } else {
+            stats.xmem_reads += 1;
+        }
+        if ipu.events.is_none() {
+            return;
+        }
+        let Some((base, offset)) = address_pair(op) else {
+            return;
+        };
+        let (cr, lr) = (op.operands[base], op.operands[offset]);
+        let base_value = ipu.snapshot_cr(cr);
+        let access = XmemEvent::Access {
+            word,
+            pc,
+            mnemonic: op.instruction.mnemonic,
+            write,
+            cr,
+            base: base_value,
+            lr,
+            offset: ipu.regs.lr[lr as usize],
+            storage_row: ipu.storage_row(base_value),
+        };
+        if let Some(events) = &mut ipu.events {
+            events.push(access);
+        }
+    }
+
+    /// The registers the word wrote, at their values now, by bank name (LRs
+    /// among the vector banks), LRs by index and vector banks as merged byte
+    /// ranges
+    /// (`ipu_emu.commit.CommitCollector`).
     fn reg_writes(&self) -> Vec<RegWrite> {
-        (0..LR_COUNT)
+        let mut writes: Vec<RegWrite> = (0..LR_COUNT)
             .filter(|index| self.ipu.lr_written & (1 << index) != 0)
-            .map(|index| RegWrite {
+            .map(|index| RegWrite::Scalar {
                 bank: "lr",
                 index: index as u32,
                 value: self.ipu.regs.lr[index],
             })
-            .collect()
+            .collect();
+        let mut ranges = self.ipu.vector_writes.clone();
+        ranges.sort_by_key(|&(bank, start, end)| (REGISTER_BANKS[bank].name, start, end));
+        let mut merged: Vec<(usize, usize, usize)> = Vec::with_capacity(ranges.len());
+        for (bank, start, end) in ranges {
+            match merged.last_mut() {
+                Some(last) if last.0 == bank && start <= last.2 => last.2 = last.2.max(end),
+                _ => merged.push((bank, start, end)),
+            }
+        }
+        for (bank, start, end) in merged {
+            let data = match self.ipu.regs.read_bytes(bank, start, end) {
+                Some(data) => data.to_vec(),
+                None => continue,
+            };
+            writes.push(RegWrite::Vector {
+                bank: REGISTER_BANKS[bank].name,
+                offset: start as u32,
+                data,
+            });
+        }
+        // By bank name, scalar and vector banks alike, as Python sorts them
+        // (stable: each bank's writes keep their index or offset order).
+        writes.sort_by_key(|write| match write {
+            RegWrite::Scalar { bank, .. } | RegWrite::Vector { bank, .. } => *bank,
+        });
+        writes
     }
 
     /// Fault F-`id` at the PC: nothing of the word retires.
@@ -676,5 +962,21 @@ mod tests {
         assert_eq!(format!("{records:?}"), format!("{whole_records:?}"));
         assert_eq!(chunked.status(), whole.status());
         assert_eq!(chunked.stats(), whole.stats());
+    }
+
+    #[test]
+    fn a_words_register_writes_are_sorted_by_bank_name_scalar_or_vector() {
+        let mut model = Model::new(0);
+        let bank = |name| RegFile::bank(name).expect("a bank");
+        model.ipu.lr_written = 1 << 3;
+        model.ipu.vector_writes = vec![(bank("r_mask"), 0, 4), (bank("aaq_lut"), 0, 4)];
+        let banks: Vec<&str> = model
+            .reg_writes()
+            .iter()
+            .map(|write| match write {
+                RegWrite::Scalar { bank, .. } | RegWrite::Vector { bank, .. } => *bank,
+            })
+            .collect();
+        assert_eq!(banks, ["aaq_lut", "lr", "r_mask"]);
     }
 }

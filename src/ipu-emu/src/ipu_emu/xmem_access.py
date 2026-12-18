@@ -112,9 +112,10 @@ def address_operands(mnemonic: str) -> tuple[str, str] | None:
 class XmemAccessObserver:
     """Calls ``callback(access)`` for each XMEM row access, as its op issues.
 
-    An access is reported before its handler runs, so a row outside XMEM
-    (fault F-6) is reported too. Host accesses never pass through a cycle
-    and are not reported.
+    An access is reported as its op issues, before its handler runs. A word
+    whose check phase faults (F-6 for a row outside XMEM included) issues no
+    op, so its accesses are not reported. Host accesses never pass through a
+    cycle and are not reported.
 
     Args:
         callback: Called with each :class:`XmemAccess`.

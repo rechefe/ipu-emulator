@@ -16,6 +16,7 @@ class has no notion of element format.
 
 from __future__ import annotations
 
+import operator
 import weakref
 from collections.abc import Callable, Iterator
 
@@ -60,6 +61,56 @@ def _contiguous_range(idx: slice) -> tuple[int, int]:
 def _word_bytes(word: int) -> bytes:
     """A metadata word as an observer event's data: little-endian bytes."""
     return word.to_bytes(METADATA_WORD_BYTES, "little")
+
+
+def _integer(kind: str, name: str, value: object) -> int:
+    try:
+        return operator.index(value)  # type: ignore[arg-type]
+    except TypeError:
+        raise ConfigurationError(f"XMEM {kind} {name} is not an int: {value!r}") from None
+
+
+def check_xmem_range(kind: str, address: int, size: int) -> None:
+    """Raise unless ``[address, address + size)`` lies inside XMEM.
+
+    Raises:
+        ConfigurationError: *address* or *size* is not an int (an
+            ``__index__`` type); *kind* names the access.
+        XMemBoundsError: It does not lie inside XMEM; *kind* names the access.
+    """
+    if type(address) is not int or type(size) is not int:
+        address, size = _integer(kind, "address", address), _integer(kind, "size", size)
+    if address < 0 or size < 0 or address + size > XMEM_SIZE_BYTES:
+        raise XMemBoundsError(
+            f"XMEM {kind} out of bounds: address={address}, size={size}, "
+            f"end={address + size}, max={XMEM_SIZE_BYTES}"
+        )
+
+
+def metadata_unit(address: int) -> int:
+    """The index of the metadata unit at *address*.
+
+    Raises:
+        XMemBoundsError: The unit is outside XMEM.
+        ConfigurationError: *address* is not an int, or not unit-aligned.
+    """
+    check_xmem_range("metadata access", address, METADATA_UNIT_BYTES)
+    if address % METADATA_UNIT_BYTES:
+        raise ConfigurationError(
+            f"XMEM metadata address {address} is not aligned to a {METADATA_UNIT_BYTES}-byte unit"
+        )
+    return address // METADATA_UNIT_BYTES
+
+
+def check_metadata_word(word: object) -> int:
+    """*word*, once it is an unsigned 16-bit int.
+
+    Raises:
+        ConfigurationError: It is not.
+    """
+    if isinstance(word, bool) or not isinstance(word, int) or not 0 <= word <= _METADATA_WORD_MAX:
+        raise ConfigurationError(f"XMEM metadata takes an unsigned 16-bit int, got {word!r}")
+    return word
 
 
 def _remover(owner, fn: Callable) -> Callable[[], None]:
@@ -128,13 +179,7 @@ class XMem:
 
     # -- paged storage ------------------------------------------------------
 
-    @staticmethod
-    def _check_bounds(kind: str, address: int, size: int) -> None:
-        if address < 0 or size < 0 or address + size > XMEM_SIZE_BYTES:
-            raise XMemBoundsError(
-                f"XMEM {kind} out of bounds: address={address}, size={size}, "
-                f"end={address + size}, max={XMEM_SIZE_BYTES}"
-            )
+    _check_bounds = staticmethod(check_xmem_range)
 
     def _read(self, address: int, size: int) -> bytearray:
         page, offset = divmod(address, PAGE_BYTES)
@@ -221,15 +266,7 @@ class XMem:
 
     # -- metadata side store ------------------------------------------------
 
-    @staticmethod
-    def _metadata_unit(address: int) -> int:
-        XMem._check_bounds("metadata access", address, METADATA_UNIT_BYTES)
-        if address % METADATA_UNIT_BYTES:
-            raise ConfigurationError(
-                f"XMEM metadata address {address} is not aligned to a "
-                f"{METADATA_UNIT_BYTES}-byte unit"
-            )
-        return address // METADATA_UNIT_BYTES
+    _metadata_unit = staticmethod(metadata_unit)
 
     def read_metadata(self, address: int) -> int:
         """The metadata word of the 128-byte unit at *address* (aligned); 0
@@ -247,12 +284,7 @@ class XMem:
                 *word* is not an unsigned 16-bit int.
         """
         unit = self._metadata_unit(address)
-        if (
-            isinstance(word, bool)
-            or not isinstance(word, int)
-            or not 0 <= word <= _METADATA_WORD_MAX
-        ):
-            raise ConfigurationError(f"XMEM metadata takes an unsigned 16-bit int, got {word!r}")
+        word = check_metadata_word(word)
         if word:
             self._metadata[unit] = word
         else:

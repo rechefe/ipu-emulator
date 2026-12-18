@@ -59,6 +59,29 @@ def test_a_handler_for_no_instruction_fails():
         )
 
 
+def test_each_fault_predicate_is_dispatched_by_the_check_phase():
+    text = rust_tables.render_dispatch(None, _handlers())
+    assert "pub fn check(ipu: &Ipu, op: &DecodedOp) -> Option<u8>" in text
+    assert "slots::load::check_ld_mult_cyclic(ipu" in text
+    assert "check_halt" not in text
+
+
+def test_a_fault_predicate_with_renamed_operands_fails():
+    load = (SLOTS / "load.rs").read_text()
+    wrong = load.replace(
+        "fn check_ld_mask(ipu: &Ipu, offset: u32, base",
+        "fn check_ld_mask(ipu: &Ipu, offset: u32, cr",
+    )
+    with pytest.raises(HandlerError, match=r"slots/load\.rs: check_ld_mask has parameters"):
+        rust_tables.render_dispatch(None, _replacing(load=wrong))
+
+
+def test_a_fault_predicate_for_no_instruction_fails():
+    stray = "pub fn check_row(ipu: &Ipu) -> Option<u8> { None }\n"
+    with pytest.raises(HandlerError, match="check_row names no load instruction"):
+        rust_tables.render_dispatch(None, _handlers(load=stray))
+
+
 def test_a_handler_defined_twice_fails():
     twice = "pub fn execute_halt(ipu: &mut Ipu) {}\n"
     with pytest.raises(HandlerError, match="execute_halt is defined twice"):
@@ -124,3 +147,15 @@ def test_a_ported_instruction_reading_a_forwarded_view_fails_generation():
     rust_tables._check_reads(instruction)
     with pytest.raises(HandlerError, match="reads only cycle_start views"):
         rust_tables._check_reads(replace(instruction, operands=operands))
+
+
+def test_only_another_slots_forwarded_lr_read_passes_generation():
+    load = isa().instruction(Slot.LOAD, "LD.MULT")
+    assert {(a.register, a.view) for a in load.reads()} >= {("lr", View.FORWARDED)}
+    rust_tables._check_reads(load)
+    operands = tuple(
+        replace(op, type=OPERAND_TYPES["CrIdx"]) if op.name == "offset" else op
+        for op in load.operands
+    )
+    with pytest.raises(HandlerError, match="reads cr as forwarded"):
+        rust_tables._check_reads(replace(load, operands=operands))

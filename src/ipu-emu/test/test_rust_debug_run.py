@@ -285,6 +285,36 @@ def test_a_cr_write_and_a_vector_write_at_a_stop_identically():
     _same(Script(LINE, break_on_entry=True, stops=[stop]))
 
 
+#: Three words that read XMEM row 0 (CR3 and LR0 are 0), then HALT.
+LOADS = "LD.MASK LR0 CR3 ;;\n" * 3 + "HALT ;;"
+
+
+def test_xmem_host_calls_and_observers_at_a_stop_identically():
+    seen: dict[str, list[Any]] = {}
+
+    def observe(model: ReferenceModel) -> None:
+        events = seen.setdefault(model.backend, [])
+        model.observe_xmem_reads(lambda address, size: events.append(("read", address, size)))
+        model.observe_xmem_writes(lambda address, size: events.append(("write", address, size)))
+        model.observe_xmem_accesses(lambda access: events.append(("access", access)))
+
+    stop = Stop(
+        calls=[
+            lambda m, c: m.write_xmem(256, b"\x05" * 4),
+            lambda m, c: m.read_xmem(256, 4),
+            lambda m, c: m.write_xmem_metadata(0, 3),
+            lambda m, c: m.read_xmem_metadata(0),
+            # The events of the words before the stop are delivered by now.
+            lambda m, c: len(seen[m.backend]),
+        ]
+    )
+    log = _same(Script(LOADS, breakpoints=[1, 2], presets=[observe], stops=[stop, stop]))
+    assert seen["rust"] == seen["python"]
+    calls = [entry[1] for entry in log if entry[0] == "call"]
+    assert calls[4] == ("returned", 3) and calls[9] == ("returned", 6)
+    assert [event[0] for event in seen["python"]].count("access") == 3
+
+
 #: A call of every method a callback may not make, with the message it gets.
 REFUSED_AT_A_STOP: dict[str, HostCall] = {
     "reset": lambda m, c: m.reset(m.element_format()),
@@ -297,6 +327,7 @@ REFUSED_AT_A_STOP: dict[str, HostCall] = {
     "run_bad_limit": lambda m, c: m.run("many"),
     "debug_run": lambda m, c: m.debug_run(lambda model, cycles: CONTINUE),
     "attach_alias_profile": lambda m, c: m.attach_alias_profile(AliasProfile()),
+    "bind_tables": lambda m, c: m.bind_tables(None),
 }
 
 

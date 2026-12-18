@@ -7,10 +7,11 @@ message the API's callers see.
 
 from __future__ import annotations
 
+import operator
 from collections.abc import Mapping
 
 from ipu_emu.errors import ConfigurationError
-from ipu_emu.geometry import xmem_row_fault
+from ipu_emu.geometry import row_fault, xmem_element_width_bytes
 from ipu_emu.ipu_state import INST_MEM_SIZE, IpuState
 from ipu_emu.run_status import RunState, Status
 from ipu_isa.constants import CR_READ_ONLY_INITIAL_VALUES
@@ -21,6 +22,7 @@ __all__ = [
     "check_pc",
     "check_steppable",
     "checked_table_set",
+    "checked_tables",
     "register",
     "register_write",
     "vector_bank_write",
@@ -128,16 +130,32 @@ def check_steppable(state: IpuState, status: Status) -> None:
 def checked_table_set(
     state: IpuState, tables: Mapping[int, tuple[int, int]]
 ) -> dict[int, tuple[int, int]]:
-    """A copy of *tables* once every ID is 0-15 and every table lies inside XMEM."""
+    """A copy of *tables* once every ID, first row and row count is an int,
+    every ID is 0-15 and every table lies inside XMEM."""
+    return checked_tables(xmem_element_width_bytes(state), tables)
+
+
+def checked_tables(
+    element_bytes: int, tables: Mapping[int, tuple[int, int]]
+) -> dict[int, tuple[int, int]]:
+    """:func:`checked_table_set` in the format of *element_bytes* bytes per element."""
     checked: dict[int, tuple[int, int]] = {}
     for table_id, (first_row, rows) in tables.items():
+        for value in (table_id, first_row, rows):
+            try:
+                operator.index(value)
+            except TypeError:
+                raise ConfigurationError(
+                    f"table {table_id!r}: a table ID, first row and row count are ints, "
+                    f"got {value!r}"
+                ) from None
         if not 0 <= table_id < TABLE_IDS:
             raise ConfigurationError(f"table ID {table_id} is not 0..{TABLE_IDS - 1}")
         last_row = first_row + rows - 1
         detail = (
             "has no rows"
             if rows < 1
-            else xmem_row_fault(state, first_row) or xmem_row_fault(state, last_row)
+            else row_fault(element_bytes, first_row) or row_fault(element_bytes, last_row)
         )
         if detail is not None:
             raise ConfigurationError(

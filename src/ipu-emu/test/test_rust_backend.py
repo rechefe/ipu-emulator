@@ -17,6 +17,7 @@ import pytest
 
 from ipu_as.lark_tree import assemble
 from ipu_emu.errors import ConfigurationError, EmulatorFault
+from ipu_emu.ipu import plans_for
 from ipu_emu.reference import (
     NotYetPortedError,
     ReferenceModel,
@@ -26,7 +27,7 @@ from ipu_emu.reference import (
     TraceWriter,
     read_trace,
 )
-from ipu_emu.rust_model import _native_errors
+from ipu_emu.rust_model import _native_errors, _native_instruction_facts
 from ipu_isa.codec.word import DecodedWord, opcode_field, pack_program
 from ipu_isa.errors import IpuError
 from ipu_isa.faults import FaultId
@@ -215,28 +216,13 @@ def test_a_program_with_an_unported_instruction_is_refused_by_name():
     assert model.status == before
 
 
-def test_an_unported_method_is_refused_by_name():
-    model = ReferenceModel(backend="rust")
-    with pytest.raises(NotYetPortedError, match=r"ReferenceModel\.read_xmem"):
-        model.read_xmem(0, 1)
-
-
-#: A call of every ReferenceModel method the Rust backend has not ported.
-UNPORTED: dict[str, Callable[[ReferenceModel], Any]] = {
-    "read_xmem": lambda m: m.read_xmem(0, 1),
-    "write_xmem": lambda m: m.write_xmem(0, b"\x01"),
-    "read_xmem_metadata": lambda m: m.read_xmem_metadata(0),
-    "write_xmem_metadata": lambda m: m.write_xmem_metadata(0, 1),
-    "bind_tables": lambda m: m.bind_tables({0: (0, 1)}),
-    "table_row": lambda m: m.table_row(0, 0),
-}
-
-#: The ReferenceModel members the Rust backend runs (the parity tests above).
+#: The ReferenceModel members: the Rust backend runs every one (the parity tests).
 PORTED = {
     "alias_profile",
     "arith_flags",
     "attach_alias_profile",
     "backend",
+    "bind_tables",
     "debug_run",
     "element_format",
     "fault_enabled",
@@ -247,37 +233,28 @@ PORTED = {
     "observe_xmem_writes",
     "read_imem",
     "read_register",
+    "read_xmem",
+    "read_xmem_metadata",
     "reset",
     "run",
     "set_fault_enable",
     "stats",
     "status",
     "step",
+    "table_row",
     "tables",
     "trace_header",
     "write_pc",
     "write_register",
     "write_register_bytes",
+    "write_xmem",
+    "write_xmem_metadata",
 }
 
 
-def test_every_method_is_ported_or_listed_as_not_yet_ported():
+def test_every_method_is_ported():
     public = {name for name in vars(ReferenceModel) if not name.startswith("_")}
-    assert public == PORTED | set(UNPORTED)
-
-
-@pytest.mark.parametrize("method", sorted(UNPORTED))
-def test_each_unported_method_raises_and_changes_nothing(method):
-    model = ReferenceModel(backend="rust")
-    model.load_program(assemble(NOP_HALT))
-    model.step()
-    before = _snapshot(model)
-    with pytest.raises(NotYetPortedError, match=rf"ReferenceModel\.{method}\b") as caught:
-        UNPORTED[method](model)
-    assert (caught.value.slot, caught.value.mnemonic, caught.value.pc) == (None, None, None)
-    assert _snapshot(model) == before
-    # The Python backend runs the same call.
-    UNPORTED[method](_models(assemble(NOP_HALT))["python"])
+    assert public == PORTED
 
 
 def test_only_the_extensions_errors_are_translated():
@@ -322,3 +299,34 @@ def test_an_unknown_backend_is_a_configuration_error(source, monkeypatch):
     monkeypatch.setenv("IPU_EMU_BACKEND", "cobol" if source == "environment" else "python")
     with pytest.raises(ConfigurationError, match="unknown backend 'cobol'"):
         ReferenceModel(backend="cobol" if source == "constructor" else None)
+
+
+def _python_plans() -> dict[tuple[str, str], Any]:
+    return {
+        (slot.value, plan.inst_name): plan
+        for slot in Slot
+        for _, plans in plans_for(slot)
+        for plan in plans
+    }
+
+
+def test_every_ported_instruction_with_a_python_predicate_has_a_rust_one():
+    """A ported instruction whose Python plan has a fault predicate
+    (``check_<name>``) has its Rust one in the generated check dispatch, and
+    no other has: a forgotten predicate would skip the fault."""
+    python = _python_plans()
+    facts = _native_instruction_facts()
+    assert {(slot, mnemonic) for slot, mnemonic, *_ in facts} == set(python)
+    ported = [(slot, mnemonic, check) for slot, mnemonic, run, check, _ in facts if run]
+    assert any(slot == "load" for slot, _, _ in ported)
+    for slot, mnemonic, has_check in ported:
+        assert has_check == (python[slot, mnemonic].check is not None), (slot, mnemonic)
+
+
+def test_every_instructions_xmem_statistic_is_pythons():
+    """Rust's hand-written map of the XMEM statistic an op bumps (its access
+    kind for the observers) is Python's, for every instruction."""
+    python = _python_plans()
+    kinds = {"xmem_reads": False, "xmem_writes": True}
+    for slot, mnemonic, _, _, write in _native_instruction_facts():
+        assert write == kinds.get(python[slot, mnemonic].stat), (slot, mnemonic)

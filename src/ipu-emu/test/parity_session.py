@@ -64,6 +64,11 @@ _STEPPED_BY_HAND = (
 #: Why a run whose Python replay ended otherwise than the test's is not judged.
 _INCOMPLETE = "capture incomplete: the Python replay did not end as the test's run"
 
+#: Why a run of a test that patches (``monkeypatch``) is not replayed: the
+#: replay runs before the patch is undone, so the Python reference it is
+#: judged against is the patched one.
+PATCHED = "test patches the reference"
+
 
 def _install_run_hooks() -> None:
     """Make every run loop's start and end known to the session recording now.
@@ -125,6 +130,7 @@ class ReplaySession:
         self._runs = 0
         self._outer: ReplaySession | None = None
         self._started = False
+        self._patched = False
 
     # -- recording -------------------------------------------------------------
 
@@ -133,16 +139,18 @@ class ReplaySession:
         """Whether the session records a test now (started, not finished)."""
         return self._started
 
-    def start(self, test: str) -> None:
+    def start(self, test: str, *, patched: bool = False) -> None:
         """Start recording *test*: the session captures the states built from
         now. A test still recorded (its :meth:`finish` never came) is
-        finished first, so sessions never nest in themselves."""
+        finished first, so sessions never nest in themselves. A *patched*
+        test's runs are not replayed (:data:`PATCHED`)."""
         global _recording
         if self._started:
             self.finish()
         self._started = True
         self._outer, _recording = _recording, self
         self._test = test
+        self._patched = patched
         self._watched = {}
         self._running = {}
         self._ran = []
@@ -203,6 +211,8 @@ class ReplaySession:
     def _capture(self, state: IpuState, inputs: tuple[HostCall, ...] | Unreplayable) -> None:
         if words_run(state) == 0 and state.halt is None:
             return  # the test never ran it
+        if self._patched:
+            inputs = Unreplayable(PATCHED)
         if isinstance(inputs, Unreplayable):
             self._ran.append(inputs)
             return

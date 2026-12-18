@@ -30,13 +30,21 @@ pub struct FaultInfo {
     pub pc: u32,
 }
 
-/// A scalar register write: register `index` of bank `bank` holds `value` at
-/// the end of the word (`ipu_emu.commit.RegWrite`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct RegWrite {
-    pub bank: &'static str,
-    pub index: u32,
-    pub value: u32,
+/// A register write, at its end-of-word value (`ipu_emu.commit.RegWrite`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RegWrite {
+    /// Register `index` of scalar bank `bank` holds `value`.
+    Scalar {
+        bank: &'static str,
+        index: u32,
+        value: u32,
+    },
+    /// Vector bank `bank` holds `data` from byte `offset`.
+    Vector {
+        bank: &'static str,
+        offset: u32,
+        data: Vec<u8>,
+    },
 }
 
 /// One word, as the commit record schema describes it.
