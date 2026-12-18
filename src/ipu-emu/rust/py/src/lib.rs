@@ -15,7 +15,7 @@ use std::borrow::Cow;
 use ipu_emu_core::machine::RegValue;
 use ipu_emu_core::numerics::activations::{self, AaqError, ActivationParams};
 use ipu_emu_core::numerics::{lanes, nx8};
-use ipu_emu_core::{CommitRecord, LoadError, Model};
+use ipu_emu_core::{CommitRecord, DebugProgress, Discard, LoadError, Model, RunCursor};
 use pyo3::exceptions::{PyNotImplementedError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::PyBytes;
@@ -75,11 +75,29 @@ fn record_tuple(record: &CommitRecord) -> RecordTuple {
 }
 
 /// One Rust IPU behind `ipu_emu.reference.ReferenceModel`.
-#[pyclass(module = "ipu_emu._native", unsendable)]
+///
+/// Weakly referenceable: `ipu_debug` keys its trackers by model and finalizes
+/// them through a weak reference. A debug run is driven a stop at a time
+/// (`debug_begin`, `debug_next_stop`, `debug_resume`, `debug_finish`), so no
+/// method holds the model borrowed while the debugger's callback runs, and
+/// the callback's host writes reach it.
+#[pyclass(module = "ipu_emu._native", unsendable, weakref)]
 struct NativeModel {
     model: Model,
     kept: Vec<CommitRecord>,
+    /// The run `run_begin` started, until `run_more` ends it.
+    running: Option<RunCursor>,
+    /// The most records kept at once since `kept_peak` last read it.
+    peak: usize,
 }
+
+/// Words a run or a debug run goes between checks for signals (Ctrl-C), as
+/// Python takes them between words. The GIL is released while they run.
+const SIGNAL_WORDS: u64 = 1 << 16;
+
+/// Words a run or a debug run that keeps records goes before it returns them
+/// to Python, so that a long traced run holds a bounded number.
+const RECORD_WORDS: u64 = 4096;
 
 #[pymethods]
 impl NativeModel {
@@ -89,6 +107,8 @@ impl NativeModel {
         NativeModel {
             model: Model::new(cycle_limit),
             kept: Vec::new(),
+            running: None,
+            peak: 0,
         }
     }
 
@@ -98,9 +118,102 @@ impl NativeModel {
     }
 
     /// Return to reset; IMEM, the program and the cycle limit are kept.
-    fn reset(&mut self) {
-        self.model.reset();
+    /// ValueError at a debug run's stop.
+    fn reset(&mut self) -> PyResult<()> {
+        self.model.reset().map_err(config_error)?;
         self.kept.clear();
+        self.running = None;
+        Ok(())
+    }
+
+    /// Raise ValueError at a debug run's stop (the callback runs).
+    fn check_not_at_stop(&self) -> PyResult<()> {
+        self.model.check_not_at_stop().map_err(config_error)
+    }
+
+    /// Start a debug run (`None`: the model's cycle limit). With
+    /// `keep_records`, its records wait for `debug_take_records`.
+    #[pyo3(signature = (max_cycles, break_on_entry, keep_records))]
+    fn debug_begin(
+        &mut self,
+        max_cycles: Option<i64>,
+        break_on_entry: bool,
+        keep_records: bool,
+    ) -> PyResult<()> {
+        self.model
+            .debug_begin(max_cycles, break_on_entry, keep_records)
+            .map_err(config_error)
+    }
+
+    /// The records the debug run in progress kept since the last take.
+    fn debug_take_records(&mut self) -> Vec<RecordTuple> {
+        self.model
+            .debug_take_records()
+            .iter()
+            .map(record_tuple)
+            .collect()
+    }
+
+    /// Run to the next stop, honouring `breakpoints` and `run_target`.
+    /// Returns (reasons, words retired, last retired PC or None) at a stop;
+    /// None once the run ended on a HALT or a fault. A run that keeps records
+    /// returns ("", words, PC) every few thousand words, for the caller to
+    /// take them and call again. Signals are taken between words: Ctrl-C
+    /// raises KeyboardInterrupt with the run between words.
+    fn debug_next_stop(
+        &mut self,
+        py: Python<'_>,
+        mut breakpoints: Vec<u32>,
+        run_target: Option<u32>,
+        keep_records: bool,
+    ) -> PyResult<Option<(String, u64, Option<u32>)>> {
+        breakpoints.sort_unstable();
+        let budget = if keep_records {
+            RECORD_WORDS
+        } else {
+            SIGNAL_WORDS
+        };
+        loop {
+            let model = &mut self.model;
+            let progress = py
+                .detach(|| model.debug_next_stop(&breakpoints, run_target, budget))
+                .map_err(config_error)?;
+            self.peak = self.peak.max(self.model.debug_kept());
+            let reasons = match progress {
+                DebugProgress::Ended => return Ok(None),
+                DebugProgress::Stop(reasons) => reasons.describe(),
+                DebugProgress::Paused => {
+                    py.check_signals()?;
+                    if !keep_records {
+                        continue;
+                    }
+                    String::new()
+                }
+            };
+            return Ok(Some((
+                reasons,
+                self.model.debug_cycles().unwrap_or(0),
+                self.model.debug_last_pc(),
+            )));
+        }
+    }
+
+    /// Carry on after a stop's callback: quit, or run the paused word (and
+    /// stop after it when `step`). Returns whether the run ended.
+    fn debug_resume(&mut self, quit: bool, step: bool) -> PyResult<bool> {
+        self.model.debug_resume(quit, step).map_err(config_error)
+    }
+
+    /// The PC of the last word the debug run in progress retired, or None.
+    fn debug_last_pc(&self) -> Option<u32> {
+        self.model.debug_last_pc()
+    }
+
+    /// End the debug run (`interrupted`: its callback was). Returns (words
+    /// retired, last retired PC or None, quit).
+    fn debug_finish(&mut self, interrupted: bool) -> PyResult<(u64, Option<u32>, bool)> {
+        let end = self.model.debug_finish(interrupted).map_err(config_error)?;
+        Ok((end.cycles, end.last_pc, end.quit))
     }
 
     /// Set or clear F-`fault`'s enable bit (ValueError for F-2 to F-6 cleared).
@@ -189,6 +302,7 @@ impl NativeModel {
                 }
             })?;
         self.kept.clear();
+        self.running = None;
         Ok(())
     }
 
@@ -198,23 +312,57 @@ impl NativeModel {
         Ok(record_tuple(&record))
     }
 
-    /// Run until a HALT, a fault or the cycle limit (`None`: the model's).
-    /// With `keep_records`, the records wait for `take_records`. Returns the
-    /// words retired.
-    #[pyo3(signature = (max_cycles, keep_records))]
-    fn run(&mut self, max_cycles: Option<i64>, keep_records: bool) -> PyResult<u64> {
-        let run = if keep_records {
-            self.model.run(max_cycles, &mut self.kept)
-        } else {
-            self.model.run_quietly(max_cycles)
-        };
-        run.map_err(config_error)
+    /// Start a run to a HALT, a fault or the cycle limit (`None`: the
+    /// model's), which `run_more` runs.
+    fn run_begin(&mut self, max_cycles: Option<i64>) -> PyResult<()> {
+        self.running = Some(self.model.run_start(max_cycles).map_err(config_error)?);
+        Ok(())
     }
 
-    /// The records the runs kept since the last take, oldest first.
-    fn take_records(&mut self) -> Vec<RecordTuple> {
+    /// Run the run `run_begin` started. Returns the words it retired once it
+    /// ended. With `keep_records`, it returns None every few thousand words,
+    /// its records waiting for `take_records`, for the caller to take them
+    /// and call again. Signals are taken between words: Ctrl-C raises
+    /// KeyboardInterrupt with the model between words, and the run is over.
+    fn run_more(&mut self, py: Python<'_>, keep_records: bool) -> PyResult<Option<u64>> {
+        let Some(mut cursor) = self.running.take() else {
+            return Err(config_error("no run is in progress".to_string()));
+        };
+        loop {
+            // Other Python threads run meanwhile, as they do beside a Python run.
+            let (model, kept) = (&mut self.model, &mut self.kept);
+            let done = py.detach(|| {
+                if keep_records {
+                    model.run_some(&mut cursor, kept, RECORD_WORDS)
+                } else {
+                    model.run_some(&mut cursor, &mut Discard, SIGNAL_WORDS)
+                }
+            });
+            self.peak = self.peak.max(self.kept.len());
+            if done {
+                return Ok(Some(cursor.cycles()));
+            }
+            py.check_signals()?;
+            if keep_records {
+                self.running = Some(cursor);
+                return Ok(None);
+            }
+        }
+    }
+
+    /// The most records the model held for Python at once (kept by a run
+    /// or a debug run, not yet taken) since the last call.
+    fn kept_peak(&mut self) -> usize {
+        std::mem::take(&mut self.peak)
+    }
+
+    /// The records the runs kept since the last take, oldest first: at
+    /// most `limit` of them (`None`: every one).
+    #[pyo3(signature = (limit = None))]
+    fn take_records(&mut self, limit: Option<usize>) -> Vec<RecordTuple> {
+        let count = limit.map_or(self.kept.len(), |limit| limit.min(self.kept.len()));
         self.kept
-            .drain(..)
+            .drain(..count)
             .map(|record| record_tuple(&record))
             .collect()
     }

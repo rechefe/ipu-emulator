@@ -6,17 +6,27 @@
 says, with the same results as the Python backend, bit for bit (D2, D11), for
 what it has ported: loading, stepping and running programs whose every
 instruction has a Rust handler, their status, statistics and flags, reset, the
-fault enables, IMEM reads, the registers and the PC. Like the Python backend,
-a model with no program loaded runs IMEM's empty words as idle words up to its
-end, then faults F-2. Any other method (``debug_run`` with its
-``RunControl``, the alias profile, XMEM and its tables), and ``load_program``
-of a program that uses an instruction with no handler, raise
-:class:`~ipu_emu.errors.NotYetPortedError` and change nothing. The host's
-arguments are checked by the same functions as on the Python backend
-(:mod:`ipu_emu.host_access`), so a refusal reads the same.
+fault enables, IMEM reads, the registers and the PC, ``debug_run`` with its
+``RunControl``, and the alias profile (:mod:`ipu_emu.rust_alias`). Like the
+Python backend, a model with no program loaded runs IMEM's empty words as
+idle words up to its end, then faults F-2. Any other method (XMEM and its
+tables), and ``load_program`` of a program that uses an instruction with no
+handler, raise :class:`~ipu_emu.errors.NotYetPortedError` and change
+nothing. The host's arguments are checked by the same functions as on the
+Python backend (:mod:`ipu_emu.host_access`), so a refusal reads the same.
 
-A run stays in Rust: no Python object is made per word unless a trace asks
-for the records.
+A run stays in Rust: no Python object is made per word unless a trace or an
+alias profile asks for the records, which cross a few thousand at a time. A
+debug run returns to Python only at its stops (and, profiled, to hand its
+records over). Either takes Ctrl-C between words, as Python does, and
+releases the GIL while it runs.
+
+The alias profile differs from the Python backend's in three ways
+(reference-model-api.md, Backends): the model fills it when each ``step``,
+``run`` or ``debug_run`` returns, so a ``debug_run`` callback reads it as it
+was when the run started; a profile the model replaced keeps its report, so
+it is filled and cannot be attached again; and its report's metadata is a
+copy made at the last fill.
 
 The private ``_native_*`` functions run the port's numerics (the
 activations, NX8 coding and FP32 lane arithmetic) a batch at a time. They are
@@ -29,7 +39,10 @@ through this module.
 from __future__ import annotations
 
 import dataclasses
-from collections.abc import Callable, Iterator, Mapping, Sequence
+import itertools
+import math
+import operator
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from typing import Any, NoReturn
 
@@ -40,12 +53,13 @@ from ipu_emu.activations import ActivationParams
 from ipu_emu.alias_profile import AliasProfile
 from ipu_emu.commit import CommitRecord, FaultInfo, Outcome, RegWrite, SlotOp
 from ipu_emu.emulator import DebugAction
-from ipu_emu.errors import ConfigurationError, NotYetPortedError
+from ipu_emu.errors import ConfigurationError, EmulatorFault, NotYetPortedError
 from ipu_emu.host_access import check_pc, register, register_write, vector_bank_write
 from ipu_emu.ipu_state import DEFAULT_CYCLE_LIMIT, check_format
 from ipu_emu.program_file import program_words
 from ipu_emu.run_control import RunControl
 from ipu_emu.run_status import RunResult, RunState, Stats, Status
+from ipu_emu.rust_alias import RustAliasProfiler, check_profilable
 from ipu_emu.stats import RunStats
 from ipu_emu.trace import TraceWriter, program_trace_header
 from ipu_emu.xmem_access import XmemAccess
@@ -53,6 +67,7 @@ from ipu_isa.codec.word import DecodedWord, pack_program
 from ipu_isa.errors import IsaValueError
 from ipu_isa.faults import ArithmeticEvent, FaultId
 from ipu_isa.formats import ElementFormat
+from ipu_isa.geometry import INST_MEM_WORDS
 from ipu_isa.nx8 import EncodedRow, Nx8Format
 
 try:  # built by //src/ipu-emu/rust; absent in a plain checkout
@@ -64,6 +79,8 @@ __all__ = ["RustModel"]
 
 #: The largest limit the extension takes; a run cannot reach it.
 _I64_MAX = (1 << 63) - 1
+#: The largest PC the extension takes.
+_U32_MAX = (1 << 32) - 1
 
 #: An op of a native record: (slot, mnemonic, ((operand, value), ...), emulator_only).
 _NativeOp = tuple[str, str, list[tuple[str, int]], bool]
@@ -102,6 +119,47 @@ def _outcome(name: str) -> Outcome:
     if name in ("retired", "break", "halt", "fault"):
         return name  # type: ignore[return-value]  # checked against Outcome's values
     raise ValueError(f"the Rust model returned outcome {name!r}")
+
+
+def _limit(max_cycles: object) -> int | None:
+    """A run's cycle limit as the extension takes it, as Python's run clock
+    reads it (``limit and cycles >= limit``): a falsy limit is none, any
+    negative one faults F-9 before the first word, and a fractional one at
+    the first whole count past it.
+
+    Raises:
+        TypeError: As Python's first word raises it, for a limit that does
+            not compare with an int.
+    """
+    if max_cycles is None:
+        return None
+    if not max_cycles:
+        return 0
+    _ = 0 >= max_cycles  # type: ignore[operator]  # Python's TypeError, if any
+    try:
+        count = operator.index(max_cycles)  # type: ignore[arg-type]
+    except TypeError:
+        if max_cycles < 0:  # type: ignore[operator]
+            return -1
+        try:
+            count = math.ceil(max_cycles)  # type: ignore[call-overload]
+        except (OverflowError, ValueError):
+            return 0  # infinity or NaN: no count reaches it
+    return -1 if count < 0 else min(count, _I64_MAX)
+
+
+def _pcs(values: Iterable[object]) -> list[int]:
+    """The PCs among *values* that a word's PC can equal (``pc in values``
+    in Python): every value equal to an int in the extension's range."""
+    pcs = []
+    for value in values:
+        try:
+            pc = int(value)  # type: ignore[call-overload]
+            if pc == value and 0 <= pc <= _U32_MAX:
+                pcs.append(pc)
+        except (TypeError, ValueError, OverflowError):
+            continue
+    return pcs
 
 
 def _not_ported(method: str) -> NoReturn:
@@ -147,16 +205,24 @@ class RustModel:
         # as given: Python's FaultControl stores it unconverted, and
         # fault_enabled returns it (Rust holds a bit).
         self._enables: dict[FaultId, Any] = {}
+        # The attached alias profile's recorder (None: no profile, no record kept).
+        self._profiler: RustAliasProfiler | None = None
 
     # -- ported --------------------------------------------------------------
 
     def load_program(self, words: bytes | Sequence[int]) -> None:
         """See ``ReferenceModel.load_program``."""
         with _native_errors():
+            self._native.check_not_at_stop()
             self._native.check_writable()
-        program = pack_program(program_words(words))
+        decoded = program_words(words)
+        if self._profiler is not None:  # before anything changes
+            check_profilable(DecodedWord.from_word(word) for word in decoded)
+        program = pack_program(decoded)
         with _native_errors():
             self._native.load_program(program)
+        if self._profiler is not None:
+            self._profiler.forget_program()
 
     def element_format(self) -> ElementFormat:
         """See ``ReferenceModel.element_format``."""
@@ -164,21 +230,53 @@ class RustModel:
 
     def step(self) -> CommitRecord:
         """See ``ReferenceModel.step``."""
+        profiler = self._profiler
+        if profiler is not None:
+            profiler.sync()
         with _native_errors():
             native = self._native.step()
+        if profiler is not None:
+            profiler.feed((native,))
+            profiler.fill()
         return _record(native)
 
     def run(self, max_cycles: int | None, trace: TraceWriter | None) -> RunResult:
-        """See ``ReferenceModel.run``."""
-        # As in Python, any negative limit faults F-9 before the first word.
-        limit = None if max_cycles is None else max(-1, min(max_cycles, _I64_MAX))
+        """See ``ReferenceModel.run``. The run goes a chunk at a time in
+        Rust: Ctrl-C raises ``KeyboardInterrupt`` between words, as in Python,
+        and a traced or profiled run hands its records over every few
+        thousand words, so that it holds a bounded number."""
         with _native_errors():
-            cycles = self._native.run(limit, trace is not None)
-        if trace is not None:
-            records = self._native.take_records()
-            for number, native in enumerate(records):
-                trace.write(dataclasses.replace(_record(native), cycle=number))
+            self._native.check_not_at_stop()
+        try:
+            limit = _limit(max_cycles)
+        except TypeError:
+            with _native_errors():
+                self._native.run_begin(0)  # Python's checks and run start
+            raise
+        profiler = self._profiler
+        keep = trace is not None or profiler is not None
+        if profiler is not None:
+            profiler.sync()
+        with _native_errors():
+            self._native.run_begin(limit)
+        numbering = itertools.count()  # the trace's record numbers
+        try:
+            while (cycles := self._native.run_more(keep)) is None:
+                self._drain(trace, numbering)
+        finally:
+            self._drain(trace, numbering)
+            if profiler is not None:
+                profiler.fill()
         return RunResult(self.status, cycles)
+
+    def _drain(self, trace: TraceWriter | None, numbering: Iterator[int]) -> None:
+        """Hand the records the run kept to the profiler and the trace."""
+        records = self._native.take_records()
+        if self._profiler is not None:
+            self._profiler.feed(records)
+        if trace is not None:
+            for native in records:
+                trace.write(dataclasses.replace(_record(native), cycle=next(numbering)))
 
     @property
     def status(self) -> Status:
@@ -210,13 +308,18 @@ class RustModel:
     def reset(self, fmt: ElementFormat) -> None:
         """See ``ReferenceModel.reset``. (A loaded program has no
         ``ACTIVATE.EXACT``, the one FP32-only instruction: Rust has not ported it.)"""
+        with _native_errors():
+            self._native.check_not_at_stop()
         checked = check_format(fmt)
-        self._native.reset()
+        with _native_errors():
+            self._native.reset()
         self._enables.clear()
         self._fmt = checked
 
     def set_fault_enable(self, fault: FaultId, enabled: bool) -> None:
         """See ``ReferenceModel.set_fault_enable``."""
+        with _native_errors():
+            self._native.check_not_at_stop()
         hash(fault)  # as in Python, which keys a dict by it: TypeError if unhashable
         try:
             fid = FaultId(fault)
@@ -301,6 +404,110 @@ class RustModel:
         words = (0 if raw is None else _imem_word(raw) for raw in self._native.program_words())
         return program_trace_header(self._fmt, words)
 
+    def debug_run(
+        self,
+        callback: Callable[[int], DebugAction],
+        break_on_entry: bool,
+        max_cycles: int | None,
+        control: RunControl | None,
+    ) -> RunResult:
+        """See ``ReferenceModel.debug_run``; *callback* takes the words
+        retired so far (the facade passes the model itself).
+
+        The run goes from stop to stop in Rust, and returns to Python only at
+        a stop: there it reports to *control*, calls *callback* (no borrow of
+        the extension's model is held, so the callback's host writes reach
+        it) and reads *control* again. ``ipu_emu.emulator.run_with_debug`` is
+        the reference.
+        """
+        with _native_errors():
+            self._native.check_not_at_stop()
+        control = control if control is not None else RunControl()
+        try:
+            limit = _limit(max_cycles)
+        except TypeError:
+            # Python's run starts, reads the control, raises at its first
+            # word and reports the end.
+            with _native_errors():
+                self._native.debug_begin(0, False, False)
+            self._native.debug_finish(False)
+            _ = control.breakpoints, control.run_target
+            control.report_end(None, None)
+            raise
+        profiler = self._profiler
+        with _native_errors():
+            self._native.debug_begin(limit, bool(break_on_entry), profiler is not None)
+        interrupted = False
+        try:
+            if profiler is not None:
+                profiler.sync()
+            # Read before the run's try, as Python reads them: an error here
+            # reports no end.
+            pcs = _pcs(control.breakpoints), _pcs((control.run_target,))
+            try:
+                self._debug_stops(callback, control, *pcs)
+            finally:
+                last_pc = self._native.debug_last_pc()
+                control.report_end(last_pc, self._imem_fields(last_pc))
+        except EmulatorFault:
+            # As PythonModel.debug_run: a callback that raises EmulatorFault
+            # ends the run as if it returned (the fault is not the model's).
+            pass
+        except KeyboardInterrupt:
+            # Ctrl-C ends the run as a quit, as in Python (unless the run had
+            # ended already). Rust takes signals only between words.
+            interrupted = True
+        finally:
+            records = self._native.debug_take_records()
+            cycles, _, quit = self._native.debug_finish(interrupted)
+            if profiler is not None:
+                profiler.feed(records)
+                profiler.fill()
+        return RunResult(self.status, cycles, quit)
+
+    def _profile_records(self) -> None:
+        """Show the profiler the words the debug run ran since the last call."""
+        if self._profiler is not None:
+            self._profiler.feed(self._native.debug_take_records())
+
+    def _debug_stops(
+        self,
+        callback: Callable[[int], DebugAction],
+        control: RunControl,
+        breakpoints: list[int],
+        target: list[int],
+    ) -> None:
+        """Run to each stop, report it, call back, carry on; until the run
+        ends. *breakpoints* and *target* are the control's, read at the start."""
+        keep = self._profiler is not None
+        while True:
+            with _native_errors():
+                stop = self._native.debug_next_stop(
+                    breakpoints, target[0] if target else None, keep
+                )
+            self._profile_records()
+            if stop is None:
+                return  # a HALT or a fault
+            reasons, cycles, last_pc = stop
+            if not reasons:
+                continue  # the records were handed over: run on
+            control.report_stop(reasons, last_pc, self._imem_fields(last_pc))
+            action = callback(cycles)
+            quit = action == DebugAction.QUIT
+            if not quit and self.status.pc < INST_MEM_WORDS:
+                breakpoints, target = _pcs(control.breakpoints), _pcs((control.run_target,))
+            if self._profiler is not None:
+                self._profiler.sync()  # the callback's register writes
+            with _native_errors():
+                if self._native.debug_resume(quit, action == DebugAction.STEP):
+                    return
+
+    def _imem_fields(self, pc: int | None) -> dict[str, int] | None:
+        """IMEM entry *pc* decoded (field name to value), as
+        ``RunControl`` reports a word; ``None`` for no PC or an empty entry."""
+        raw = None if pc is None else self._native.read_imem(pc)
+        return None if raw is None else DecodedWord.from_word(int.from_bytes(raw, "little"))
+
     def _observe(self, callback: Callable[..., None]) -> Callable[[], None]:
         """Keep *callback* until the returned function detaches it. The XMEM
         slots' port (LOAD, ACC, AAQ) calls them."""
@@ -338,23 +545,40 @@ class RustModel:
         """Not yet ported."""
         _not_ported("table_row")
 
-    def debug_run(
-        self,
-        callback: Callable[[int], DebugAction],
-        break_on_entry: bool,
-        max_cycles: int | None,
-        control: RunControl | None,
-    ) -> RunResult:
-        """Not yet ported."""
-        _not_ported("debug_run")
-
     def attach_alias_profile(self, profile: AliasProfile) -> None:
-        """Not yet ported."""
-        _not_ported("attach_alias_profile")
+        """See ``ReferenceModel.attach_alias_profile``: the checks of
+        ``PythonModel.attach_alias_profile``, in its order. The model fills
+        the profile (``rust_alias``)."""
+        with _native_errors():
+            self._native.check_not_at_stop()
+            self._native.check_writable()
+        if not isinstance(profile, AliasProfile):
+            raise ConfigurationError(f"{profile!r} is no AliasProfile")
+        current = self._profiler
+        bridge = profile.observer
+        if bridge is not None and bridge.state is self:
+            return  # already attached: it carries on
+        # A profile this model fills is filled, yet still attached here: the
+        # model it belongs to is checked first.
+        if bridge is not None and bridge.state is not None:
+            raise ConfigurationError("an AliasProfile belongs to a single model")
+        if profile.filled:
+            raise ConfigurationError("a filled AliasProfile is a result: attach a new one")
+        check_profilable(self._imem_fields(pc) for pc in range(INST_MEM_WORDS))
+        if bridge is not None:
+            profile.detach()  # its model is gone (collected): the profile is free again
+        if current is not None:
+            current.detach()  # the replaced profile keeps its report
+        self._profiler = RustAliasProfiler(profile, self._native, self._fmt, self)
+
+    def kept_peak(self) -> int:
+        """Test hook, not part of ``ReferenceModel``: the most records the
+        extension held for Python at once since the last call."""
+        return int(self._native.kept_peak())
 
     def alias_profile(self) -> AliasProfile | None:
-        """Not yet ported."""
-        _not_ported("alias_profile")
+        """See ``ReferenceModel.alias_profile``."""
+        return None if self._profiler is None else self._profiler.profile
 
 
 # ---------------------------------------------------------------------------

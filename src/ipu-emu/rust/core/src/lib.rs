@@ -18,5 +18,8 @@ pub mod word;
 mod dispatch;
 mod slots;
 
-pub use model::{LoadError, Model, NotPorted, RunState, Stats, Status};
-pub use record::{CommitRecord, FaultInfo, Outcome};
+pub use model::{
+    DebugEnd, DebugProgress, LoadError, Model, NotPorted, RunCursor, RunState, Stats, Status,
+    StopReasons,
+};
+pub use record::{CommitRecord, Discard, FaultInfo, Outcome};

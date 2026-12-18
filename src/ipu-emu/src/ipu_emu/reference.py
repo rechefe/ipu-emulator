@@ -501,7 +501,6 @@ class ReferenceModel:
 
         Raises:
             ConfigurationError: As :meth:`step`.
-            NotYetPortedError: The Rust backend (2.4.0): it has no debug run yet.
         """
         return self._model.debug_run(
             lambda cycles: callback(self, cycles), break_on_entry, max_cycles, control
@@ -518,8 +517,8 @@ class ReferenceModel:
         attachment, and its metadata holds the caller's names with the
         model's ``mode`` and ``dtype``. A backend that measures the aliases
         itself writes the report with ``AliasProfile.fill()`` then; the
-        Python backend records into the profile as it runs (2.4.0: the Rust
-        backend raises :class:`~ipu_emu.errors.NotYetPortedError`).
+        Python backend records into the profile as it runs; the Rust
+        backend (2.4.0) fills it with the same report.
 
         Args:
             profile: A new ``AliasProfile``, or the one attached before.

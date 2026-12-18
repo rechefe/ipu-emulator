@@ -282,11 +282,13 @@ class PythonModel:
         self._writable()
         if not isinstance(profile, AliasProfile):
             raise ConfigurationError(f"{profile!r} is no AliasProfile")
-        if profile.filled:
-            raise ConfigurationError("a filled AliasProfile is a result: attach a new one")
         bridge = profile.observer
+        # The model a profile belongs to first: one the Rust backend fills is
+        # filled, yet still attached there.
         if bridge is not None and bridge.state is not None and bridge.state is not self._state:
             raise ConfigurationError("an AliasProfile belongs to a single model")
+        if profile.filled:
+            raise ConfigurationError("a filled AliasProfile is a result: attach a new one")
         if bridge is not None and bridge.state is None:
             profile.detach()  # its model is gone (collected): the profile is free again
         old = self._state.alias_profile

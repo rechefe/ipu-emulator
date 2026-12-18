@@ -163,6 +163,36 @@ class AliasProfile:
             raise ConfigurationError("an AliasProfile belongs to a single IpuState")
         return self._bridge
 
+    def bind_backend(self, bridge) -> None:
+        """Hand the profile to a backend that measures the aliases itself
+        (internal): *bridge* stands in for the observer, so :meth:`fill`
+        refuses other callers and another model refuses the profile.
+
+        Raises:
+            ConfigurationError: The profile is filled or already bound.
+        """
+        if self._filled is not None:
+            raise ConfigurationError("a filled AliasProfile is a result: attach a new one")
+        if self._bridge is not None:
+            raise ConfigurationError("an AliasProfile belongs to a single model")
+        self._bridge = bridge
+
+    def fill_as(self, bridge, report: Mapping[str, Any]) -> None:
+        """:meth:`fill` by the backend that :meth:`bind_backend` bound with
+        *bridge* (internal); the profile stays bound.
+
+        Raises:
+            ConfigurationError: *bridge* is not the bound one, or *report*
+                is not a schema-1 report.
+        """
+        if self._bridge is not bridge:
+            raise ConfigurationError("only the model this AliasProfile is attached to fills it")
+        self._bridge = None
+        try:
+            self.fill(report)
+        finally:
+            self._bridge = bridge
+
     def detach(self) -> None:
         """Stop recording: the observer stops watching its state, and the
         profile is free to :meth:`bind` another."""
