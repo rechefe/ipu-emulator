@@ -1,0 +1,3992 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Documentation for IPU emulator and assembly language">
+      
+      
+        <meta name="author" content="IPU Development Team">
+      
+      
+      
+        <link rel="prev" href="../../kernels/">
+      
+      
+        <link rel="next" href="../policies/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../../../../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.7.7">
+    
+    
+      
+        <title>Vision-language-action models - IPU Emulator</title>
+      
+    
+    
+      <link rel="stylesheet" href="../../../../assets/stylesheets/main.ec1eaa64.min.css">
+      
+        
+        <link rel="stylesheet" href="../../../../assets/stylesheets/palette.ab4e12ef.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+      <link rel="stylesheet" href="../../../../css/timeago.css">
+    
+    <script>__md_scope=new URL("../../../..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="deep-purple" data-md-color-accent="purple">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#vision-language-action-models" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+      <div data-md-color-scheme="default" data-md-component="outdated" hidden>
+        
+      </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow md-header--lifted" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="../../../.." title="IPU Emulator" class="md-header__button md-logo" aria-label="IPU Emulator" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            IPU Emulator
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Vision-language-action models
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="deep-purple" data-md-color-accent="purple"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="deep-purple" data-md-color-accent="purple"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+          <a href="javascript:void(0)" class="md-search__icon md-icon" title="Share" aria-label="Share" data-clipboard data-clipboard-text="" data-md-component="search-share" tabindex="-1">
+            
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M18 16.08c-.76 0-1.44.3-1.96.77L8.91 12.7c.05-.23.09-.46.09-.7s-.04-.47-.09-.7l7.05-4.11c.54.5 1.25.81 2.04.81a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3c0 .24.04.47.09.7L8.04 9.81C7.5 9.31 6.79 9 6 9a3 3 0 0 0-3 3 3 3 0 0 0 3 3c.79 0 1.5-.31 2.04-.81l7.12 4.15c-.05.21-.08.43-.08.66 0 1.61 1.31 2.91 2.92 2.91s2.92-1.3 2.92-2.91A2.92 2.92 0 0 0 18 16.08"/></svg>
+          </a>
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+        <div class="md-search__suggest" data-md-component="search-suggest"></div>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/rechefe/ipu-emulator" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+  </div>
+  <div class="md-source__repository">
+    rechefe/ipu-emulator
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+    
+      
+<nav class="md-tabs" aria-label="Tabs" data-md-component="tabs">
+  <div class="md-grid">
+    <ul class="md-tabs__list">
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../../../.." class="md-tabs__link">
+        
+  
+  
+    
+  
+  Home
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../../../getting-started/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Getting started
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../../../how-to/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  How-to
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+    
+  
+  
+    
+    
+      <li class="md-tabs__item md-tabs__item--active">
+        <a href="../../../../reference/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Reference
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../../../explanation/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Explanation
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../../../specs/ARCH-ipu-top/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Specs and requirements
+
+        </a>
+      </li>
+    
+  
+
+    
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../../../../requirements/open-questions/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Open questions
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../../../../release-log/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Release log
+
+      </a>
+    </li>
+  
+
+      
+    </ul>
+  </div>
+</nav>
+    
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+  
+
+
+  
+
+<nav class="md-nav md-nav--primary md-nav--lifted md-nav--integrated" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="../../../.." title="IPU Emulator" class="md-nav__button md-logo" aria-label="IPU Emulator" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    IPU Emulator
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/rechefe/ipu-emulator" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+  </div>
+  <div class="md-source__repository">
+    rechefe/ipu-emulator
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_2" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../../../../getting-started/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Getting started
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_2" id="__nav_2_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Getting started
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="https://github.com/rechefe/ipu-emulator/releases/download/guide-latest/getting-started.pdf" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Getting Started guide (PDF)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_3" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../../../../how-to/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    How-to
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_3" id="__nav_3_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    How-to
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../../how-to/write-a-kernel/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Write a kernel
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../../how-to/add-an-instruction/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Add an instruction
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../../how-to/debug-a-kernel/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Debug a kernel
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../../how-to/step-through-a-kernel-run/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Step through a kernel run
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../../how-to/inspector/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Cycle Inspector
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../../how-to/reference-model-cocotb/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Use the reference model from cocotb
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+        
+        
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" checked>
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../../../../reference/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reference
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_4" id="__nav_4_label" tabindex="">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Reference
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+          
+          
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_4_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_4_2" id="__nav_4_2_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ISA
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_4_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    ISA
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../../reference/isa/instructions/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Instructions
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../../reference/isa/operand-types/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Operand types
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../../reference/isa/registers/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Registers
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../../reference/isa/configuration-registers/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Configuration registers
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../../reference/isa/activate-quantize/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ACTIVATE.QUANTIZE, ACTIVATE.EXACT and LD.LUT
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../../reference/isa/assembly-syntax/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Assembly syntax
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../../reference/isa/instruction-format/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Instruction format
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../../reference/isa/programmer-guide/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Programmer's guide
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../../reference/kernel-toml/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    kernel.toml
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../../reference/cli/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Command-line tools
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../../reference/reference-model-api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reference model API
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+          
+          
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4_6" checked>
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../../../" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Kernels
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_4_6" id="__nav_4_6_label" tabindex="">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_4_6_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_4_6">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Kernels
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../softmax/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Softmax
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../convolutions/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Convolutions
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../linear-layers/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Linear layers
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../normalization-and-shaping/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Normalization and shaping
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../attention/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Attention
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../mobilevit/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MobileViT-S
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4_6_8" checked>
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../../" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Physical AI
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_4_6_8" id="__nav_4_6_8_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="3" aria-labelledby="__nav_4_6_8_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_4_6_8">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Physical AI
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../kernels/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Kernel catalogue
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Vision-language-action models
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Vision-language-action models
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#smolvla" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        SmolVLA
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="SmolVLA">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#stage-table" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Stage table
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#why-token-major" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Why token-major
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#layer-to-kernel-map" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Layer-to-kernel map
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#assumptions-behind-the-cycle-counts" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Assumptions behind the cycle counts
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#channel-major-alternative" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Channel-major alternative
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#open-items" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Open items
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#pi0-pi05-and-pi0-fast" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        pi0, pi0.5 and pi0-FAST
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#openvla-oft-minivla-and-spatialvla" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        OpenVLA, OFT, MiniVLA and SpatialVLA
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#rdt-1b" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        RDT-1B
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#gr00t-n15" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        GR00T N1.5
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#octo-base" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Octo-Base
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#hpt" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        HPT
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../policies/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Robot policies
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../world-models/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    World models
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../perception/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Perception
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../3d-driving/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    3-D and driving
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/dp3/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Guide: DP3 on the kernels
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/smolvla/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Guide: SmolVLA on the kernels
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../open-items/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Open items
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../../reference/code-conventions/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Code conventions
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../../reference/code-review/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Code review
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../../reference/glossary/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Glossary
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_5" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../../../../explanation/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Explanation
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_5" id="__nav_5_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Explanation
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../../explanation/architecture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Architecture
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../../explanation/timing-model/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Timing model
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../../explanation/element-formats/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Element formats
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../../explanation/isa-idioms/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ISA idioms
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../../explanation/kernel-coverage/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Kernel coverage
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_6" >
+        
+          
+          <label class="md-nav__link" for="__nav_6" id="__nav_6_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Specs and requirements
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Specs and requirements
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_6_1" >
+        
+          
+          <label class="md-nav__link" for="__nav_6_1" id="__nav_6_1_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Specs
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_6_1_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6_1">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Specs
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../../specs/ARCH-ipu-top/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    IPU Top ARCH
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../../specs/cache-unit/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Cache Unit Specification
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../../specs/ARCH-crm/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    CRM ARCH
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../../specs/MAS-stage-aaq-str/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    AaQ Stage MAS
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../../specs/ARCH-stage-aaq-str/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    AaQ Stage ARCH
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../../specs/MAS-stage-accumulator/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Accumulator Stage MAS
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../../specs/ARCH-stage-acc/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Accumulator Stage ARCH
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../../specs/ARCH-stage-mult/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Multiply Stage ARCH
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../../specs/ARCH-stage-ctrl/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Control Stage ARCH
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../../specs/riscv-host-integration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RISC-V Host Integration
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../../specs/mnemonic-rename/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Mnemonic rename (SV names)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../../specs/rtl-migration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RTL migration (SV package)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_6_2" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../../../../requirements/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    HW requirements
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_6_2" id="__nav_6_2_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_6_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    HW requirements
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../../requirements/architecture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Architecture and pipeline
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../../requirements/interfaces/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    External interfaces
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../../requirements/execution-flow/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Execution flow
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../../requirements/memory-access/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Memory access
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../../requirements/faults/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Faults
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../../requirements/debug/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Debug
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../../requirements/host-registers/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Host registers
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../../requirements/open-questions/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Open questions
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../../release-log/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Release log
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+  
+                  
+
+
+  
+    <a href="https://github.com/rechefe/ipu-emulator/edit/master/docs/content/kernels/physical-ai/models/vla.md" title="Edit this page" class="md-content__button md-icon" rel="edit">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M10 20H6V4h7v5h5v3.1l2-2V8l-6-6H6c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h4zm10.2-7c.1 0 .3.1.4.2l1.3 1.3c.2.2.2.6 0 .8l-1 1-2.1-2.1 1-1c.1-.1.2-.2.4-.2m0 3.9L14.1 23H12v-2.1l6.1-6.1z"/></svg>
+    </a>
+  
+  
+    
+      
+    
+    <a href="https://github.com/rechefe/ipu-emulator/raw/master/docs/content/kernels/physical-ai/models/vla.md" title="View source of this page" class="md-content__button md-icon">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M17 18c.56 0 1 .44 1 1s-.44 1-1 1-1-.44-1-1 .44-1 1-1m0-3c-2.73 0-5.06 1.66-6 4 .94 2.34 3.27 4 6 4s5.06-1.66 6-4c-.94-2.34-3.27-4-6-4m0 6.5a2.5 2.5 0 0 1-2.5-2.5 2.5 2.5 0 0 1 2.5-2.5 2.5 2.5 0 0 1 2.5 2.5 2.5 2.5 0 0 1-2.5 2.5M9.27 20H6V4h7v5h5v4.07c.7.08 1.36.25 2 .49V8l-6-6H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h4.5a8.2 8.2 0 0 1-1.23-2"/></svg>
+    </a>
+  
+
+
+<h1 id="vision-language-action-models">Vision-language-action models<a class="headerlink" href="#vision-language-action-models" title="Permanent link">&para;</a></h1>
+<p>Large vision-language-action policies: a vision tower, a Llama- or Gemma-style language model and an action head or expert.</p>
+<p>Cycles are the pinned kernel formulas at the model's shapes, SOL is
+MACs / 128, and <strong>[M]</strong> / <strong>[E]</strong> mark a value no source confirmed and an
+estimate no kernel pins (see <a href="../../#method">Method</a>). The
+kernels are described in the <a href="../../kernels/">catalogue</a>; what is still open
+is on <a href="../../open-items/">Open items</a>.</p>
+<h2 id="smolvla">SmolVLA<a class="headerlink" href="#smolvla" title="Permanent link">&para;</a></h2>
+<ul>
+<li><strong>SmolVLA (action chunk of 50)</strong>: 3,311 M cycles a run, 98.2% of SOL. Rate: 0.30 chunks/s, about 15 actions/s. Fits 512 MiB: no, weights streamed.</li>
+</ul>
+<p>SmolVLA is a 15-query-head, 5-KV-head (group 3), <code>head_dim</code> 64 Llama-style
+stack: a VLM over a 241-token prefix and an action expert over 50 action
+tokens that attends to the prefix, behind a SigLIP vision tower (12 layers,
+hidden 768, 12 heads, 1024 tokens a camera, LayerNorm and GELU-tanh).</p>
+<p><strong>One run is</strong> one action chunk: 3 SigLIP images, the connector, the 16-layer VLM prefix (241 tokens), the 16-layer action expert over 10 flow steps (50 tokens).</p>
+<p>Guide: <a href="../../guides/smolvla/">SmolVLA on the kernels</a> walks one layer from model to kernel calls to cycles.</p>
+<p>There are two mappings. The <strong>token-major</strong> one (features in the lanes) maps
+the whole model and is what the stage table below measures. The <strong>channel-major</strong> one
+(tokens in the lanes, the older kernels) is kept as the alternative; see
+<a href="#channel-major-alternative">Channel-major alternative</a>.</p>
+<h3 id="stage-table">Stage table<a class="headerlink" href="#stage-table" title="Permanent link">&para;</a></h3>
+<p>Cycles and SOL in millions; the rows are grouped by stage.</p>
+<table>
+<thead>
+<tr>
+<th>Stage (kernels)</th>
+<th>Cycles</th>
+<th>SOL</th>
+<th>Utilization</th>
+<th>Share</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>SigLIP patch embed (<code>gemm_tm</code>)</td>
+<td>14.3</td>
+<td>14.2</td>
+<td>99.1%</td>
+<td>0.4%</td>
+</tr>
+<tr>
+<td>SigLIP LayerNorms, 2 a layer + post (<code>layernorm_rows</code>)</td>
+<td>3.5</td>
+<td>-</td>
+<td>-</td>
+<td>0.1%</td>
+</tr>
+<tr>
+<td>SigLIP q (token-major) and k, v (<code>cm_out</code>, bias folded)</td>
+<td>514.3</td>
+<td>509.6</td>
+<td>99.1%</td>
+<td>15.5%</td>
+</tr>
+<tr>
+<td>SigLIP attention, 12 MHA of 1024 x 1024</td>
+<td>468.1</td>
+<td>453.0</td>
+<td>96.8%</td>
+<td>14.1%</td>
+</tr>
+<tr>
+<td>SigLIP out_proj + residual</td>
+<td>171.7</td>
+<td>169.9</td>
+<td>98.9%</td>
+<td>5.2%</td>
+</tr>
+<tr>
+<td>SigLIP fc1 (<code>gelu_tanh</code>) + fc2 + residual</td>
+<td>1,371.0</td>
+<td>1,359.0</td>
+<td>99.1%</td>
+<td>41.4%</td>
+</tr>
+<tr>
+<td>Connector 12288 to 960, 3 cameras</td>
+<td>17.8</td>
+<td>17.7</td>
+<td>99.2%</td>
+<td>0.5%</td>
+</tr>
+<tr>
+<td>VLM q (token-major) and k, v (<code>cm_out</code>)</td>
+<td>48.1</td>
+<td>46.3</td>
+<td>96.3%</td>
+<td>1.5%</td>
+</tr>
+<tr>
+<td>VLM attention, 15 / 5 heads, 241 x 241</td>
+<td>15.5</td>
+<td>13.9</td>
+<td>89.7%</td>
+<td>0.5%</td>
+</tr>
+<tr>
+<td>VLM o_proj + residual</td>
+<td>28.2</td>
+<td>27.8</td>
+<td>98.5%</td>
+<td>0.9%</td>
+</tr>
+<tr>
+<td>VLM gate / up + gated down + residual</td>
+<td>224.2</td>
+<td>222.1</td>
+<td>99.0%</td>
+<td>6.8%</td>
+</tr>
+<tr>
+<td>VLM RMSNorms (folded) and RoPE</td>
+<td>0.2</td>
+<td>-</td>
+<td>-</td>
+<td>0.0%</td>
+</tr>
+<tr>
+<td>Expert cross-attention k / v, hoisted (<code>cm_out</code>)</td>
+<td>3.7</td>
+<td>3.1</td>
+<td>82.4%</td>
+<td>0.1%</td>
+</tr>
+<tr>
+<td>Expert q (token-major)</td>
+<td>43.8</td>
+<td>43.2</td>
+<td>98.6%</td>
+<td>1.3%</td>
+</tr>
+<tr>
+<td>Expert self-attention k / v (<code>cm_out</code>, KV-cache append)</td>
+<td>16.2</td>
+<td>14.4</td>
+<td>89.0%</td>
+<td>0.5%</td>
+</tr>
+<tr>
+<td>Expert self-attention, 50 x 291</td>
+<td>24.1</td>
+<td>17.5</td>
+<td>72.5%</td>
+<td>0.7%</td>
+</tr>
+<tr>
+<td>Expert cross-attention, 50 x 241</td>
+<td>16.1</td>
+<td>14.5</td>
+<td>89.7%</td>
+<td>0.5%</td>
+</tr>
+<tr>
+<td>Expert o_proj + residual</td>
+<td>44.0</td>
+<td>43.2</td>
+<td>98.3%</td>
+<td>1.3%</td>
+</tr>
+<tr>
+<td>Expert gate / up + gated down + residual</td>
+<td>279.3</td>
+<td>276.5</td>
+<td>99.0%</td>
+<td>8.4%</td>
+</tr>
+<tr>
+<td>Expert RMSNorms (folded), final norm and RoPE</td>
+<td>0.4</td>
+<td>-</td>
+<td>-</td>
+<td>0.0%</td>
+</tr>
+<tr>
+<td>Expert step I/O (action in / out, time MLP)</td>
+<td>6.4</td>
+<td>6.3</td>
+<td>97.9%</td>
+<td>0.2%</td>
+</tr>
+<tr>
+<td><strong>Total per action chunk</strong></td>
+<td><strong>3,311.0</strong></td>
+<td><strong>3,251.9</strong></td>
+<td><strong>98.2%</strong></td>
+<td></td>
+</tr>
+</tbody>
+</table>
+<p>SigLIP is 77 percent of the cycles (three cameras of 1024 tokens), the
+action expert 13 percent, the VLM prefix 10 percent. Every projection runs at
+95.8 to 99.2 percent; what is left is attention (72 to 96 percent) and the
+partly-empty output tiles of the K / V projections.</p>
+<h3 id="why-token-major">Why token-major<a class="headerlink" href="#why-token-major" title="Permanent link">&para;</a></h3>
+<p>A GEMM with the output features in the lanes fills them whatever the token
+count: 960 outputs use 94 percent of the lanes, 720 use 94 percent, and 2048,
+2560, 768 and 3072 use 100 percent. Tokens in the lanes fill them by the token
+count, so the action expert's 50 tokens use 39 percent. The projections are
+about 85 percent of the model's MACs and SigLIP attention another 14 percent,
+so the layout is chosen for them. Every activation between kernels is
+therefore <code>["tokens", "features"]</code>: row <code>t * T + j</code> holds features
+<code>128 j .. 128 j + 127</code> of token <code>t</code>, <code>T = ceil(features / 128)</code>, zero past
+<code>features</code>. That is the layout of <code>gemv_act</code> and <code>layernorm_rows</code>, so those
+chain with the new kernels without conversion.</p>
+<p>The exception is attention's K and V: they are <strong>channel-major with the keys
+in the lanes</strong> (<code>["kv_heads * head_dim", "keys"]</code>), written directly by
+<code>gemm_tm</code>'s <code>cm_out</code> mode, so the scores stream K^T rows against the Q
+scalars and <code>P V</code> runs as lane dot products. The prefix K and V are produced
+once per chunk and reused by 16 x 10 expert layer calls, so their costlier
+layout is paid once.</p>
+<h3 id="layer-to-kernel-map">Layer-to-kernel map<a class="headerlink" href="#layer-to-kernel-map" title="Permanent link">&para;</a></h3>
+<p>Per-layer map:</p>
+<table>
+<thead>
+<tr>
+<th>Layer</th>
+<th>Kernel</th>
+<th>Note</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>SigLIP patch embedding</td>
+<td><code>gemm_tm</code>, bias, seed</td>
+<td>host im2col of the 16 x 16 patches: Conv2d 16 stride 16 is a 1024 x 768 GEMM; the learned position embedding rides in as the seed (<code>has_residual</code>, seed = <code>pos_emb</code> + bias): 6,144 cycles a camera, no extra call</td>
+</tr>
+<tr>
+<td>SigLIP LayerNorms</td>
+<td><code>layernorm_rows</code></td>
+<td>features 768</td>
+</tr>
+<tr>
+<td>SigLIP q, k, v</td>
+<td><code>gemm_tm</code>, bias; q token-major, k and v <code>cm_out</code></td>
+<td>SigLIP has no RoPE, so K needs no rotation</td>
+</tr>
+<tr>
+<td>SigLIP attention</td>
+<td><code>attn_scores_tm</code> (<code>masked = false</code>), <code>attn_softmax_tm</code>, <code>attn_v_tm</code></td>
+<td>plain MHA, 12 heads, 1024 keys</td>
+</tr>
+<tr>
+<td>SigLIP out_proj, fc2</td>
+<td><code>gemm_tm</code>, bias + residual seed</td>
+<td>the residual add is the accumulator seed</td>
+</tr>
+<tr>
+<td>SigLIP fc1</td>
+<td><code>gemm_tm</code>, bias, <code>act_out = gelu_tanh</code></td>
+<td><code>ACTIVATE.EXACT</code> <code>gelu_tanh</code> (id 14)</td>
+</tr>
+<tr>
+<td>connector 12288 to 960</td>
+<td><code>gemm_tm</code></td>
+<td>the pixel shuffle is host-side</td>
+</tr>
+<tr>
+<td>VLM and expert input / post-attention RMSNorm</td>
+<td><code>rmsnorm_rows</code>, <code>weight = false</code></td>
+<td>the host folds <code>diag(w)</code> into the next GEMM's weights: 2 words a token tile instead of 3</td>
+</tr>
+<tr>
+<td>fused q, k, v projection</td>
+<td><code>gemm_tm</code> on a packed <code>[q, k, v]</code> weight</td>
+<td>the buffer feeds <code>rope_tm</code> and <code>attn_scores_tm</code></td>
+</tr>
+<tr>
+<td>RoPE on q and k</td>
+<td><code>rope_tm</code>, in place in the fused qkv buffer</td>
+<td><code>cos</code> / <code>sin</code> gathered by the host per position id</td>
+</tr>
+<tr>
+<td>RoPE on K^T</td>
+<td>channel-major <code>rope</code> (<code>kernels/elementwise/rope</code>)</td>
+<td>K reaches attention channel-major from <code>cm_out</code>, so it is rotated there</td>
+</tr>
+<tr>
+<td><code>Q K^T</code>, softmax, <code>P V</code></td>
+<td><code>attn_scores_tm</code>, <code>attn_softmax_tm</code>, <code>attn_v_tm</code></td>
+<td>resident hand-overs in XMEM; GQA, MHA and masks are CRs; chained by <code>kernels/attention/test_attn_tm_chain.py</code></td>
+</tr>
+<tr>
+<td>output projection</td>
+<td><code>gemm_tm</code>, residual seed</td>
+<td></td>
+</tr>
+<tr>
+<td>gate / up projection</td>
+<td><code>gemm_tm</code> on the fused gate / up weight</td>
+<td>writes <code>gu</code> in the alternating g / u tile layout the gated down_proj reads</td>
+</tr>
+<tr>
+<td>down projection</td>
+<td><code>gemm_tm</code>, <code>gated = true</code>, residual seed</td>
+<td>SwiGLU <code>silu(g) * u</code> is folded into its input pass (3 words a row); no <code>swiglu_gate</code> call</td>
+</tr>
+<tr>
+<td>expert cross-attention K / V</td>
+<td><code>gemm_tm</code>, <code>cm_out</code>, once per chunk</td>
+<td>hoisted out of the step loop</td>
+</tr>
+<tr>
+<td>suffix time MLP, action in / out</td>
+<td><code>gemm_tm</code>, <code>act_out = silu</code></td>
+<td></td>
+</tr>
+<tr>
+<td>residual adds</td>
+<td>fused into the preceding <code>gemm_tm</code></td>
+<td>no <code>residual_add</code> call</td>
+</tr>
+</tbody>
+</table>
+<h3 id="assumptions-behind-the-cycle-counts">Assumptions behind the cycle counts<a class="headerlink" href="#assumptions-behind-the-cycle-counts" title="Permanent link">&para;</a></h3>
+<p><strong>Assumptions behind these numbers.</strong></p>
+<ul>
+<li><strong>SigLIP K / V run through <code>cm_out</code> with their biases folded away</strong>
+  (<code>gemm_tm/pack.py</code>'s <code>fold_kv_bias</code>: K's bias cancels in the softmax, V's
+  moves into out_proj's bias). At 1024 tokens <code>cm_out</code> costs the same as the
+  token-major path (4,761,659 cycles a projection, from the pinned formula; a
+  full-size run exceeds the harness's 1,000,000-cycle case limit).</li>
+<li><strong>The cross-attention K / V projections are hoisted</strong> out of the 10-step
+  loop: they depend only on the prefix, so they run once per chunk instead
+  of once a step (3.7 M cycles a run), which saves about 34 M cycles.</li>
+<li><strong>Host-side steps are not counted</strong>: the embedding gathers, SigLIP's patch
+  im2col, the connector's pixel shuffle and the sinusoidal timestep
+  embedding. The expert's self-attention K / V are appended to the KV cache by
+  <code>gemm_tm</code> itself (<code>cache_write</code>, see <a href="../../kernels/#kv-cache-append">KV-cache append</a>), and that cost is counted.</li>
+<li>The cycle counts are the pinned formulas of each kernel, evaluated at the
+  full-size shapes; the default test tier runs small cases and the full
+  shapes sit in the nightly tier and each kernel's <code>[benchmark]</code>.</li>
+</ul>
+<h3 id="channel-major-alternative">Channel-major alternative<a class="headerlink" href="#channel-major-alternative" title="Permanent link">&para;</a></h3>
+<p>The earlier kernels (<code>rmsnorm</code>, <code>rope</code>, <code>swiglu_gate</code>, <code>gqa_scores</code>,
+<code>gqa_attn_v</code>, documented in the <a href="../../kernels/">catalogue</a>) put the tokens in the lanes. They stay as the
+alternative mapping, and are the better choice when the token count fills the
+lanes and the chain stays channel-major: at <code>lq = lk = 241</code> the channel-major
+attention runs at 91 to 93 percent, against 90 percent for the token-major
+chain with its softmax. At 50 tokens they are the worse choice (<code>rmsnorm</code>
+720 x 50 uses 50 of 128 lanes; attention is 56.7 percent against 72 to 89
+percent), and they have no projection kernel to chain with, so a
+channel-major chain takes its GEMMs from the matmul family
+(<a href="../../../linear-layers/">Linear layers</a>).</p>
+<table>
+<thead>
+<tr>
+<th>Layer</th>
+<th>Kernel</th>
+<th>Layout and note</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>input / post-attention RMSNorm</td>
+<td><code>rmsnorm</code></td>
+<td><code>[channels, tokens]</code>, channel-major</td>
+</tr>
+<tr>
+<td>Q, K, V projections</td>
+<td>the matmul family (<a href="../../../linear-layers/">Linear layers</a>)</td>
+<td>not in this page</td>
+</tr>
+<tr>
+<td>RoPE on Q and K</td>
+<td><code>rope</code></td>
+<td>channel-major in and out; <code>cos</code> / <code>sin</code> gathered by the host per position id</td>
+</tr>
+<tr>
+<td><code>scale * Q K^T + mask</code></td>
+<td><code>gqa_scores</code></td>
+<td>Q channel-major (as <code>rope</code> emits it), <strong>K key-major</strong> <code>[kv_heads, lk, head_dim]</code>, mask <code>[lk, lq]</code></td>
+</tr>
+<tr>
+<td>softmax over the keys</td>
+<td><code>softmax_columns</code> (block width 65 or more) or <code>softmax_columns_packed</code> (up to 64)</td>
+<td>key-major blocks, one call per block (<a href="../../../softmax/">Softmax</a>)</td>
+</tr>
+<tr>
+<td><code>P V</code></td>
+<td><code>gqa_attn_v</code></td>
+<td>probabilities as <code>gqa_scores</code> wrote them, <strong>V channel-major</strong> <code>[kv_heads * head_dim, lk]</code>, O channel-major</td>
+</tr>
+<tr>
+<td>output projection, down / up / gate projections</td>
+<td>the matmul family</td>
+<td>not in this page</td>
+</tr>
+<tr>
+<td><code>silu(gate) * up</code></td>
+<td><code>swiglu_gate</code></td>
+<td>channel-major</td>
+</tr>
+<tr>
+<td>residual adds</td>
+<td><code>residual_add</code> (<a href="../../../normalization-and-shaping/">Normalization and shaping</a>)</td>
+<td>elementwise over rows</td>
+</tr>
+</tbody>
+</table>
+<p>K is key-major and <code>rope</code> emits channel-major, so K needs a layout change
+between the two that no kernel here provides (a host transpose today). Q and
+V need none. The MobileViT attention kernels
+(<a href="../../../attention/">Attention</a>) are the fixed-shape ancestors of this pair.</p>
+<h3 id="open-items">Open items<a class="headerlink" href="#open-items" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong>Next optimisation targets, by absolute cycle gap to SOL</strong> (per action
+  chunk): SigLIP attention about 15 M (the softmax's 4 words a row-tile; a
+  max or sum fusion into the neighbouring kernels does not fit the ISA, since
+  AGG reduces only the MULT result), SigLIP MLP about 12 M, expert
+  self-attention about 7 M (291 keys fill 76 percent of 3 key tiles), SigLIP
+  q / k / v about 5 M.</li>
+<li><strong>Expert self-attention is capped at 76 percent lanes.</strong> 291 keys fill 3
+  key tiles of 128 lanes (<code>291 / 384</code>); <code>attn_scores_tm</code> runs at 72 percent
+  there, the lowest row of the stage table.</li>
+<li>The token-major attention kernels require <code>head_dim</code> 64; the rest of the
+  kernel limits are in <a href="../../open-items/#kernel-limits">Open items</a>.</li>
+</ul>
+<p>Per-layer breakdown: <code>bazel run //tools/pai_mapping:pai_mapping_bin -- smolvla</code> (tools/pai_mapping)</p>
+<h2 id="pi0-pi05-and-pi0-fast">pi0, pi0.5 and pi0-FAST<a class="headerlink" href="#pi0-pi05-and-pi0-fast" title="Permanent link">&para;</a></h2>
+<p>pi0 and pi0.5: three SigLIP so400m cameras, the Gemma-2B prefix and the Gemma-300M action expert over 10 flow steps (pi0.5 adds adaRMS and a 968-token prefix). pi0-FAST: the Gemma-2B decode at <code>lq</code> = 1.</p>
+<ul>
+<li><strong>pi0</strong>: 17,316 M cycles a run, 98.8% of SOL. Rate: 0.058 inf/s, 2.9 actions/s. Fits 512 MiB: no, weights streamed.</li>
+<li><strong>pi0.5</strong>: 19,847 M cycles a run, 98.9% of SOL. Rate: 0.05 inf/s, 2.5 actions/s. Fits 512 MiB: no, weights streamed.</li>
+</ul>
+<p><strong>Layer to kernel:</strong></p>
+<ul>
+<li>SigLIP so400m (16 x 72) on <code>attn_scores_hd</code> / <code>attn_v_hd</code>; the linears on <code>gemm_tm</code>, <code>layernorm_rows</code>.</li>
+<li>Gemma 2B and the 300M expert (8 heads, 1 KV head, <code>head_dim</code> 256, MQA) on the same attention pair, <code>rope_tm</code> at 256, GeGLU on <code>gemm_tm</code> with <code>gate_act</code> = <code>gelu_tanh</code>.</li>
+<li>pi0.5 adaRMS: <code>rmsnorm_rows</code> <code>modulate</code> and <code>gated_residual_rows</code>; pi0's flow Euler update <code>x += dt v</code> is <code>gated_residual_rows</code> with gate = dt (104 cycles over 50 x 32).</li>
+<li>pi0-FAST decode: <code>lq</code> = 1 on <code>attn_scores_hd</code> / <code>attn_v_hd</code> or <code>attn_decode_hd</code>.</li>
+</ul>
+<p>pi0's time is the Gemma-2B prefix (76%), mostly its GeGLU MLP.</p>
+<table>
+<thead>
+<tr>
+<th>Model</th>
+<th>Stage</th>
+<th style="text-align: right;">Cycles</th>
+<th style="text-align: right;">% of SOL</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>pi0</td>
+<td>SigLIP So400m x 3 cameras (256 tokens each)</td>
+<td style="text-align: right;">2,612M</td>
+<td style="text-align: right;">98.8</td>
+</tr>
+<tr>
+<td></td>
+<td>Gemma-2B prefix (816 tokens, 18 layers)</td>
+<td style="text-align: right;">13,170M</td>
+<td style="text-align: right;">98.8</td>
+</tr>
+<tr>
+<td></td>
+<td>Gemma-300M expert x 10 flow steps (51 tokens)</td>
+<td style="text-align: right;">1,534M</td>
+<td style="text-align: right;">98.3</td>
+</tr>
+<tr>
+<td></td>
+<td><strong>total: 0.058 inferences/s, 2.9 actions/s</strong></td>
+<td style="text-align: right;"><strong>17,316M</strong></td>
+<td style="text-align: right;"><strong>98.8</strong></td>
+</tr>
+<tr>
+<td>pi0.5</td>
+<td>prefix 968 tokens, adaRMS expert (50 tokens)</td>
+<td style="text-align: right;">19,847M</td>
+<td style="text-align: right;">98.9</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Open items:</strong></p>
+<ul>
+<li>pi0's time is the Gemma-2B prefix (76%), mostly its GeGLU MLP; the weights stream (see <a href="../../#memory-fit">Memory fit</a>).</li>
+<li>pi0.5's adaRMS scale / shift / gate split has no kernel (assumed free tile addressing).</li>
+</ul>
+<p>Per-layer breakdown: <code>bazel run //tools/pai_mapping:pai_mapping_bin -- pi0</code> (tools/pai_mapping)</p>
+<h2 id="openvla-oft-minivla-and-spatialvla">OpenVLA, OFT, MiniVLA and SpatialVLA<a class="headerlink" href="#openvla-oft-minivla-and-spatialvla" title="Permanent link">&para;</a></h2>
+<p>OpenVLA-7B: SigLIP and DINOv2-L vision, a Llama-2 7B prefill and decode. OFT swaps the decode for a parallel action head (1 or 2 images); MiniVLA uses Qwen2.5-0.5B. SpatialVLA (Gemma-2 2B) has no whole-model figure.</p>
+<ul>
+<li><strong>OpenVLA-7B</strong>: 16,613 M (OFT 1 image 19,145 M, 2 images 34,346 M; decode K / V appended a row at a time) cycles a run, 98.6 (OFT 98.9, 98.9)% of SOL. Rate: 0.060 inf/s = 0.42 actions/s; OFT 2.9 / 1.6 actions/s. Fits 512 MiB: no, 27 GB of weights.</li>
+</ul>
+<p><strong>Layer to kernel:</strong></p>
+<ul>
+<li>SigLIP (72) and DINOv2-L (64) on <code>attn_scores_hd</code> / <code>attn_v_hd</code>; the projector and DINOv2 MLP use <code>gemm_tm</code> <code>act_out</code> = <code>gelu</code> (erf).</li>
+<li>Llama-2 7B (32 x 128): <code>rope_tm</code> at 128, SwiGLU on <code>gemm_tm</code> (<code>gated</code>); decode on <code>attn_decode_hd</code>, and the K / V append on <code>gemm_tm</code> <code>cm_row</code> (270k to 140k, about 13% of a decode step).</li>
+<li>MiniVLA's Qwen2.5-0.5B: 14 / 2 heads, 64. SpatialVLA: Gemma-2 2B (8 / 4 heads, 256) with the attention logit softcap 50, GeGLU tanh.</li>
+<li>OFT action head: <code>layernorm_rows</code> at features 28672 (1,803 cycles). Token embeddings: <code>gather_rows</code> (1,662 cycles, 4 calls).</li>
+</ul>
+<p><strong>Open items:</strong></p>
+<ul>
+<li><code>gemm_tm</code> <code>in_features</code> &gt; 16384 and <code>layernorm_rows</code> features &gt; 4096 are limits the OFT head and the 27 GB of weights meet (under 0.1% of the model).</li>
+<li>The argmax of the next token is a host round trip or a one-hot GEMM (see ISA proposals).</li>
+</ul>
+<p>Per-layer breakdown: <code>bazel run //tools/pai_mapping:pai_mapping_bin -- openvla</code> (tools/pai_mapping)</p>
+<h2 id="rdt-1b">RDT-1B<a class="headerlink" href="#rdt-1b" title="Permanent link">&para;</a></h2>
+<ul>
+<li><strong>RDT-1B (3 cameras x 2 frames, SigLIP so400m, 28-layer DiT, 5 steps)</strong>: 15,592 M (SigLIP 51%, adaptors + cross K/V over 4,374 image tokens 28%, DiT 21%) cycles a run, 98.1% of SOL. Rate: 0.064 inf/s, 4.1 actions/s against about 6 Hz. Fits 512 MiB: no: 6.1 GiB of weights (stream a 160 MiB layer at a time), cross K/V cache 0.93 GiB.</li>
+</ul>
+<p><strong>Layer to kernel:</strong></p>
+<ul>
+<li>SigLIP so400m 27 x 27 (729 keys) on the <code>_hd</code> attention pair; 32 x 64 DiT attention including the 4374-key image cross-attention.</li>
+<li>QK-norm on <code>rmsnorm_heads_tm</code> (<code>head_dim</code> 64).</li>
+<li>Adaptors and the cross K / V over 4,374 image tokens on <code>gemm_tm</code>.</li>
+</ul>
+<p><strong>Open items:</strong></p>
+<ul>
+<li>Does not fit: 6.1 GiB of FP32 weights; weight paging (bf16 / int8 weights or streaming) is a system decision, documented only.</li>
+</ul>
+<p>Per-layer breakdown: <code>bazel run //tools/pai_mapping:pai_mapping_bin -- rdt1b</code> (tools/pai_mapping)</p>
+<h2 id="gr00t-n15">GR00T N1.5<a class="headerlink" href="#gr00t-n15" title="Permanent link">&para;</a></h2>
+<ul>
+<li><strong>GR00T N1.5 (1 camera)</strong>: 2,241 M cycles a run, 98.6% of SOL. Rate: 0.45 inf/s, 7.1 actions/s. Fits 512 MiB: not costed (3B parameters, streamed).</li>
+</ul>
+<p><strong>Layer to kernel:</strong></p>
+<ul>
+<li>Qwen3-1.7B (16 / 8 heads, 128) with QK-norm as <code>rmsnorm_rows</code> over <code>[tokens * H, 128]</code>; attention on <code>attn_scores_hd</code> / <code>attn_v_hd</code>.</li>
+<li>The DiT (32 x 48, 49 tokens) on the <code>_hd</code> pair.</li>
+</ul>
+<p><strong>Open items:</strong></p>
+<ul>
+<li>The DiT's 49-key attention runs at 33% (key-lane fill); the connector's 4608 features exceed <code>layernorm_rows</code>' 4096 (under 0.1%).</li>
+</ul>
+<p>Per-layer breakdown: <code>bazel run //tools/pai_mapping:pai_mapping_bin -- gr00t</code> (tools/pai_mapping)</p>
+<h2 id="octo-base">Octo-Base<a class="headerlink" href="#octo-base" title="Permanent link">&para;</a></h2>
+<ul>
+<li><strong>Octo-Base (B / cached C)</strong>: 518.1 M / 272.5 M cycles a run, 97.2% of SOL. Rate: 7.7 / 14.7 actions/s against about 5 Hz <strong>[M]</strong>. Fits 512 MiB: yes, 496 of 537 MB; T5-base runs on the host.</li>
+</ul>
+<p><strong>Layer to kernel:</strong></p>
+<ul>
+<li>Attention on <code>attn_scores_hd</code> / <code>attn_v_hd</code> with <code>kv_tiles</code> (-24.6%); 12 x 64, about 660 tokens, 6,452,704 cycles a layer call at 81.0%.</li>
+<li>T5-base runs on the host.</li>
+</ul>
+<p><strong>Open items:</strong></p>
+<ul>
+<li>Diffusion scheduler updates are on the host.</li>
+</ul>
+<p>Per-layer breakdown: <code>bazel run //tools/pai_mapping:pai_mapping_bin -- octo</code> (tools/pai_mapping)</p>
+<h2 id="hpt">HPT<a class="headerlink" href="#hpt" title="Permanent link">&para;</a></h2>
+<ul>
+<li><strong>HPT-Large (2 cameras, one token a proprio scalar </strong>[M]<strong>)</strong>: 42.9 M (was 44.7 M) cycles a run, 92.3% of SOL. Rate: 23.3 inf/s, about 186 actions/s. Fits 512 MiB: yes, 276 MB.</li>
+</ul>
+<p><strong>Layer to kernel:</strong></p>
+<ul>
+<li>ResNet-18 stems on <code>conv2d_tm_c64b</code> (layer1) and the <code>conv2d_tm</code> family; norms on <code>layernorm_rows</code> <code>act</code> GELU / SiLU; <code>act_out</code> tanh on <code>gemm_tm</code>.</li>
+<li>Attention on the <code>_hd</code> pair (49 keys).</li>
+</ul>
+<p><strong>Open items:</strong></p>
+<ul>
+<li>49-key attention is key-lane-fill bound (see Short-sequence attention in the open items); the 3x3 64-channel conv is 5.6% of the model (<code>MULT.RC.VE2</code> proposal).</li>
+</ul>
+<p>Per-layer breakdown: <code>bazel run //tools/pai_mapping:pai_mapping_bin -- hpt</code> (tools/pai_mapping)</p>
+
+
+
+
+
+
+
+  
+    
+  
+  
+    
+  
+
+
+  <aside class="md-source-file">
+    
+      
+  <span class="md-source-file__fact">
+    <span class="md-icon" title="Last update">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
+    </span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 18, 2026 17:08:56 UTC"><span class="timeago" datetime="2026-12-18T17:08:56+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 18, 2026 17:08:56 UTC">2026-12-18</span>
+  </span>
+
+    
+    
+      
+  <span class="md-source-file__fact">
+    <span class="md-icon" title="Created">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M14.47 15.08 11 13V7h1.5v5.25l3.08 1.83c-.41.28-.79.62-1.11 1m-1.39 4.84c-.36.05-.71.08-1.08.08-4.42 0-8-3.58-8-8s3.58-8 8-8 8 3.58 8 8c0 .37-.03.72-.08 1.08.69.1 1.33.32 1.92.64.1-.56.16-1.13.16-1.72 0-5.5-4.5-10-10-10S2 6.5 2 12s4.47 10 10 10c.59 0 1.16-.06 1.72-.16-.32-.59-.54-1.23-.64-1.92M18 15v3h-3v2h3v3h2v-3h3v-2h-3v-3z"/></svg>
+    </span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 18, 2026 17:08:56 UTC"><span class="timeago" datetime="2026-12-18T17:08:56+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 18, 2026 17:08:56 UTC">2026-12-18</span>
+  </span>
+
+    
+    
+    
+  </aside>
+
+
+
+
+
+                
+  
+  <p class="md-typeset" style="margin-top: 2em;">
+    <a href="https://github.com/rechefe/ipu-emulator/commits/master/docs/content/kernels/physical-ai/models/vla.md">View commit history for this page on GitHub</a>
+  </p>
+  
+  
+
+
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+</div>
+      
+        
+<div class="md-social">
+  
+    
+    
+    
+    
+      
+      
+    
+    <a href="https://github.com/rechefe/ipu-emulator" target="_blank" rel="noopener" title="github.com" class="md-social__link">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "../../../..", "features": ["navigation.tabs", "navigation.tabs.sticky", "navigation.sections", "navigation.indexes", "navigation.expand", "navigation.top", "navigation.tracking", "search.suggest", "search.highlight", "search.share", "toc.integrate", "toc.follow", "content.code.copy", "content.code.annotate", "content.action.edit", "content.action.view"], "search": "../../../../assets/javascripts/workers/search.2c215733.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": {"default": "latest", "provider": "mike"}}</script>
+    
+    
+      <script src="../../../../assets/javascripts/bundle.d7400e89.min.js"></script>
+      
+        <script src="../../../../js/timeago.min.js"></script>
+      
+        <script src="../../../../js/timeago_mkdocs_material.js"></script>
+      
+        <script src="https://unpkg.com/mathjax@3/es5/tex-mml-chtml.js"></script>
+      
+    
+  </body>
+</html>
