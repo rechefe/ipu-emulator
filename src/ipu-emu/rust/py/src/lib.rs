@@ -10,9 +10,12 @@
 //! configuration error, `NotImplementedError(slot, mnemonic, pc)` a program
 //! that uses an instruction not ported yet (the first word that uses it).
 
+use ipu_emu_core::numerics::activations::{self, AaqError, ActivationParams};
+use ipu_emu_core::numerics::{lanes, nx8};
 use ipu_emu_core::{CommitRecord, LoadError, Model};
 use pyo3::exceptions::{PyNotImplementedError, PyValueError};
 use pyo3::prelude::*;
+use pyo3::types::PyBytes;
 
 /// A configuration error, as `ValueError(message)`.
 fn config_error(message: String) -> PyErr {
@@ -144,11 +147,265 @@ impl NativeModel {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Numerics (#344): the scalar functions the slots will use, a batch at a time,
+// for the differential tests in ipu_emu.rust_model. Arrays cross as
+// little-endian bytes: float64 values, uint32 FP32 bit patterns, and a uint8
+// status per value (0: a value; otherwise the exception Python raises).
+// ---------------------------------------------------------------------------
+
+/// A status: the value is a result.
+const OK: u8 = 0;
+/// A status: Python raises `OverflowError` (`math.exp`, or `struct.pack`).
+const OVERFLOW: u8 = 1;
+/// A status: Python raises `EmulatorError` (`ACTIVATE.QUANTIZE`'s activation).
+const EMULATOR_ERROR: u8 = 2;
+
+/// The whole `N`-byte chunks of `raw`; `ValueError` when bytes are left over
+/// (a buffer that is not a whole number of elements is never truncated).
+fn chunks<'a, const N: usize>(raw: &'a [u8], what: &str) -> PyResult<&'a [[u8; N]]> {
+    match raw.as_chunks::<N>() {
+        (whole, []) => Ok(whole),
+        _ => Err(PyValueError::new_err(format!(
+            "{} bytes are no whole number of {what} ({N} bytes each)",
+            raw.len()
+        ))),
+    }
+}
+
+fn f64s(raw: &[u8]) -> PyResult<impl Iterator<Item = f64> + '_> {
+    Ok(chunks::<8>(raw, "float64")?
+        .iter()
+        .map(|b| f64::from_le_bytes(*b)))
+}
+
+fn u32s(raw: &[u8]) -> PyResult<impl Iterator<Item = u32> + '_> {
+    Ok(chunks::<4>(raw, "uint32")?
+        .iter()
+        .map(|b| u32::from_le_bytes(*b)))
+}
+
+/// Results and statuses as (float64 bytes, uint8 bytes).
+fn results<'py>(
+    py: Python<'py>,
+    values: impl Iterator<Item = (f64, u8)>,
+) -> (Bound<'py, PyBytes>, Bound<'py, PyBytes>) {
+    let (mut out, mut status) = (Vec::new(), Vec::new());
+    for (value, code) in values {
+        out.extend_from_slice(&value.to_le_bytes());
+        status.push(code);
+    }
+    (PyBytes::new(py, &out), PyBytes::new(py, &status))
+}
+
+/// `apply_activation(fn_id, x, ...)` of each float64 in `xs`: (results, statuses).
+#[pyfunction]
+fn numerics_activation<'py>(
+    py: Python<'py>,
+    fn_id: u32,
+    xs: &[u8],
+    elu_alpha: f64,
+    window_a: f64,
+    window_b: f64,
+) -> PyResult<(Bound<'py, PyBytes>, Bound<'py, PyBytes>)> {
+    let params = ActivationParams {
+        elu_alpha,
+        window_a,
+        window_b,
+    };
+    Ok(results(
+        py,
+        f64s(xs)?.map(|x| match activations::apply_activation(fn_id, x, &params) {
+            Ok(y) => (y, OK),
+            Err(_) => (0.0, OVERFLOW),
+        }),
+    ))
+}
+
+/// `apply_aaq_activation(fn_id, x)` of each float64 in `xs`: (results, statuses).
+#[pyfunction]
+fn numerics_aaq_activation<'py>(
+    py: Python<'py>,
+    fn_id: u32,
+    xs: &[u8],
+) -> PyResult<(Bound<'py, PyBytes>, Bound<'py, PyBytes>)> {
+    Ok(results(
+        py,
+        f64s(xs)?.map(|x| match activations::apply_aaq_activation(fn_id, x) {
+            Ok(y) => (y, OK),
+            Err(_) => (0.0, EMULATOR_ERROR),
+        }),
+    ))
+}
+
+/// The `EmulatorError` message of `apply_aaq_activation(fn_id, x)`, or None.
+#[pyfunction]
+fn numerics_aaq_error(fn_id: u32, x: f64) -> Option<String> {
+    activations::apply_aaq_activation(fn_id, x)
+        .err()
+        .map(|error: AaqError| error.message())
+}
+
+/// Each FP32 bit pattern (uint32) widened to float64.
+#[pyfunction]
+fn numerics_widen<'py>(py: Python<'py>, bits: &[u8]) -> PyResult<Bound<'py, PyBytes>> {
+    let out: Vec<u8> = u32s(bits)?
+        .flat_map(|b| lanes::widen(b).to_le_bytes())
+        .collect();
+    Ok(PyBytes::new(py, &out))
+}
+
+/// Each float64 rounded to FP32 bits (uint32), as numpy's `astype`.
+#[pyfunction]
+fn numerics_narrow<'py>(py: Python<'py>, xs: &[u8]) -> PyResult<Bound<'py, PyBytes>> {
+    let out: Vec<u8> = f64s(xs)?
+        .flat_map(|x| lanes::narrow(x).to_le_bytes())
+        .collect();
+    Ok(PyBytes::new(py, &out))
+}
+
+/// Each float64 packed as `struct.pack("<f")` does: (FP32 bits as uint32, statuses).
+#[pyfunction]
+fn numerics_pack_f32<'py>(
+    py: Python<'py>,
+    xs: &[u8],
+) -> PyResult<(Bound<'py, PyBytes>, Bound<'py, PyBytes>)> {
+    let (mut out, mut status) = (Vec::new(), Vec::new());
+    for x in f64s(xs)? {
+        let (bits, code) = match lanes::pack_f32(x) {
+            Ok(bits) => (bits, OK),
+            Err(_) => (0, OVERFLOW),
+        };
+        out.extend_from_slice(&bits.to_le_bytes());
+        status.push(code);
+    }
+    Ok((PyBytes::new(py, &out), PyBytes::new(py, &status)))
+}
+
+/// `op` ("add", "sub", "mul" or "max") of each pair of float64 lanes;
+/// `ValueError` when `a` and `b` differ in length.
+#[pyfunction]
+fn numerics_lanes<'py>(
+    py: Python<'py>,
+    op: &str,
+    a: &[u8],
+    b: &[u8],
+) -> PyResult<Bound<'py, PyBytes>> {
+    let f: fn(f64, f64) -> f64 = match op {
+        "add" => lanes::add,
+        "sub" => lanes::sub,
+        "mul" => lanes::mul,
+        "max" => lanes::max,
+        _ => return Err(PyValueError::new_err(format!("no lane op {op:?}"))),
+    };
+    if a.len() != b.len() {
+        return Err(PyValueError::new_err(format!(
+            "lane buffers differ in length: {} and {} bytes",
+            a.len(),
+            b.len()
+        )));
+    }
+    let out: Vec<u8> = f64s(a)?
+        .zip(f64s(b)?)
+        .flat_map(|(x, y)| f(x, y).to_le_bytes())
+        .collect();
+    Ok(PyBytes::new(py, &out))
+}
+
+fn nx8_format(
+    sign: u32,
+    exp_format: u32,
+    num_bits: u32,
+    dynamic: bool,
+) -> PyResult<nx8::Nx8Format> {
+    nx8::Nx8Format::new(sign, exp_format, num_bits, dynamic).map_err(|e| PyValueError::new_err(e.0))
+}
+
+/// `encode_row(values, fmt, active)`: (element bytes, scale, dynamic_exponent,
+/// saturated). `ValueError(message)` where Python raises `IsaValueError`.
+#[pyfunction]
+#[pyo3(signature = (values, sign, exp_format, num_bits, dynamic, active))]
+fn nx8_encode_row<'py>(
+    py: Python<'py>,
+    values: &[u8],
+    sign: u32,
+    exp_format: u32,
+    num_bits: u32,
+    dynamic: bool,
+    active: Option<Vec<bool>>,
+) -> PyResult<(Bound<'py, PyBytes>, u32, u32, bool)> {
+    let format = nx8_format(sign, exp_format, num_bits, dynamic)?;
+    let values: Vec<f64> = f64s(values)?.collect();
+    let row = nx8::encode_row(&values, &format, active.as_deref())
+        .map_err(|e| PyValueError::new_err(e.0))?;
+    Ok((
+        PyBytes::new(py, &row.elements),
+        row.scale,
+        row.dynamic_exponent,
+        row.saturated,
+    ))
+}
+
+/// `dynamic_scores(values, num_bits, active)`: (sum(A), sum(B)).
+#[pyfunction]
+fn nx8_dynamic_scores(
+    values: &[u8],
+    num_bits: u32,
+    active: Option<Vec<bool>>,
+) -> PyResult<(u64, u64)> {
+    let values: Vec<f64> = f64s(values)?.collect();
+    nx8::dynamic_scores(&values, num_bits, active.as_deref())
+        .map_err(|e| PyValueError::new_err(e.0))
+}
+
+/// `decode_element` of each code in `codes`, as float64 bytes.
+#[pyfunction]
+#[allow(clippy::too_many_arguments)] // the format's four fields, as Python passes them
+fn nx8_decode<'py>(
+    py: Python<'py>,
+    codes: &[u8],
+    sign: u32,
+    exp_format: u32,
+    num_bits: u32,
+    dynamic: bool,
+    scale: u32,
+    dynamic_exponent: u32,
+) -> PyResult<Bound<'py, PyBytes>> {
+    let format = nx8_format(sign, exp_format, num_bits, dynamic)?;
+    let out: Vec<u8> = codes
+        .iter()
+        .flat_map(|c| nx8::decode_element(*c, &format, scale, dynamic_exponent).to_le_bytes())
+        .collect();
+    Ok(PyBytes::new(py, &out))
+}
+
+/// `nx8_table(fmt, metadata)`: the 256 values, as float64 bytes.
+#[pyfunction]
+fn nx8_table<'py>(
+    py: Python<'py>,
+    sign: u32,
+    exp_format: u32,
+    num_bits: u32,
+    dynamic: bool,
+    metadata: u32,
+) -> PyResult<Bound<'py, PyBytes>> {
+    let format = nx8_format(sign, exp_format, num_bits, dynamic)?;
+    let out: Vec<u8> = nx8::nx8_table(&format, metadata)
+        .iter()
+        .flat_map(|v| v.to_le_bytes())
+        .collect();
+    Ok(PyBytes::new(py, &out))
+}
+
 /// The Rust reference model (planning/rust-port). `ValueError(message)` is a
 /// configuration error; `NotImplementedError(slot, mnemonic, pc)` a program
 /// that uses an instruction not ported yet.
 #[pymodule]
 mod _native {
     #[pymodule_export]
-    use super::NativeModel;
+    use super::{
+        NativeModel, numerics_aaq_activation, numerics_aaq_error, numerics_activation,
+        numerics_lanes, numerics_narrow, numerics_pack_f32, numerics_widen, nx8_decode,
+        nx8_dynamic_scores, nx8_encode_row, nx8_table,
+    };
 }

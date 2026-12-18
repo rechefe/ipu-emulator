@@ -15,6 +15,13 @@ and change nothing.
 
 A run stays in Rust: no Python object is made per word unless a trace asks
 for the records.
+
+The private ``_native_*`` functions run the port's numerics (the
+activations, NX8 coding and FP32 lane arithmetic) a batch at a time. They are
+test-only, not part of this module's surface: the tests that hold the numerics
+bit-exact with ``ipu_emu.activations``, ``ipu_emu.numerics`` and
+``ipu_isa.nx8`` (#344) call them here, so Python still reaches Rust only
+through this module.
 """
 
 from __future__ import annotations
@@ -24,6 +31,10 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from typing import Any, NoReturn
 
+import numpy as np
+import numpy.typing as npt
+
+from ipu_emu.activations import ActivationParams
 from ipu_emu.alias_profile import AliasProfile
 from ipu_emu.commit import CommitRecord, FaultInfo, Outcome, SlotOp
 from ipu_emu.emulator import DebugAction
@@ -36,8 +47,10 @@ from ipu_emu.stats import RunStats
 from ipu_emu.trace import TraceWriter
 from ipu_emu.xmem_access import XmemAccess
 from ipu_isa.codec.word import pack_program
+from ipu_isa.errors import IsaValueError
 from ipu_isa.faults import ArithmeticEvent, FaultId
 from ipu_isa.formats import ElementFormat
+from ipu_isa.nx8 import EncodedRow, Nx8Format
 
 try:  # built by //src/ipu-emu/rust; absent in a plain checkout
     from ipu_emu import _native
@@ -269,3 +282,154 @@ class RustModel:
     def trace_header(self) -> dict[str, Any]:
         """Not yet ported."""
         _not_ported("trace_header")
+
+
+# ---------------------------------------------------------------------------
+# Numerics (#344): the Rust port's scalar functions, a batch at a time, for the
+# differential tests against ipu_emu.activations, ipu_emu.numerics and
+# ipu_isa.nx8. Arrays cross as little-endian bytes.
+# ---------------------------------------------------------------------------
+
+#: A batch status: the value is a result.
+_STATUS_OK = 0
+#: A batch status: Python raises ``OverflowError`` (``math.exp``, ``struct.pack``).
+_STATUS_OVERFLOW = 1
+#: A batch status: Python raises ``EmulatorError``.
+_STATUS_EMULATOR_ERROR = 2
+
+_F64 = np.dtype("<f8")
+_U32 = np.dtype("<u4")
+
+
+def _extension() -> Any:
+    if _native is None:
+        raise ConfigurationError(
+            "the Rust backend is not built: run under Bazel (//src/ipu-emu:ipu_emu_lib)"
+        )
+    return _native
+
+
+def _f64_bytes(values: npt.ArrayLike) -> bytes:
+    return np.ascontiguousarray(values, dtype=_F64).tobytes()
+
+
+def _batch(raw: tuple[bytes, bytes]) -> tuple[npt.NDArray[np.float64], npt.NDArray[np.uint8]]:
+    values, status = raw
+    return np.frombuffer(values, dtype=_F64), np.frombuffer(status, dtype=np.uint8)
+
+
+def _native_activation(
+    fn_id: int, xs: npt.ArrayLike, params: ActivationParams | None = None
+) -> tuple[npt.NDArray[np.float64], npt.NDArray[np.uint8]]:
+    """``apply_activation(fn_id, x, ...)`` of each ``x``, in Rust.
+
+    Returns:
+        The results (0.0 where Python raises) and each one's status
+        (:data:`_STATUS_OK` or :data:`_STATUS_OVERFLOW`).
+    """
+    p = ActivationParams() if params is None else params
+    raw = _extension().numerics_activation(
+        fn_id, _f64_bytes(xs), p.elu_alpha, p.window_a, p.window_b
+    )
+    return _batch(raw)
+
+
+def _native_aaq_activation(
+    fn_id: int, xs: npt.ArrayLike
+) -> tuple[npt.NDArray[np.float64], npt.NDArray[np.uint8]]:
+    """``apply_aaq_activation(fn_id, x)`` of each ``x``, in Rust; ``generic``
+    is the error Python raises with no function declared.
+
+    Returns:
+        The results and their statuses (:data:`_STATUS_OK` or
+        :data:`_STATUS_EMULATOR_ERROR`).
+    """
+    return _batch(_extension().numerics_aaq_activation(fn_id, _f64_bytes(xs)))
+
+
+def _native_aaq_error(fn_id: int, x: float) -> str | None:
+    """The ``EmulatorError`` message of ``apply_aaq_activation(fn_id, x)`` in Rust, or ``None``."""
+    message: str | None = _extension().numerics_aaq_error(fn_id, x)
+    return message
+
+
+def _native_widen(bits: npt.ArrayLike) -> npt.NDArray[np.float64]:
+    """FP32 bit patterns widened to float64, in Rust."""
+    raw = _extension().numerics_widen(np.ascontiguousarray(bits, dtype=_U32).tobytes())
+    return np.frombuffer(raw, dtype=_F64)
+
+
+def _native_narrow(xs: npt.ArrayLike) -> npt.NDArray[np.uint32]:
+    """float64 values rounded to FP32 bit patterns as numpy's ``astype`` does, in Rust."""
+    return np.frombuffer(_extension().numerics_narrow(_f64_bytes(xs)), dtype=_U32)
+
+
+def _native_pack_f32(xs: npt.ArrayLike) -> tuple[npt.NDArray[np.uint32], npt.NDArray[np.uint8]]:
+    """float64 values packed as ``struct.pack("<f")`` does, in Rust.
+
+    Returns:
+        FP32 bit patterns and statuses (:data:`_STATUS_OVERFLOW` where struct raises).
+    """
+    bits, status = _extension().numerics_pack_f32(_f64_bytes(xs))
+    return np.frombuffer(bits, dtype=_U32), np.frombuffer(status, dtype=np.uint8)
+
+
+def _native_lanes(op: str, a: npt.ArrayLike, b: npt.ArrayLike) -> npt.NDArray[np.float64]:
+    """The codec's lane ``op`` (``add``, ``sub``, ``mul`` or ``max``) of each pair, in Rust."""
+    raw = _extension().numerics_lanes(op, _f64_bytes(a), _f64_bytes(b))
+    return np.frombuffer(raw, dtype=_F64)
+
+
+@contextmanager
+def _isa_errors() -> Iterator[None]:
+    try:
+        yield
+    except ValueError as error:
+        raise IsaValueError(str(error)) from None
+
+
+def _format_args(fmt: Nx8Format) -> tuple[int, int, int, bool]:
+    return fmt.sign, fmt.exp_format, fmt.num_bits, fmt.dynamic
+
+
+def _native_nx8_encode_row(
+    values: Sequence[float], fmt: Nx8Format, active: Sequence[bool] | None = None
+) -> EncodedRow:
+    """``ipu_isa.nx8.encode_row``, in Rust.
+
+    Raises:
+        IsaValueError: Where Python raises it, with the same message.
+    """
+    with _isa_errors():
+        elements, scale, dyn, saturated = _extension().nx8_encode_row(
+            _f64_bytes(values), *_format_args(fmt), None if active is None else list(active)
+        )
+    return EncodedRow(elements, scale, dyn, saturated)
+
+
+def _native_nx8_dynamic_scores(
+    values: Sequence[float], num_bits: int = 8, active: Sequence[bool] | None = None
+) -> tuple[int, int]:
+    """``ipu_isa.nx8.dynamic_scores``, in Rust (``num_bits`` 2-8).
+
+    Raises:
+        IsaValueError: Where Python raises it, with the same message.
+    """
+    with _isa_errors():
+        scores: tuple[int, int] = _extension().nx8_dynamic_scores(
+            _f64_bytes(values), num_bits, None if active is None else list(active)
+        )
+    return scores
+
+
+def _native_nx8_decode(
+    codes: bytes, fmt: Nx8Format, scale: int, dynamic_exponent: int = 0
+) -> npt.NDArray[np.float64]:
+    """``ipu_isa.nx8.decode_element`` of each code, in Rust."""
+    raw = _extension().nx8_decode(codes, *_format_args(fmt), scale, dynamic_exponent)
+    return np.frombuffer(raw, dtype=_F64)
+
+
+def _native_nx8_table(fmt: Nx8Format, metadata: int) -> npt.NDArray[np.float64]:
+    """``ipu_emu.numerics.nx8_table``, in Rust."""
+    return np.frombuffer(_extension().nx8_table(*_format_args(fmt), metadata), dtype=_F64)
