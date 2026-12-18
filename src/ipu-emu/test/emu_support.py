@@ -15,6 +15,8 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import Any
 
+import parity_session
+
 from ipu_as.lark_tree import assemble
 from ipu_emu.emulator import DEFAULT_MAX_CYCLES, load_program, run_until_complete
 from ipu_emu.errors import ConfigurationError
@@ -101,7 +103,8 @@ def new_state(
     before *cr* presets whole configuration registers, so a ``cr`` entry wins.
     ``CR14.L`` holds :data:`QF_E4` unless *halves* or *cr* say otherwise.
     *setup* then runs on the state (XMEM contents, register presets). Other
-    keywords go to ``IpuState``.
+    keywords go to ``IpuState``. The parity replay (``conftest.py``) replays
+    every run of the state on both backends.
     """
     kwargs = dict(state_kw)
     if fmt is not None:
@@ -117,6 +120,7 @@ def new_state(
             state.regfile.set_cr(idx, val)
     if setup is not None:
         setup(state)
+    parity_session.watch(state)
     return state
 
 
@@ -224,6 +228,7 @@ def run_both(
     assert states[1].is_halted
     for state in states:
         state.stats.total_cycles = cycles
+        parity_session.ran(state)
     return states
 
 
