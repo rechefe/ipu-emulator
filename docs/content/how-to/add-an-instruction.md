@@ -100,7 +100,10 @@ that uses an instruction it has no handler for raises `NotYetPortedError`. To
 port the instruction, add `pub fn execute_<name>(ipu: &mut Ipu, <operand>: u32, ...)`
 to `src/ipu-emu/rust/core/src/slots/<slot>.rs`, with the operands named and
 ordered as in the entry; the build fails if they differ
-([Code conventions, Rust](../reference/code-conventions.md#rust)).
+([Code conventions, Rust](../reference/code-conventions.md#rust)). Every
+emulator test then replays its programs that use the instruction on both
+backends, and fails on the first difference; until the handler exists, its
+log lists the instruction among those that block programs.
 
 ## Step 3: the test
 
