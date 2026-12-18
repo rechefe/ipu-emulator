@@ -26,8 +26,8 @@
     lr_row in 0..127 within a group, which matters beyond loop bookkeeping:
     lr_row is MULT.RC.VE's `src` scalar-select (Pass 4) and AGG's dest slot, and
     an index >= 128 would silently select R1 instead of R0. A row costs about
-    48 cycles at n = 200 (bazel run //kernels/softmax/softmax_rows_long --
-    --benchmark).
+    48 cycles at n = 200 (bazel run //kernels/softmax/softmax_rows_long:run
+    -- --benchmark).
 
     CROSS-CHUNK REDUCTION (the novelty): a row's max (Pass 1) and sum (Pass 3)
     span cpr chunks. Each pass keeps a RUNNING per-row scalar: AGG.*.FIRST on the

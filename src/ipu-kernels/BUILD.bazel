@@ -46,6 +46,20 @@ py_library(
     ] + [requirement(name) for name in RUNTIME_DEPS],
 )
 
+# The shared references alone (ipu_kernels.reference.ops, numpy and torch only):
+# what the golden actions' tool loads, so editing a pack or a family's code
+# reruns no golden action (//src/ipu-harness:golden_evaluate, #341).
+py_library(
+    name = "reference_ops",
+    srcs = glob([
+        "src/ipu_kernels/__init__.py",
+        "src/ipu_kernels/reference/__init__.py",
+        "src/ipu_kernels/reference/ops/*.py",
+    ]),
+    imports = ["src"],
+    deps = [requirement("numpy")],
+)
+
 # ipu_kernels.<family>: one library per family (packs, stages, layer adapters),
 # which //kernels/<family>:lib depends on.
 [

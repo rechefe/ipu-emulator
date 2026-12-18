@@ -80,7 +80,7 @@ stride = 2
 padding = 0
 generator = "../gen.py:seeded_normal"
 
-# The benchmark points (bazel run :maxpool2d_stride2 -- --benchmark).
+# The benchmark points (bazel run :run -- --benchmark).
 [benchmark]
 points = [
     { channels = 1, height = 2, width = 256 },

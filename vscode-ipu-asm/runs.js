@@ -86,6 +86,9 @@ function kernelCommand(kernel, action, { caseName, options = '', flags = [] } = 
     target ? ['bazel', verb, ...flags.map(shellQuote), requireShape(target, LABEL, `${action} target`), ...tail].join(' ') : null;
   const passCase = ['--', '--case', shellQuote(caseName || 'default'), options].filter(Boolean).join(' ');
   const actions = {
+    // targets.run is the kernel's torch-enabled :run (<entry>_run): a saved case's
+    // options may change the inputs, which the torch-free test target's golden
+    // archive does not hold.
     run: ['run', targets.run, passCase],
     // The terminal debugger: .bazelrc's `run:debug` config.
     debug: ['run --config=debug', targets.run, passCase],

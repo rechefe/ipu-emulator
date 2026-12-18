@@ -40,6 +40,7 @@ from ipu_harness.assembly import AssemblyCache, assemble
 from ipu_harness.cases import Case, inputs_for
 from ipu_harness.compare import Comparison, compare, expected_for, nx8_steps, tier_for
 from ipu_harness.debug import DebugLaunch, attach_alias_profile, debug_run, new_alias_profile
+from ipu_harness.goldens import GoldenArchive
 from ipu_harness.kernel_start import start_kernel, start_rng
 from ipu_harness.manifest import KernelManifest, TensorDecl
 from ipu_harness.packing import Packed, pack, region_fill, stored_rows, unpack
@@ -97,6 +98,10 @@ class RunOptions:
         table_id_order: The table IDs free tables draw from, first to last
             (default ``0..15``): a test passes a permutation to show that no
             program relies on an ID's value.
+        goldens: Take the reference's outputs from this archive (built by
+            Bazel, :mod:`ipu_harness.goldens`) instead of running the
+            reference: no PyTorch. A run it does not hold raises
+            ``GoldenMiss``.
     """
 
     max_cycles: int | None = None
@@ -108,6 +113,7 @@ class RunOptions:
     executor: Executor | None = None
     tables: bool = False
     table_id_order: tuple[int, ...] | None = None
+    goldens: GoldenArchive | None = None
 
     def __post_init__(self) -> None:
         if self.debug is not None and self.trace is not None:
@@ -365,15 +371,20 @@ def _trace_header(words: tuple[int, ...], fmt: Variant) -> dict[str, str]:
     }
 
 
-def _goldens(case: Case, plan: CasePlan, inputs: Mapping[str, Array]) -> dict[str, Array]:
+def _goldens(
+    case: Case, plan: CasePlan, inputs: Mapping[str, Array], archive: GoldenArchive | None
+) -> dict[str, Array]:
     """Each output's expected values. The reference (and torch) loads only when
-    an output has no expected file."""
+    an output has no expected file, and no archive is given."""
     outputs = [t.name for t in plan.manifest.tensors.values() if t.role == "output"]
     ref_out = None
     if any(name not in case.expected for name in outputs):
-        fn = load_reference(plan.manifest)
-        if fn is not None:
-            ref_out = evaluate(fn, inputs, plan.params)
+        if archive is not None:
+            ref_out = archive.reference_outputs(case.name, plan.format, inputs, plan.params)
+        else:
+            fn = load_reference(plan.manifest)
+            if fn is not None:
+                ref_out = evaluate(fn, inputs, plan.params)
     return expected_for(case, plan, ref_out)
 
 
@@ -833,7 +844,7 @@ def run_kernel(
         assert run.status.fault is not None  # a faulted status names its fault
         fault = RunFault(run.status.fault, run.status.pc, _source_line(ran.rendered, run.status.pc))
     elif shared is None or shared.check:
-        golden = _goldens(case, plan, inputs)
+        golden = _goldens(case, plan, inputs, options.goldens)
         comparisons = tuple(
             _compared(name, outputs[name], want, plan) for name, want in golden.items()
         )

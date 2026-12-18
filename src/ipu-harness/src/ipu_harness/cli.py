@@ -58,6 +58,7 @@ from ipu_harness.assembly import AssemblyCache
 from ipu_harness.cases import Case, expand
 from ipu_harness.debug import DebugLaunch
 from ipu_harness.family import ENTRY_SEPARATOR, load_kernel, split_ref
+from ipu_harness.goldens import GoldenArchive
 from ipu_harness.inspector import InspectorRecorder
 from ipu_harness.manifest import KernelManifest
 from ipu_harness.runner import RunOptions, RunResult, run_kernel
@@ -214,7 +215,11 @@ def _formats(case: Case, requested: str | None) -> tuple[Variant, ...]:
 
 
 def _options(
-    args: argparse.Namespace, fmt: Variant, many: bool, debug: DebugLaunch | None
+    args: argparse.Namespace,
+    fmt: Variant,
+    many: bool,
+    debug: DebugLaunch | None,
+    goldens: GoldenArchive | None,
 ) -> RunOptions:
     """The run options of one format: with several, one output folder and trace each."""
     output = None
@@ -235,6 +240,7 @@ def _options(
         executor=recorder,
         alias_profile=args.profile_aliases or args.alias_report is not None,
         tables=args.tables,
+        goldens=goldens,
     )
 
 
@@ -265,7 +271,7 @@ def _report_tables(manifest: KernelManifest, result: RunResult) -> bool:
     return not report.errors
 
 
-def _run(args: argparse.Namespace) -> int:
+def _run(args: argparse.Namespace, goldens: GoldenArchive | None) -> int:
     _check_options(args)
     manifest = load_kernel(args.kernel)
     if args.list_cases:
@@ -273,7 +279,7 @@ def _run(args: argparse.Namespace) -> int:
             print(f"{case.name}  ({', '.join(f.value for f in case.formats)})")
         return 0
     if args.benchmark:
-        return _benchmark(manifest, args)
+        return _benchmark(manifest, args, goldens)
     case = _case(manifest, args.case)
     debug = debug_launch(args.debug, os.environ)
     formats = _formats(case, args.format)
@@ -282,7 +288,7 @@ def _run(args: argparse.Namespace) -> int:
     passed = True
     cache = AssemblyCache()
     for fmt in formats:
-        options = _options(args, fmt, len(formats) > 1, debug)
+        options = _options(args, fmt, len(formats) > 1, debug, goldens)
         with _terminal(debug is not None):
             result = run_kernel(manifest, case, fmt, options, cache=cache)
         print(result.describe())
@@ -328,13 +334,15 @@ def _check_options(args: argparse.Namespace) -> None:
             raise ConfigurationError("--context goes with --trace")
 
 
-def _benchmark(manifest: KernelManifest, args: argparse.Namespace) -> int:
+def _benchmark(
+    manifest: KernelManifest, args: argparse.Namespace, goldens: GoldenArchive | None
+) -> int:
     cases = benchmark.point_cases(manifest)  # refuses a kernel without a [benchmark]
     assert manifest.benchmark is not None
     rows: list[benchmark.BenchRow] = []
     cache = AssemblyCache()
     for fmt in _formats(cases[0], args.format):
-        rows += benchmark.run_benchmark(manifest, fmt, cache=cache)
+        rows += benchmark.run_benchmark(manifest, fmt, cache=cache, goldens=goldens)
     for row in rows:
         if not row.result.passed:
             print(row.result.describe())
@@ -347,11 +355,18 @@ def _benchmark(manifest: KernelManifest, args: argparse.Namespace) -> int:
     return 0 if all(row.result.passed for row in rows) else 1
 
 
-def main(argv: Sequence[str] | None = None) -> int:
-    """The command line. Returns the exit code."""
+def main(argv: Sequence[str] | None = None, *, goldens: Path | None = None) -> int:
+    """The command line. Returns the exit code.
+
+    Args:
+        argv: The arguments (default ``sys.argv[1:]``).
+        goldens: A golden archive (:mod:`ipu_harness.goldens`) to hold the runs
+            to instead of running the reference: what ``bazel run`` of a kernel
+            target passes, so it needs no PyTorch.
+    """
     args = build_parser().parse_args(argv)
     try:
-        return _run(args)
+        return _run(args, None if goldens is None else GoldenArchive(goldens))
     except (IpuError, OSError) as error:
         cause = error.__cause__
         if cause is not None and not isinstance(cause, (IpuError, OSError)):

@@ -14,7 +14,9 @@ slots' busy cycles, the multiplier lanes that carried data, the part of those
 that multiplied by a constant 1 (data routing, not MACs) and the peak MACs
 retired, from the model's statistics (reference-model API 1.1.0); then the ISA
 aliases observed in each run. ``python -m ipu_harness.cli KERNEL --benchmark``
-prints it (``bazel run //kernels/<family>/<kernel> -- --benchmark``).
+prints it (``bazel run //kernels/<family>/<kernel>:run -- --benchmark``, or
+``//kernels/<family>:<entry>_run`` for a registry entry: the points are no
+declared cases, so the golden archive holds none of them).
 """
 
 from __future__ import annotations
@@ -29,6 +31,7 @@ from typing import Any
 from ipu_emu.errors import ConfigurationError
 from ipu_harness.assembly import AssemblyCache
 from ipu_harness.cases import Case, at_values, expand
+from ipu_harness.goldens import GoldenArchive
 from ipu_harness.manifest import BenchmarkDecl, KernelManifest
 from ipu_harness.runner import RunOptions, RunResult, run_kernel
 from ipu_harness.variants import Variant
@@ -128,7 +131,11 @@ def _observed_aliases(profile: Any) -> dict[str, tuple[int, int]]:
 
 
 def run_benchmark(
-    manifest: KernelManifest, fmt: Variant, *, cache: AssemblyCache | None = None
+    manifest: KernelManifest,
+    fmt: Variant,
+    *,
+    cache: AssemblyCache | None = None,
+    goldens: GoldenArchive | None = None,
 ) -> tuple[BenchRow, ...]:
     """Every point of the kernel's ``[benchmark]``, run in ``fmt``.
 
@@ -136,6 +143,8 @@ def run_benchmark(
         manifest: A kernel with a ``[benchmark]``.
         fmt: The element format to run in.
         cache: Reuses programs already assembled.
+        goldens: The goldens to hold the points to (``RunOptions.goldens``);
+            ``None`` runs the reference.
 
     Returns:
         A row per point. A row whose ``result`` did not pass is a wrong answer
@@ -146,7 +155,7 @@ def run_benchmark(
             wrong for it (as ``run_kernel``).
     """
     bench = _decl(manifest)
-    options = RunOptions(max_cycles=bench.max_cycles, alias_profile=True)
+    options = RunOptions(max_cycles=bench.max_cycles, alias_profile=True, goldens=goldens)
     cache = cache or AssemblyCache()
     rows = []
     for point, case in zip(bench.points, point_cases(manifest), strict=True):

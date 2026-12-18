@@ -206,7 +206,7 @@ rows versus 28.48 over 50, despite crossing group boundaries.
 Run them yourself with:
 
 ```bash
-bazel run //kernels/softmax/<kernel> -- --benchmark
+bazel run //kernels/softmax/<kernel>:run -- --benchmark
 ```
 
 A kernel's `[benchmark]` only lists points — overrides of its default case's
@@ -219,7 +219,7 @@ benchmark cannot report a fast wrong answer: a point that fails is shown as
 ```bash
 bazel run //kernels/softmax/softmax_rows_long -- --list-cases
 bazel run //kernels/softmax/softmax_rows_long -- --case default --output out/
-bazel run //kernels/softmax/softmax_rows_long -- --input x=logits.npy --output out/
+bazel run //kernels/softmax/softmax_rows_long:run -- --input x=logits.npy --output out/
 ```
 
 The last replaces the default case's `x` (`(8, 300)` float32) with your own

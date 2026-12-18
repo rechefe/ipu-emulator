@@ -31,11 +31,19 @@ Each kernel under `kernels/` is a Bazel target that runs one of its cases end
 to end, in one element format or all of them, and checks every output against
 its golden: `bazel run //kernels/<family>/<name>`, or
 `//kernels/<family>:<entry>` for a family's registry entry. The target passes
-the kernel itself; the options below come after `--`. `run_kernel` takes the
-kernel's folder instead, for a kernel outside the tree.
+the kernel itself; the options below come after `--`. It takes the goldens
+from the kernel's golden archive, which Bazel builds by running the PyTorch
+reference on every case of the default tier, so it runs no PyTorch and holds
+only the runs `kernel.toml` declares. A run the archive does not hold (an
+`--input` file, `--benchmark`, a nightly case) fails with a message that names
+`//kernels/<family>/<name>:run` (`//kernels/<family>:<entry>_run` for an
+entry), which takes the same options and runs the reference in-process.
+`run_kernel` takes the kernel's folder instead, for a kernel outside the tree,
+and runs the reference in-process too.
 
 ```bash
 bazel run //kernels/softmax/softmax_rows -- --case constant_row --profile-aliases
+bazel run //kernels/softmax/softmax_rows:run -- --case default --input x="$PWD/x.npy"
 bazel run //src/ipu-harness:run_kernel -- path/to/kernel --case default --format all
 ```
 
@@ -44,7 +52,8 @@ fault, if the run faulted, and each output's comparison with its expected
 values. It exits 0 when every run passed; 1 when a run failed or faulted, or
 the request was wrong (one line, no traceback); and 2 for a bug in the
 runner or in the kernel's Python (with the traceback). `bazel test` on the
-same label runs every case in every format.
+same label runs every case in every format; `bazel test` on
+`//kernels/<family>/<name>:<name>_tests` runs the folder's own `test_*.py`.
 
 --8<-- "generated/cli/run-kernel.md"
 

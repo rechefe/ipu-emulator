@@ -154,7 +154,7 @@ Schema
     ``max_cycles``: each run's limit (the model's by default). It needs a
     ``[golden]`` reference or op, which each point is held to; no two points
     may be equal. ``python -m ipu_harness.cli KERNEL --benchmark``
-    (``bazel run :<kernel> -- --benchmark``) runs them;
+    (``bazel run //kernels/<family>/<kernel>:run -- --benchmark``) runs them;
     :mod:`ipu_harness.benchmark`.
 
 ``[golden]`` (optional)
