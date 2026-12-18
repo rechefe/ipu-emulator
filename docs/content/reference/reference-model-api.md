@@ -124,11 +124,30 @@ Rust port gives the same results as the Python emulator, bit for bit. It
 raises `NotYetPortedError` (a `NotImplementedError`, neither a fault nor a
 `ConfigurationError`) and changes nothing for a method it does not implement
 yet, and from `load_program()` for a program that uses an instruction it has
-no handler for. Today it runs `load_program()`, `step()`, `run()`, `status`,
-`stats()` and `element_format()`; `debug_run()`, the alias profile, the
-observers and the host reads and writes are not ported yet. A model with no
+no handler for. Today it runs `load_program()`, `step()`, `run()` (with its
+trace), `debug_run()`, the alias profile, `status`, `stats()`,
+`element_format()` and the register, flag, IMEM and PC reads and writes; the
+XMEM reads and writes and `bind_tables()` are not ported yet. A model with no
 program loaded runs on both as the Python emulator always has: every IMEM
 word is an idle word, and the fetch past IMEM faults F-2.
+
+The Rust port's alias profile reports what the Python emulator's reports,
+for programs whose every instruction is in the LR, COND or BREAK slot
+(`NotYetPortedError` otherwise, from `attach_alias_profile()` or
+`load_program()`). It fills the profile with `fill()` once each `step()`,
+`run()` or `debug_run()` returns, so three things differ from the Python
+backend:
+
+- Inside a `debug_run()` callback, the profile reads as it was when the run
+  started: the words since then are in it once `debug_run()` returns.
+- A profile the model replaced (or whose model was collected) keeps its
+  report, so it is filled: attaching it again is refused, as for any filled
+  profile. Attach a new one.
+- `to_dict()["metadata"]` is a copy made at the last fill, not the profile's
+  own `metadata` dict: an edit to `metadata` shows after the next fill.
+
+A long `run()` or `debug_run()` on the Rust port takes Ctrl-C between words,
+as on Python, and releases the GIL while it runs.
 
 ### Stable re-exports
 

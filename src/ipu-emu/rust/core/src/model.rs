@@ -7,6 +7,10 @@ use crate::machine::{Halt, Ipu, RegFile, RegValue};
 use crate::record::{CommitRecord, Discard, FaultInfo, Outcome, RecordSink, RegWrite};
 use crate::word::{DecodedOp, DecodedWord, decode_word, idle_word};
 
+mod debug;
+
+pub use debug::{DebugEnd, DebugProgress, StopReasons};
+
 /// Whether the model runs, stopped normally, or stopped on a fault.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RunState {
@@ -112,6 +116,45 @@ pub struct Model {
     /// The sticky arithmetic flags, bit `n` for `ARITH_EVENTS[n]`. No ported
     /// instruction raises an arithmetic event yet (ACC and AAQ do).
     arith: u32,
+    /// A debugger's quit ended the last debug run (`IpuState.quit_requested`).
+    quit: bool,
+    /// The debug run in progress, if any ([`Model::debug_begin`]).
+    debug: Option<debug::DebugRun>,
+}
+
+/// What a step, run or debug run in progress does with a BREAK slot.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Cycle {
+    /// The word retired.
+    Retired,
+    /// The word faulted: nothing of it retired.
+    Faulted,
+    /// The word's BREAK slot fired: nothing of it ran.
+    Break,
+}
+
+/// The message of every call refused while a debug run is stopped (Python's
+/// `PythonModel._not_at_stop`).
+const AT_STOP: &str = "refused at a debug_run stop: return from the callback first";
+
+/// A [`Model::run`] in progress, from [`Model::run_start`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RunCursor {
+    limit: i64,
+    cycles: u64,
+    done: bool,
+}
+
+impl RunCursor {
+    /// The words the run has retired so far.
+    pub const fn cycles(&self) -> u64 {
+        self.cycles
+    }
+
+    /// Whether the run ended.
+    pub const fn done(&self) -> bool {
+        self.done
+    }
 }
 
 impl Model {
@@ -131,24 +174,48 @@ impl Model {
             stats: Stats::default(),
             faults: Faults::default(),
             arith: 0,
+            quit: false,
+            debug: None,
         }
+    }
+
+    /// Fails while a debug run is stopped: only reads and the host writes
+    /// may be made then.
+    pub fn check_not_at_stop(&self) -> Result<(), String> {
+        if self.at_stop() {
+            Err(AT_STOP.to_string())
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Whether a debug run is stopped (its callback runs).
+    pub fn at_stop(&self) -> bool {
+        self.debug.as_ref().is_some_and(|run| run.at_stop)
     }
 
     /// Return to reset (`IpuState.reset`): the registers, the PC, the
     /// statistics, the fault enables and flags and the arithmetic flags. IMEM,
     /// the program and the cycle limit are kept; record numbering restarts.
-    pub fn reset(&mut self) {
+    pub fn reset(&mut self) -> Result<(), String> {
+        self.check_not_at_stop()?;
         self.ipu = Ipu::default();
         self.started = false;
         self.next_record = 0;
         self.stats = Stats::default();
         self.faults = Faults::default();
         self.arith = 0;
+        self.quit = false;
+        // A debug run its caller never finished (the caller raised between
+        // its start and its first stop) ends here.
+        self.debug = None;
+        Ok(())
     }
 
     /// Set or clear F-`id`'s enable bit. Clearing F-2 to F-6 is refused: what
     /// a word does with one disabled is not decided (OQ-2).
     pub fn set_fault_enable(&mut self, id: u8, enabled: bool) -> Result<(), String> {
+        self.check_not_at_stop()?;
         check_fault_id(id)?;
         if !enabled && UNDECIDED.contains(&id) {
             return Err(format!(
@@ -210,11 +277,11 @@ impl Model {
         }
     }
 
-    /// Fails unless the host may write the PC: halted, and not after a run
-    /// that halted (reset or load first).
+    /// Fails unless the host may write the PC: stopped in a debug run, or
+    /// halted and not after a run that halted (reset or load first).
     pub fn check_pc_writable(&self) -> Result<(), String> {
         self.check_writable()?;
-        if self.started {
+        if self.started && !self.at_stop() {
             return Err(
                 "the PC of a model that halted after running is not written: \
                         reset or load a program first"
@@ -247,19 +314,35 @@ impl Model {
         let (state, pc, fault) = match self.ipu.halt {
             Some(Halt::Faulted { pc, fault }) => (RunState::Faulted, pc, Some(fault)),
             Some(Halt::Halted { pc }) => (RunState::Halted, pc, None),
-            None if !self.started => (RunState::Halted, self.ipu.pc, None),
+            // Before the first word, or a debugger quit that moved the PC past IMEM.
+            None if !self.started || self.quit_past_imem() => (RunState::Halted, self.ipu.pc, None),
             None => (RunState::Running, self.ipu.pc, None),
         };
         Status { state, pc, fault }
     }
 
-    /// The statistics since the program was loaded.
+    /// The statistics since the program was loaded. While a debug run is in
+    /// progress, `cycles` is still the count from before it (Python writes
+    /// `total_cycles` when a run ends).
     pub fn stats(&self) -> Stats {
-        self.stats
+        let mut stats = self.stats;
+        if let Some(run) = &self.debug {
+            stats.cycles = run.base_cycles;
+        }
+        stats
     }
 
-    /// Fails unless the host may write: only while halted.
+    /// A debugger's quit moved the PC past IMEM (`ipu_debug`'s quit). A
+    /// program that runs off IMEM is not this: its next fetch faults F-2.
+    fn quit_past_imem(&self) -> bool {
+        self.quit && self.ipu.pc >= INST_MEM_WORDS
+    }
+
+    /// Fails unless the host may write: while halted, or stopped in a debug run.
     pub fn check_writable(&self) -> Result<(), String> {
+        if self.at_stop() {
+            return Ok(());
+        }
         match self.status().state {
             RunState::Halted => Ok(()),
             state => Err(format!(
@@ -272,6 +355,7 @@ impl Model {
     /// Load a program file's bytes, only while halted. The PC goes to 0, the
     /// statistics clear and record numbering restarts.
     pub fn load_program(&mut self, bytes: &[u8]) -> Result<(), LoadError> {
+        self.check_not_at_stop().map_err(LoadError::Config)?;
         self.check_writable().map_err(LoadError::Config)?;
         if !bytes.len().is_multiple_of(WORD_BYTES) {
             return Err(LoadError::Config(format!(
@@ -300,9 +384,11 @@ impl Model {
             *entry = Some(*word);
         }
         self.program = program;
+        self.debug = None; // as in reset: an unfinished debug run ends
         self.ipu.pc = 0;
         self.ipu.halt = None;
         self.started = false;
+        self.quit = false;
         self.next_record = 0;
         self.stats = Stats::default();
         Ok(())
@@ -313,7 +399,7 @@ impl Model {
         self.check_steppable()?;
         self.begin();
         let mut records = Vec::with_capacity(1);
-        self.cycle(&mut records);
+        self.cycle(&mut records, false);
         self.started = true;
         Ok(records.pop().expect("a cycle makes one record"))
     }
@@ -326,12 +412,40 @@ impl Model {
         max_cycles: Option<i64>,
         sink: &mut S,
     ) -> Result<u64, String> {
+        let mut cursor = self.run_start(max_cycles)?;
+        self.run_some(&mut cursor, sink, u64::MAX);
+        Ok(cursor.cycles)
+    }
+
+    /// Start a [`Model::run`] that the caller drives a chunk at a time with
+    /// [`Model::run_some`], so that it can drain records and take signals
+    /// between chunks. Nothing is held in the model: a cursor the caller
+    /// drops leaves the model between words, as an interrupted run.
+    pub fn run_start(&mut self, max_cycles: Option<i64>) -> Result<RunCursor, String> {
         self.check_steppable()?;
         self.begin();
-        let limit = max_cycles.unwrap_or(self.cycle_limit);
-        let mut cycles: u64 = 0;
-        while self.ipu.halt.is_none() {
-            if limit != 0 && i128::from(cycles) >= i128::from(limit) {
+        Ok(RunCursor {
+            limit: max_cycles.unwrap_or(self.cycle_limit),
+            cycles: 0,
+            done: false,
+        })
+    }
+
+    /// Run at most `budget` more words of the run `cursor` started; returns
+    /// whether the run ended (a HALT word or a fault).
+    pub fn run_some<S: RecordSink>(
+        &mut self,
+        cursor: &mut RunCursor,
+        sink: &mut S,
+        budget: u64,
+    ) -> bool {
+        let mut words: u64 = 0;
+        while !cursor.done && self.ipu.halt.is_none() {
+            if words == budget {
+                return false;
+            }
+            words += 1;
+            if cursor.limit != 0 && i128::from(cursor.cycles) >= i128::from(cursor.limit) {
                 if self.faults.enabled(fault::F9) {
                     self.fault(fault::F9, sink);
                     break;
@@ -339,12 +453,15 @@ impl Model {
                 // Disabled: the run goes on past the limit, with F-9 sticky.
                 self.faults.sticky |= 1 << fault::F9;
             }
-            if self.cycle(sink) {
-                cycles += 1;
+            if self.cycle(sink, false) == Cycle::Retired {
+                cursor.cycles += 1;
             }
         }
-        self.started = true;
-        Ok(cycles)
+        if !cursor.done {
+            cursor.done = true;
+            self.started = true;
+        }
+        true
     }
 
     /// [`Model::run`], keeping no record.
@@ -353,6 +470,16 @@ impl Model {
     }
 
     fn check_steppable(&self) -> Result<(), String> {
+        self.check_not_at_stop()?;
+        if self.debug.is_some() {
+            return Err("a debug run is in progress".to_string());
+        }
+        if self.ipu.halt.is_none() && self.quit_past_imem() {
+            return Err(format!(
+                "PC {} is past IMEM: reset or load a program first",
+                self.ipu.pc
+            ));
+        }
         match self.ipu.halt {
             Some(Halt::Faulted { pc, fault }) => Err(format!(
                 "faulted (F-{fault} at PC {pc}): reset first (IPU-FLT-7)"
@@ -364,32 +491,30 @@ impl Model {
         }
     }
 
-    /// Start a step or run: the first one after a load starts the statistics.
+    /// Start a step or run: the first one after a load starts the
+    /// statistics; no quit is pending.
     fn begin(&mut self) {
         if !self.started {
             self.stats = Stats::default();
         }
+        self.quit = false;
     }
 
-    /// Run the word at the PC; whether it retired (else it faulted). The
+    /// Run the word at the PC; whether it retired, faulted or (with
+    /// `honour_break`) stopped at its BREAK slot. Without `honour_break` the
     /// BREAK slot is not evaluated (`honour_break=False`). As in
     /// `ipu_emu.cycle`: F-1 (or, disabled, its flag) before anything runs,
-    /// the snapshot, then the slots in issue order, F-3 before the first LR
-    /// sub-slot writes.
-    fn cycle<S: RecordSink>(&mut self, sink: &mut S) -> bool {
-        let pc = self.ipu.pc;
-        let Some(word) = self.program.get(pc as usize) else {
-            self.fault(fault::F2, sink);
-            return false;
+    /// the snapshot, the BREAK slot, then the other slots in issue order,
+    /// F-3 before the first LR sub-slot writes.
+    fn cycle<S: RecordSink>(&mut self, sink: &mut S, honour_break: bool) -> Cycle {
+        let Some(word) = self.fetch(sink) else {
+            return Cycle::Faulted;
         };
-        if word.reserved {
-            if self.faults.enabled(fault::F1) {
-                self.fault(fault::F1, sink);
-                return false;
-            }
-            self.faults.sticky |= 1 << fault::F1;
+        let pc = self.ipu.pc;
+        let word = &self.program[word];
+        if honour_break && Self::break_fires(&mut self.ipu, word) {
+            return Cycle::Break;
         }
-        self.ipu.begin_word();
         let mut lr_checked = false;
         for op in &word.ops {
             match op.instruction.slot {
@@ -398,7 +523,7 @@ impl Model {
                     lr_checked = true;
                     if word.lr_conflict {
                         self.fault(fault::F3, sink);
-                        return false;
+                        return Cycle::Faulted;
                     }
                 }
                 _ => {}
@@ -422,7 +547,37 @@ impl Model {
         } else {
             self.next_record += 1;
         }
-        true
+        Cycle::Retired
+    }
+
+    /// Fetch the word at the PC and start it: F-2 outside the program, F-1
+    /// (or, disabled, its flag) for a reserved encoding, then the snapshot.
+    /// Returns its index in the program; `None` when it faulted.
+    fn fetch<S: RecordSink>(&mut self, sink: &mut S) -> Option<usize> {
+        let index = self.ipu.pc as usize;
+        let Some(word) = self.program.get(index) else {
+            self.fault(fault::F2, sink);
+            return None;
+        };
+        if word.reserved {
+            if self.faults.enabled(fault::F1) {
+                self.fault(fault::F1, sink);
+                return None;
+            }
+            self.faults.sticky |= 1 << fault::F1;
+        }
+        self.ipu.begin_word();
+        Some(index)
+    }
+
+    /// Evaluate `word`'s BREAK slot against the snapshot; whether it fired.
+    /// It writes nothing.
+    fn break_fires(ipu: &mut Ipu, word: &DecodedWord) -> bool {
+        word.ops
+            .iter()
+            .filter(|op| op.instruction.slot == Slot::Break)
+            .for_each(|op| dispatch::execute(ipu, op));
+        ipu.broke
     }
 
     /// The registers the word wrote, at their values now, by bank then index.
@@ -498,5 +653,28 @@ mod tests {
         let error = model.write_register_bytes("r", usize::MAX, &[1, 2]);
         assert!(error.is_err());
         assert!(model.write_register_bytes("lr", usize::MAX, &[1]).is_err());
+    }
+
+    #[test]
+    fn a_run_in_chunks_is_the_run_in_one() {
+        let mut whole = Model::new(0);
+        let mut whole_records = Vec::new();
+        let cycles = whole.run(Some(100), &mut whole_records);
+        let mut chunked = Model::new(0);
+        let mut cursor = chunked.run_start(Some(100)).expect("a new model runs");
+        let (mut records, mut chunk) = (Vec::new(), Vec::new());
+        let mut chunks = 0;
+        while !chunked.run_some(&mut cursor, &mut chunk, 7) {
+            assert!(chunk.len() <= 7, "a chunk keeps at most its budget");
+            records.append(&mut chunk);
+            chunks += 1;
+        }
+        records.append(&mut chunk);
+        assert_eq!(chunks, 14);
+        assert!(cursor.done());
+        assert_eq!(cycles, Ok(cursor.cycles()));
+        assert_eq!(format!("{records:?}"), format!("{whole_records:?}"));
+        assert_eq!(chunked.status(), whole.status());
+        assert_eq!(chunked.stats(), whole.stats());
     }
 }

@@ -18,8 +18,6 @@ import pytest
 from ipu_as.lark_tree import assemble
 from ipu_emu.errors import ConfigurationError, EmulatorFault
 from ipu_emu.reference import (
-    AliasProfile,
-    DebugAction,
     NotYetPortedError,
     ReferenceModel,
     RunResult,
@@ -231,15 +229,15 @@ UNPORTED: dict[str, Callable[[ReferenceModel], Any]] = {
     "write_xmem_metadata": lambda m: m.write_xmem_metadata(0, 1),
     "bind_tables": lambda m: m.bind_tables({0: (0, 1)}),
     "table_row": lambda m: m.table_row(0, 0),
-    "debug_run": lambda m: m.debug_run(lambda model, cycles: DebugAction.CONTINUE),
-    "attach_alias_profile": lambda m: m.attach_alias_profile(AliasProfile()),
-    "alias_profile": lambda m: m.alias_profile(),
 }
 
 #: The ReferenceModel members the Rust backend runs (the parity tests above).
 PORTED = {
+    "alias_profile",
     "arith_flags",
+    "attach_alias_profile",
     "backend",
+    "debug_run",
     "element_format",
     "fault_enabled",
     "fault_flags",

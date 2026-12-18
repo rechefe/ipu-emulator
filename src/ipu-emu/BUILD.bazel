@@ -90,6 +90,7 @@ py_library(
         "test/parity_capture.py",
         "test/parity_replay.py",
         "test/parity_session.py",
+        "test/trace_parity.py",
     ],
     # conftest.py replays every program a test runs on both backends (#343).
     data = [
@@ -572,6 +573,7 @@ py_library(
         "src/ipu_emu/backend.py",
         "src/ipu_emu/program_file.py",
         "src/ipu_emu/python_model.py",
+        "src/ipu_emu/rust_alias.py",
         "src/ipu_emu/rust_model.py",
     ],
     imports = ["src"],
@@ -625,6 +627,94 @@ py_pytest_test(
     name = "test_rust_scalar_slots",
     size = "small",
     srcs = ["test/test_rust_scalar_slots.py"],
+    imports = ["src"],
+    deps = [
+        ":emu_test_support",
+        ":ipu_emu_lib",
+        requirement("pytest"),
+    ],
+)
+
+# The alias profile, Rust against Python (#351): the reports of targeted
+# programs, and how a profile is attached, filled and refused.
+py_pytest_test(
+    name = "test_rust_alias_profile",
+    size = "small",
+    srcs = ["test/test_rust_alias_profile.py"],
+    imports = ["src"],
+    deps = [
+        ":emu_test_support",
+        ":ipu_emu_lib",
+        requirement("pytest"),
+    ],
+)
+
+# debug_run, Rust against Python (#351): the stops, the RunControl contract,
+# the host calls at a stop and how a run ends.
+py_pytest_test(
+    name = "test_rust_debug_run",
+    size = "small",
+    srcs = ["test/test_rust_debug_run.py"],
+    imports = ["src"],
+    deps = [
+        ":emu_test_support",
+        ":ipu_emu_lib",
+        requirement("numpy"),
+        requirement("pytest"),
+    ],
+)
+
+# The trace of every program the emulator tests replay, byte for byte on both
+# backends (#351): these tests again, with the trace_parity plugin wrapping the
+# parity replay (test/trace_parity.py).
+py_pytest_test(
+    name = "test_rust_traces",
+    size = "medium",
+    # Every emulator test the parity replay captures programs from (conftest.py),
+    # so a new one is covered as it is added. Left out: the files that run no
+    # program (static checks, the numerics), the Rust backend's own tests, the
+    # replay and this comparison themselves, and test_table_map.py, which no
+    # target runs.
+    srcs = glob(
+        ["test/test_*.py"],
+        exclude = [
+            "test/test_*parity*.py",
+            "test/test_conformance.py",
+            "test/test_isa_*.py",
+            "test/test_numerics.py",
+            "test/test_one_edit_end_to_end.py",
+            "test/test_package_root.py",
+            "test/test_rust_*.py",
+            "test/test_slot_modules.py",
+            "test/test_table_map.py",
+            "test/test_timing_*.py",
+            "test/test_xmem_access.py",
+        ],
+    ),
+    args = [
+        "-p",
+        "trace_parity",
+        # The session fails if fewer programs were compared (106 today).
+        "--trace-parity-minimum=100",
+    ],
+    imports = ["src"],
+    deps = [
+        "//src/ipu-as:ipu_as_lib",
+        "//src/ipu-isa:ipu_isa_lib",
+        ":emu_test_support",
+        ":ipu_emu_lib",
+        ":timing_probes",
+        requirement("jsonschema"),
+        requirement("numpy"),
+        requirement("pytest"),
+    ],
+)
+
+# The trace comparison itself (#351): it finds an injected difference.
+py_pytest_test(
+    name = "test_trace_parity",
+    size = "small",
+    srcs = ["test/test_trace_parity.py"],
     imports = ["src"],
     deps = [
         ":emu_test_support",
