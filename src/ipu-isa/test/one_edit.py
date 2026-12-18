@@ -49,6 +49,16 @@ def execute_testneg(ipu: Ipu, *, dest: int, src: int) -> None:
 '''
 
 
+#: The Rust handler, as it is appended to the LR slot's Rust module
+#: (``src/ipu-emu/rust/core/src/slots/lr.rs``). The Rust model has no register
+#: file yet, so it ignores its operands (the leading ``_``); the generated
+#: dispatch still checks their names against the spec.
+RUST_HANDLER_SOURCE = """
+/// TESTNEG: `dest = -src` (a test instruction).
+pub fn execute_testneg(_ipu: &mut Ipu, _dest: u32, _src: u32) {}
+"""
+
+
 def entry() -> dict[str, Any]:
     """The spec entry as data (``ENTRY_SOURCE`` evaluated)."""
     source = "{" + ENTRY_SOURCE.strip().rstrip(",") + "}"

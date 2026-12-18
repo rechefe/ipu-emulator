@@ -41,8 +41,18 @@ INST_MEM_SIZE = INST_MEM_WORDS
 DEFAULT_CYCLE_LIMIT = 1_000_000
 
 
-def _check_format(fmt: object) -> ElementFormat:
-    """*fmt* as an :class:`ElementFormat`, or a :class:`ConfigurationError`."""
+def check_format(fmt: object) -> ElementFormat:
+    """*fmt* as an :class:`ElementFormat`, or a :class:`ConfigurationError`.
+
+    Args:
+        fmt: An element format, or its value (``"nx8"``).
+
+    Returns:
+        The format.
+
+    Raises:
+        ConfigurationError: *fmt* names no element format.
+    """
     if isinstance(fmt, ElementFormat):
         return fmt
     try:
@@ -163,7 +173,7 @@ class IpuState:
     # -- element format --------------------------------------------------------
 
     def _set_format(self, fmt: object) -> None:
-        checked = _check_format(fmt)
+        checked = check_format(fmt)
         self._fmt = checked
         self._codec = codec_for(checked)
 
@@ -203,7 +213,7 @@ class IpuState:
                 0007). Nothing is reset.
         """
         if fmt is not None:
-            checked = _check_format(fmt)
+            checked = check_format(fmt)
             check_program_mode(checked, self.inst_mem[: self.program_length])
             self._set_format(checked)
         RegFile().copy_into(self.regfile)

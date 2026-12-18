@@ -95,6 +95,13 @@ This is `TESTNEG`'s, in `lr.py`:
   the encoding alone (a reserved operand code) needs nothing: the emulator
   finds it at fetch.
 
+The Rust backend (`ReferenceModel(backend="rust")`) needs no edit: a program
+that uses an instruction it has no handler for raises `NotYetPortedError`. To
+port the instruction, add `pub fn execute_<name>(ipu: &mut Ipu, <operand>: u32, ...)`
+to `src/ipu-emu/rust/core/src/slots/<slot>.rs`, with the operands named and
+ordered as in the entry; the build fails if they differ
+([Code conventions, Rust](../reference/code-conventions.md#rust)).
+
 ## Step 3: the test
 
 Add a test with the shared emulator test helpers in

@@ -19,6 +19,14 @@ config_setting(
     values = {"define": "ipu_proto=1"},
 )
 
+# The Rust backend: `bazel test --config=rust //...` (= --define=ipu_backend=rust)
+# makes it the default backend of ipu_emu.reference.ReferenceModel
+# (src/ipu-emu/src/ipu_emu/backend.py).
+config_setting(
+    name = "rust_backend",
+    values = {"define": "ipu_backend=rust"},
+)
+
 # Read by the doc tests and the docs build in //docs.
 exports_files([
     ".github/pull_request_template.md",

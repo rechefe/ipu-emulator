@@ -13,6 +13,7 @@ from emu_support import QF_E4, ElementFormat, assemble_program
 
 from ipu_emu.errors import ConfigurationError
 from ipu_emu.geometry import table_row_check
+from ipu_emu.ipu_state import IpuState
 from ipu_emu.reference import API_VERSION, ReferenceModel, RunState
 from ipu_emu.xmem_access import XmemAccess
 from ipu_isa.codec.word import DecodedWord
@@ -186,7 +187,7 @@ def test_a_store_past_the_table_faults_and_writes_nothing(store):
 
 
 def test_the_fault_detail_names_the_table_or_the_offset():
-    state = _model("HALT ;;")._state  # the fault predicate takes the state, as the check phase does
+    state = IpuState()  # the fault predicate takes the state, as the check phase does
     state.table_map = {2: (10, 4)}
     unbound, outside = table_row_check(state, 3, 0), table_row_check(state, 2, 4)
     assert unbound is not None and "table ID 3 is not bound" in unbound[1]

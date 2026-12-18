@@ -4,6 +4,11 @@ Two kinds: an :class:`EmulatorFault` is the hardware faulting while a program
 runs; a :class:`ConfigurationError` is a bad setup, raised before any cycle,
 or a CR content no layout allows (:class:`CrContentError`), raised in the
 check phase of the word that reads it, before any of its writes (ADR 0007).
+
+:class:`NotYetPortedError` is neither: it is the Rust backend declining work
+it does not do yet (planning/rust-port), not a fault of the program or of
+the setup. It is an :class:`EmulatorError` like every class here, and a
+``NotImplementedError``.
 """
 
 from ipu_isa.errors import IpuError
@@ -98,3 +103,37 @@ class DebugOnlyInstructionWarning(UserWarning, IpuError):
     for the next one. Tests turn it into an error, so a kernel cannot start
     relying on such an instruction by accident.
     """
+
+
+class NotYetPortedError(EmulatorError, NotImplementedError):
+    """The selected backend does not implement this yet (planning/rust-port).
+
+    Raised by the Rust backend of :class:`~ipu_emu.reference.ReferenceModel`:
+    by ``load_program`` for a program that uses an instruction it has no
+    handler for (``slot``, ``mnemonic`` and ``pc`` name the first such word),
+    and by any method it has not ported (``slot``, ``mnemonic`` and ``pc``
+    are ``None``). Nothing changes when it is raised. Neither an
+    :class:`EmulatorFault` nor a :class:`ConfigurationError`: no program or
+    setup is wrong. Catch it by name, or as ``NotImplementedError``.
+
+    Attributes:
+        what: What is not ported: ``"lr SET"`` or ``"ReferenceModel.reset"``.
+        slot: The instruction's slot (``ipu_isa.slots`` naming), or ``None``.
+        mnemonic: The instruction's mnemonic, or ``None``.
+        pc: The first word that uses the instruction, or ``None``.
+    """
+
+    def __init__(
+        self,
+        what: str,
+        *,
+        slot: str | None = None,
+        mnemonic: str | None = None,
+        pc: int | None = None,
+    ) -> None:
+        where = "" if pc is None else f" (PC {pc})"
+        super().__init__(f"not yet ported to the Rust backend: {what}{where}")
+        self.what = what
+        self.slot = slot
+        self.mnemonic = mnemonic
+        self.pc = pc

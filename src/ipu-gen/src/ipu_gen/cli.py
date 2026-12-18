@@ -8,6 +8,7 @@ bazel run //src/ipu-gen:ipu-gen -- union-layout-svg /tmp/union_layout.svg
 bazel run //src/ipu-gen:ipu-gen -- vscode-data [OUT_DIR]
 bazel run //src/ipu-gen:ipu-gen -- verify-sv-package path/to/ipu_instr_pkg.sv
 bazel run //src/ipu-gen:ipu-gen -- inspector-trace TRACE CONTEXT OUTPUT [--max-cycles N]
+bazel run //src/ipu-gen:ipu-gen -- rust-tables --out-dir /tmp/rs src/ipu-emu/rust/core/src/slots/*.rs
 
 Under ``bazel run`` a relative path is the caller's (``BUILD_WORKING_DIRECTORY``).
 """
@@ -21,7 +22,7 @@ from pathlib import Path
 
 import click
 
-from ipu_gen import docs_pages, inspector_trace, layout_svg, vscode_data
+from ipu_gen import docs_pages, inspector_trace, layout_svg, rust_tables, vscode_data
 from ipu_gen import sv_package as sv
 
 
@@ -134,6 +135,23 @@ def inspector_trace_command(trace: Path, context: Path, output: Path, max_cycles
     except (inspector_trace.TraceError, OSError) as error:
         raise click.ClickException(str(error)) from None
     _caller_path(output).write_text(json.dumps(document, separators=(",", ":")) + "\n", "utf-8")
+
+
+@cli.command("rust-tables")
+@click.option("--out-dir", required=True, type=click.Path(file_okay=False, path_type=Path))
+@click.argument("handlers", nargs=-1, type=click.Path(dir_okay=False, path_type=Path))
+def rust_tables_command(out_dir: Path, handlers: tuple[Path, ...]) -> None:
+    """Write the Rust emulator's isa.rs and dispatch.rs into OUT_DIR.
+
+    HANDLERS are the slot modules (slots/<slot>.rs) whose execute_* handlers
+    the dispatch calls; a handler that does not match the spec fails.
+    """
+    try:
+        rust_tables.generate_rust_tables(
+            _caller_path(out_dir), [_caller_path(path) for path in handlers]
+        )
+    except rust_tables.HandlerError as error:
+        raise click.ClickException(str(error)) from None
 
 
 @cli.command("verify-sv-package")

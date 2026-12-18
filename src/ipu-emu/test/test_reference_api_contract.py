@@ -627,6 +627,21 @@ SNAPSHOTS["2.3.0"] = {
 #: internal (the profiler's observer plumbing, for one).
 _ALIAS_PROFILE_MEMBERS = ("__init__", "fill", "format_summary", "to_dict", "to_json")
 
+# 2.4.0: the backend (planning/rust-port, D12): ReferenceModel(backend=...),
+# ReferenceModel.backend, and NotYetPortedError, which the Rust backend raises
+# for what it does not implement yet. An addition: the default backend is the
+# Python emulator, which behaves as before.
+SNAPSHOTS["2.4.0"] = {
+    **SNAPSHOTS["2.3.0"],
+    "__all__": sorted([*SNAPSHOTS["2.3.0"]["__all__"], "NotYetPortedError"]),
+    "ReferenceModel": {
+        **SNAPSHOTS["2.3.0"]["ReferenceModel"],
+        "__init__": "(self, fmt: 'ElementFormat' = <ElementFormat.NX8: 'nx8'>, *,"
+        " backend: 'str | None' = None) -> 'None'",
+        "backend": "property",
+    },
+}
+
 _RECORD_TYPES = (CommitRecord, SlotOp, RegWrite, XmemWrite, XmemMetaWrite, FaultInfo, XmemAccess)
 
 

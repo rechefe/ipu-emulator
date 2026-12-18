@@ -53,3 +53,47 @@ pip.parse(
     ],
 )
 use_repo(pip, "ipu_deps")
+
+# Rust (the port of the tooling, planning/rust-port D4, D21): a pinned toolchain
+# and crates.io crates locked by src/ipu-emu/rust/Cargo.lock. Refresh the lock
+# after editing Cargo.toml with
+# `bazel run @rules_rust//tools/upstream_wrapper:cargo -- generate-lockfile --manifest-path "$PWD/src/ipu-emu/rust/Cargo.toml"`.
+bazel_dep(name = "rules_rust", version = "0.75.0")
+
+rust = use_extension("@rules_rust//rust:extensions.bzl", "rust")
+rust.toolchain(
+    edition = "2024",
+    versions = ["1.99.1"],
+)
+use_repo(rust, "rust_toolchains")
+
+register_toolchains("@rust_toolchains//:all")
+
+crate = use_extension("@rules_rust//crate_universe:extensions.bzl", "crate")
+crate.from_cargo(
+    name = "ipu_crates",
+    cargo_lockfile = "//src/ipu-emu/rust:Cargo.lock",
+    manifests = ["//src/ipu-emu/rust:Cargo.toml"],
+)
+
+# PyO3 builds against the stable ABI (abi3, Python 3.10 and later), so its
+# build scripts need no Python interpreter.
+crate.annotation(
+    build_script_env = {"PYO3_NO_PYTHON": "1"},
+    crate = "pyo3-build-config",
+    repositories = ["ipu_crates"],
+)
+
+crate.annotation(
+    build_script_env = {"PYO3_NO_PYTHON": "1"},
+    crate = "pyo3-ffi",
+    repositories = ["ipu_crates"],
+)
+
+crate.annotation(
+    build_script_env = {"PYO3_NO_PYTHON": "1"},
+    crate = "pyo3",
+    repositories = ["ipu_crates"],
+)
+
+use_repo(crate, "ipu_crates")

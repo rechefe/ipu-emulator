@@ -53,6 +53,7 @@ py_library(
 #   bazel run //src/ipu-gen:ipu-gen -- union-layout-svg /tmp/union_layout.svg
 #   bazel run //src/ipu-gen:ipu-gen -- vscode-data [OUT_DIR]
 #   bazel run //src/ipu-gen:ipu-gen -- verify-sv-package path/to/ipu_instr_pkg.sv
+#   (rust-tables runs in //src/ipu-emu/rust:isa_tables, at build time)
 py_binary(
     name = "ipu-gen",
     srcs = ["src/ipu_gen/cli.py"],
@@ -115,12 +116,29 @@ py_pytest_test(
 py_pytest_test(
     name = "test_one_edit_generators",
     srcs = ["test/test_one_edit_generators.py"],
-    data = ["test/baselines/ipu_instr_pkg.sv"],
+    data = [
+        "test/baselines/ipu_instr_pkg.sv",
+        "//src/ipu-emu/rust:slot_handlers",
+    ],
     imports = ["src"],
     deps = [
         ":ipu_gen_lib",
         "//src/ipu-isa:ipu_isa_lib",
         "//src/ipu-isa:one_edit",
+        requirement("pytest"),
+    ],
+)
+
+# The Rust tables generator rejects a Rust handler whose operand names differ
+# from the spec's (#342).
+py_pytest_test(
+    name = "test_rust_tables",
+    srcs = ["test/test_rust_tables.py"],
+    data = ["//src/ipu-emu/rust:slot_handlers"],
+    imports = ["src"],
+    deps = [
+        ":ipu_gen_lib",
+        requirement("click"),
         requirement("pytest"),
     ],
 )
@@ -230,7 +248,10 @@ py_pytest_test(
         "test/baselines/update_sv_golden.py",
         "test/test_sv_package_golden.py",
     ],
-    data = ["test/baselines/ipu_instr_pkg.sv"],
+    data = [
+        "test/baselines/ipu_instr_pkg.sv",
+        "//src/ipu-emu/rust:slot_handlers",
+    ],
     imports = ["test/baselines"],
     deps = [
         ":ipu_gen_lib",

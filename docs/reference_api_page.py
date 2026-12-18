@@ -155,7 +155,7 @@ def groups() -> tuple[Group, ...]:
             "(which `ipu_emu.reference` re-exports).",
             _public(ipu_isa.formats, "ElementFormat")
             + _public(ipu_isa.faults, "FaultId")
-            + _public(ipu_emu.errors, "ConfigurationError"),
+            + _public(ipu_emu.errors, "ConfigurationError", "NotYetPortedError"),
         ),
     )
 

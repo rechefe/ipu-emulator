@@ -77,6 +77,8 @@ a separate promise.
   `table_row()`. In 2.3.0 the `debug_run()` callback receives the model
   itself, and may write registers, XMEM and the PC at a stop; before, it
   received the emulator's internal state, which was outside the contract.
+  2.4.0 added the keyword-only `backend` parameter, the `backend` property
+  and `NotYetPortedError` (see [Backends](#backends)).
   Nothing earlier changed.
 
 `debug_run()` is for tools such as the debugger. At each stop its callback
@@ -108,9 +110,25 @@ An `AliasProfile` is a plain-data result. The caller makes one with
 `AliasProfile(metadata=...)` and attaches it; the model fills it, so that
 once each `step()`, `run()` or `debug_run()` returns, `to_dict()`
 (and `to_json()`, `format_summary()`) reports every word since the
-attachment. This model records into the profile as it runs; an
+attachment. The Python backend records into the profile as it runs; an
 implementation that measures the aliases itself writes the report with
 `fill()`.
+
+### Backends
+
+Since 2.4.0 two implementations run a `ReferenceModel`: the Python emulator,
+the default and the oracle, and its Rust port. `ReferenceModel(backend="rust")`,
+or `IPU_EMU_BACKEND=rust`, or a `--config=rust` build (in that order) selects
+the Rust port; `model.backend` names the one in use. For what it runs, the
+Rust port gives the same results as the Python emulator, bit for bit. It
+raises `NotYetPortedError` (a `NotImplementedError`, neither a fault nor a
+`ConfigurationError`) and changes nothing for a method it does not implement
+yet, and from `load_program()` for a program that uses an instruction it has
+no handler for. Today it runs `load_program()`, `step()`, `run()`, `status`,
+`stats()` and `element_format()`; `debug_run()`, the alias profile, the
+observers and the host reads and writes are not ported yet. A model with no
+program loaded runs on both as the Python emulator always has: every IMEM
+word is an idle word, and the fetch past IMEM faults F-2.
 
 ### Stable re-exports
 
