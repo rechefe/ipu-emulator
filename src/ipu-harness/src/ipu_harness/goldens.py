@@ -32,7 +32,7 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Any
 
-from ipu_emu.errors import ConfigurationError
+from ipu_emu.reference import ConfigurationError
 from ipu_harness._codec import Array
 from ipu_harness._golden_files import ARCHIVE, REQUEST, VERSION, golden_key, read_zip, write_zip
 from ipu_harness.cases import Case, expand, inputs_for
