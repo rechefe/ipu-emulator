@@ -11,6 +11,7 @@
 pub mod isa;
 pub mod machine;
 pub mod model;
+pub mod numerics;
 pub mod record;
 pub mod word;
 

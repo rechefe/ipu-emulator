@@ -24,6 +24,7 @@ from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+from ipu_isa.activations import AAQ_ACTIVATION_FN_NAMES, ACTIVATION_FN_NAMES
 from ipu_isa.codec.word import FieldSpec, word_bytes, word_layout
 from ipu_isa.faults import FaultId, reserved_operand_codes
 from ipu_isa.geometry import INST_MEM_WORDS
@@ -153,6 +154,23 @@ def _slot_enum(view: Isa) -> str:
     )
 
 
+def _activation_enum(name: str, source: str, names: Sequence[str]) -> str:
+    """An activation selector's functions as an enum: id = position in ``names``."""
+    variants = "".join(f"    {_pascal(n)} = {i},\n" for i, n in enumerate(names))
+    arms = "".join(f"            {i} => Some({name}::{_pascal(n)}),\n" for i, n in enumerate(names))
+    return (
+        f"/// The functions of `{source}` (`ipu_isa.activations`): the id is the encoding.\n"
+        "#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]\n"
+        f"pub enum {name} {{\n{variants}}}\n\n"
+        f"impl {name} {{\n"
+        "    /// The function an encoded id names, or `None` (a reserved id).\n"
+        "    pub const fn from_id(id: u32) -> Option<Self> {\n"
+        f"        match id {{\n{arms}            _ => None,\n        }}\n"
+        "    }\n"
+        "}\n"
+    )
+
+
 def _issue_positions(view: Isa) -> str:
     layout = {(f.slot, f.instance, f.index): f for f in word_layout(view)}
     entries = []
@@ -260,7 +278,10 @@ def render_isa_tables(view: Isa | None = None) -> str:
         f"pub const MAX_OPERANDS: usize = {max_operands};\n\n"
         "/// Fault IDs (`ipu_isa.faults.FaultId`): F-n is `n`.\n"
         f"pub mod fault {{\n{faults}}}\n\n"
-        f"{_slot_enum(view)}\n{_TYPES}\n{_issue_positions(view)}\n{statics}"
+        f"{_slot_enum(view)}\n"
+        f"{_activation_enum('ActivationFn', 'ACTIVATE.EXACT', ACTIVATION_FN_NAMES)}\n"
+        f"{_activation_enum('AaqActivationFn', 'ACTIVATE.QUANTIZE', AAQ_ACTIVATION_FN_NAMES)}\n"
+        f"{_TYPES}\n{_issue_positions(view)}\n{statics}"
     )
 
 

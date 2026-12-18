@@ -132,6 +132,7 @@ The emulator is being ported to Rust (`src/ipu-emu/rust/`). Python stays the def
 | The core crate (`ipu_emu_core`) has no crates.io dependencies. Only the PyO3 crate and `stubgen` use crates, pinned in `src/ipu-emu/rust/Cargo.lock`. | The "one edit" test compiles a copy of the core crate with plain `rustc`. | `//src/ipu-emu:test_one_edit_end_to_end` |
 | A run builds no per-cycle Python object. Commit records are built only when asked for: by `step()`, or by `run()` with a trace. | The point of the port is speed. | Review |
 | Every program an emulator test runs (`src/ipu-emu/test/`) is replayed through `ReferenceModel` on both backends, which must agree bit for bit on the result or error of each host call, each commit record and the status; after the run, on `Stats`, the flags, the fault enables, the tables, the trace header, IMEM, every register, the XMEM and metadata written, and the XMEM observers. A program at parity is one in which all of these were compared. A program with an instruction or a host input Rust has not ported is skipped, never failed. A program whose records all agreed but some of whose reads after the run Rust refuses is "passed (partial)": listed with those reads, not counted at parity. A run the Python replay does not end as the test did (status or a `Stats` counter) is a capture the replay cannot reproduce: reported, not judged. Each test log ends with the coverage: programs at parity, partial, skipped (and what blocked them), failed and not judged. | A port is checked by every existing test, with no test rewritten (D3). | The parity replay (`src/ipu-emu/test/conftest.py`); `//src/ipu-emu:test_parity_replay` |
+| Float results are bit-exact with Python ([D11](#rust-numerics)): the same double operations in the same order, Python's comparison semantics (`max(a, b)` keeps `a` unless `b > a`), first-NaN-wins lane arithmetic (`numerics::lanes`), and the C math library only through `numerics::libm`, never `f64::exp`, `powf`, `tanh` or the like. | LLVM rewrites math intrinsics and recognised libm calls (`pow(2.0, x)` becomes `exp2(x)`, which differs in the last bit); `libm` calls through an opaque function pointer, as CPython's `math` calls the same functions. | `//src/ipu-emu:test_rust_numerics` (heavy tier: `:test_rust_numerics_sweep`) |
 | Code is `rustfmt`-clean and `clippy -D warnings`-clean. | The same discipline as ruff for Python. | `//tools:rust_lint` (also at build time) |
 
 | Task | Command |
@@ -140,6 +141,18 @@ The emulator is being ported to Rust (`src/ipu-emu/rust/`). Python stays the def
 | Format | `bazel run @rules_rust//:rustfmt -- //src/ipu-emu/rust:all` |
 | Check format and clippy | `bazel test //tools:rust_lint` |
 | Refresh the crate lock after editing `src/ipu-emu/rust/Cargo.toml` | `bazel run @rules_rust//tools/upstream_wrapper:cargo -- generate-lockfile --manifest-path "$PWD/src/ipu-emu/rust/Cargo.toml"` |
+
+### Rust numerics
+
+The activations call `exp`, `tanh`, `erf`, `log1p` and `pow` from the C math library (libm), as CPython's `math` does. Their results are not specified to the last bit: they can differ between libm implementations, versions and CPU feature levels (glibc picks an FMA variant at load time). Inside one Python process the Rust extension and CPython resolve the same libm, so they agree on every platform; that is a platform dependency, not a tolerance. Two things are not covered by it: a Rust binary run outside Python (`cargo test`, a future wheel with its own libm), and a CPython whose `math` does not call libm (the repository's CPython 3.10 calls it for each of these; check with `nm -D libpython3*.so` when the interpreter changes).
+
+Same libm does not mean same symbol. The repository's CPython was built against an old glibc, so it binds the oldest symbol versions (`exp@GLIBC_2.2.5`, `pow@GLIBC_2.2.5`); the Rust extension, linked on the build host, binds the newest (`exp@GLIBC_2.29`, `pow@GLIBC_2.29`). Since glibc 2.29 the old versions are wrappers that only add `errno` handling around the same code, so the values agree (checked on glibc 2.39 over every 97th FP32 input). A libm whose symbol versions differ in value would break that agreement; it is part of the platform dependency above. The opaque function pointer matters: when LLVM rewrote `pow(2.0, x)` into `exp2(x)`, `exp2` differed from `pow` in the last bit (for example the FP32 input `0xbf4ac8c5`, about -0.792, gives `0x3feffb5c261f608e` from `pow`, `...608f` from `exp2`), and `test_rust_numerics` caught it.
+
+| Test | Inputs | Tier |
+|---|---|---|
+| `//src/ipu-emu:test_rust_numerics` | every activation on ~200,000 FP32 inputs (edges, two full sign-exponent-mantissa grids, random); NX8 decode of every format, code and 16 scales; NX8 encode of every format at every rounding boundary; lane arithmetic and FP32 rounding | default |
+| `//src/ipu-emu:test_rust_numerics_sweep` | every activation on 2^26 FP32 inputs (every 64th pattern); widening of every FP32 pattern | heavy |
+| `//src/ipu-emu:test_rust_numerics_exhaustive` | every activation on every FP32 pattern (about 14 CPU-hours) | manual |
 
 ## Performance
 

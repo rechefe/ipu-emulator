@@ -634,6 +634,86 @@ py_pytest_test(
     ],
 )
 
+# The Rust port's numerics against the Python emulator's, bit for bit (#344,
+# D11): the activations on ~200,000 FP32 inputs each, NX8 decoding of every
+# format, code and scale, NX8 encoding at every rounding boundary.
+py_library(
+    name = "numerics_parity_support",
+    testonly = True,
+    srcs = [
+        "test/numerics_sweep.py",
+        "test/nx8_rows.py",
+    ],
+    imports = ["test"],
+    deps = [
+        ":ipu_emu_lib",
+        "//src/ipu-isa:ipu_isa_lib",
+        requirement("numpy"),
+    ],
+)
+
+py_pytest_test(
+    name = "test_rust_numerics",
+    size = "medium",
+    srcs = ["test/test_rust_numerics.py"],
+    data = ["pytest.ini"],
+    imports = ["src"],
+    deps = [
+        ":ipu_emu_lib",
+        ":numerics_parity_support",
+        "//src/ipu-isa:ipu_isa_lib",
+        requirement("numpy"),
+        requirement("pytest"),
+    ],
+)
+
+# test_rust_numerics' activation sweep, larger: 2^26 FP32 inputs per function
+# (every 64th pattern), and the FP32 widening over every pattern. The heavy
+# tier (`enormous`, tagged nightly as the other heavy targets are; the tier is
+# selected by size, --config=full): about 26 CPU-minutes, measured as ~15 s a
+# slice for the 21 activations and ~9.5 s a slice for the widening, 64 slices
+# each; 3-4 minutes a shard.
+py_pytest_test(
+    name = "test_rust_numerics_sweep",
+    size = "enormous",
+    srcs = ["test/test_rust_numerics_sweep.py"],
+    args = ["-p", "pytest_shard_plugin"],
+    data = ["pytest.ini"],
+    env = {"NUMERICS_SWEEP_STRIDE": "64"},
+    imports = ["src"],
+    shard_count = 8,
+    tags = ["nightly"],
+    deps = [
+        ":ipu_emu_lib",
+        ":numerics_parity_support",
+        "//tools:pytest_shard_plugin",
+        requirement("numpy"),
+        requirement("pytest"),
+    ],
+)
+
+# The same sweep over every FP32 value: about 14 CPU-hours (the Python
+# activations cost 0.2-1 us a call), so manual: `bazel test
+# //src/ipu-emu:test_rust_numerics_exhaustive`.
+py_pytest_test(
+    name = "test_rust_numerics_exhaustive",
+    size = "enormous",
+    srcs = ["test/test_rust_numerics_sweep.py"],
+    args = ["-p", "pytest_shard_plugin"],
+    data = ["pytest.ini"],
+    env = {"NUMERICS_SWEEP_STRIDE": "1"},
+    imports = ["src"],
+    shard_count = 50,
+    tags = ["manual"],
+    deps = [
+        ":ipu_emu_lib",
+        ":numerics_parity_support",
+        "//tools:pytest_shard_plugin",
+        requirement("numpy"),
+        requirement("pytest"),
+    ],
+)
+
 # The conformance suite (E04-31). The runner reads only the case files
 # (//src/ipu-isa:conformance) through the reference-model API; the
 # catalog and the generator build them. `bazel run :update_conformance`
