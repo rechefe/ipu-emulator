@@ -1,0 +1,85 @@
+# swiglu_gate: y = silu(g) * u elementwise, channel-major ["channels", "tokens"]
+# (the SwiGLU gate between gate/up and down of a Llama-style MLP: SmolVLA,
+# OpenVLA, pi0). One binary for every shape: the program walks
+# rows = channels * ceil(tokens / 128) whole rows (CR6). Cycles: 3 rows + 2;
+# test_swiglu_gate.py pins it and the one binary on every case.
+[kernel]
+op = "swiglu_gate"
+formats = ["fp32"]                  # ACTIVATE.EXACT silu: FP32 only
+
+[params]
+channels = { type = "int", min = 1, unit = "count" }
+tokens   = { type = "int", min = 1, unit = "count" }
+
+[derived]
+tiles = "ceil(tokens / 128)"
+rows  = "channels * tiles"          # whole rows walked, same index into g, u, y
+qf    = "case_qf"                   # the case's QF half (0: FP32 ignores it)
+
+[inputs.g]
+shape = ["channels", "tokens"]      # row ch * tiles + t, zero past tokens
+
+[inputs.u]
+shape = ["channels", "tokens"]
+
+[outputs.y]
+shape = ["channels", "tokens"]      # ACTIVATE.EXACT identity: one FP32 row per row
+
+[scratch.sg]
+shape = [1, 128]                    # silu(g[k]), stored and reloaded every row
+
+[abi]
+g    = "CR2"
+u    = "CR3"
+y    = "CR4"
+sg   = "CR5"
+rows = "CR6"
+qf   = "CR14"
+
+[tables]
+g  = { overhead_rows = 1 }          # the last iteration prefetches row `rows`
+u  = {}
+y  = {}
+sg = { whole_run = true }           # one row, written and read back every row
+
+[golden]
+reference = "reference.py:reference"
+tolerance = { fp32 = "FP32_ORDER" }
+
+[cases.default]                     # SmolVLA action expert MLP: 2048 x 50
+channels = 2048
+tokens = 50
+
+[cases.vlm]                         # SmolVLA VLM MLP: 2560 x 241 (2 tiles)
+channels = 2560
+tokens = 241
+
+[cases.tiny]
+channels = 1
+tokens = 1
+
+[cases.straddle]
+channels = 3
+tokens = 129
+
+[cases.square]
+channels = 128
+tokens = 128
+
+[cases.sweep]
+channels = 5
+tokens = [1, 127, 128, 255, 256, 300]
+
+[cases.wide]                        # large magnitudes: silu saturation both ways
+channels = 4
+tokens = 200
+generator = "gen.py:wide"
+
+[benchmark]
+points = [
+    { channels = 2560, tokens = 50 },
+    { channels = 2560, tokens = 241 },
+    { channels = 2048, tokens = 50 },
+    { channels = 2048, tokens = 241 },
+]
+per = "channels"

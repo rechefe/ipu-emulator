@@ -1,0 +1,3 @@
+load("//kernels:defs.bzl", "ipu_kernel")
+
+ipu_kernel(uses = ["dwconv2d_cm", "conv2d_cm_s2"])

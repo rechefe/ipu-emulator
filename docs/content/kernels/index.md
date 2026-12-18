@@ -19,6 +19,7 @@ add more.
 | [Normalization and shaping](normalization-and-shaping.md) | LayerNorm, residual add, and spatial unfold / fold / concat kernels |
 | [Attention](attention.md) | The two non-interchangeable QKᵀ / attn·V mappings and their twelve kernels |
 | [MobileViT-S](mobilevit.md) | Kernels per MobileViT-S transformer layer, and chaining rules |
+| [Physical AI](physical-ai/index.md) | Whole-model mappings and speed-of-light utilization for about 30 robot-policy and embodied-AI models (SmolVLA, pi0, OpenVLA, Diffusion Policy, DP3, DreamerV3, SAM 2, BEVFormer, ...), the [kernel catalogue](physical-ai/kernels.md) by family (token-major GEMM, norms and RoPE, attention, 1-D / 2-D / channel-major convolutions, pooling, deformable attention, scans), the layer-to-kernel mapping per model, and the [open items](physical-ai/open-items.md) |
 | [Kernel coverage](../explanation/kernel-coverage.md) | How a computation resolves to a kernel, and every registered kernel (generated) |
 | [Write a kernel](../how-to/write-a-kernel.md) | How to contribute a kernel |
 

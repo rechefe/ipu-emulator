@@ -99,9 +99,11 @@ def ipu_kernel(name = None, extra_deps = [], size = "large", shard_count = None,
         shard_count: shards of :<name> and :<name>_nightly; set it for a kernel
             with more than about 60 case x format runs, so a shard keeps inside
             the CI budget (Starlark cannot read kernel.toml to count them).
-        uses: kernels of the same family whose programs this one's stages
-            hook runs (E06-14: `ctx.run_stage("../<kernel>/<any>.asm")`), by
-            folder name; their files become this kernel's data.
+        uses: kernels of the same family whose files this one reads, by
+            folder name: a stages hook that runs their programs (E06-14:
+            `ctx.run_stage("../<kernel>/<any>.asm")`), or a pack or test module
+            it loads by path. Their files become this kernel's data. Another
+            family's code is used through FAMILY_DEPS, never here.
     """
     name = name or native.package_name().rpartition("/")[2]
     files = native.glob(

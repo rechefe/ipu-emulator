@@ -66,7 +66,7 @@ def _imported(path: Path, package: list[str] | None) -> list[tuple[int, str]]:
     return found
 
 
-def _import_uses(path: Path, where: Path, others: Sequence[str], package) -> list[str]:
+def _import_uses(path: Path, where: str, others: Sequence[str], package) -> list[str]:
     found = []
     for line, module in _imported(path, package):
         parts = module.split(".")
@@ -75,21 +75,27 @@ def _import_uses(path: Path, where: Path, others: Sequence[str], package) -> lis
     return sorted(set(found), key=found.index)
 
 
-def _text_uses(path: Path, where: Path, others: Sequence[str]) -> list[str]:
+def _text_uses(path: Path, where: str, others: Sequence[str]) -> list[str]:
     """Paths into another family (``kernels/<other>/``, or ``../../<other>/`` from a
-    kernel folder; ``../<x>/`` is a sibling kernel of the same family) and module
-    names in strings (``import_module("ipu_kernels.<other>.pack")``)."""
+    kernel folder; ``../<x>/`` is a sibling kernel of the same family), a
+    ``pathlib`` join onto one (``HERE.parent / "<other>"``, ``kernel_tree() /
+    "<other>"``) and module names in strings
+    (``import_module("ipu_kernels.<other>.pack")``)."""
     if not others:
         return []
     names = "|".join(map(re.escape, others))
-    use = re.compile(rf"(?<![\w/])(?:kernels/|\.\./\.\./)({names})/|\bipu_kernels\.({names})\b")
+    use = re.compile(
+        rf"(?<![\w/])(?:kernels/|\.\./\.\./)(?P<path>{names})/"
+        rf"|/\s*(?P<q>[\"'])(?P<join>{names})(?:/[^\"']*)?(?P=q)"
+        rf"|\bipu_kernels\.(?P<module>{names})\b"
+    )
     found = []
     for number, text in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
         for match in use.finditer(text):
-            other = match[1] or match[2]
-            found.append(
-                f"{where}:{number}: uses {'kernels/' + other + '/' if match[1] else 'ipu_kernels.' + other}"
-            )
+            if match["module"]:
+                found.append(f"{where}:{number}: uses ipu_kernels.{match['module']}")
+            else:
+                found.append(f"{where}:{number}: uses kernels/{match['path'] or match['join']}/")
     return found
 
 
@@ -107,7 +113,7 @@ def violations(
         for root in (kernels_dir / family, ipu_kernels / family):
             paths = [p for pattern in _SOURCES for p in sorted(root.rglob(pattern))]
             for path in paths if root.is_dir() else []:
-                where = path.relative_to(root.parent)
+                where = path.relative_to(root.parent).as_posix()
                 text = _text_uses(path, where, others)
                 if path.suffix == ".py":
                     package = _module_of(path, ipu_kernels) if root.parent == ipu_kernels else None
@@ -180,9 +186,16 @@ def test_an_undeclared_file_use_is_reported(tmp_path):
             # Not uses: a sibling kernel of the same family, and a provenance note.
             "kernels/attention/qk/qk.asm": "# from an old harness folder, softmax/rows/rows.asm\n",
             "kernels/attention/qk/more.py": 'ctx.run_stage("../softmax/x.asm")\n',
+            # A pathlib join onto another family's folder, from a kernel or the family.
+            "kernels/attention/qk/pack.py": 'P = Path(__file__).parent.parent.parent / "softmax" / "rows"\n',
+            "kernels/attention/test_chain.py": 'M = load_manifest(kernel_tree() / "softmax/rows")\n',
+            # Not a use: a join onto a sibling of the same family.
+            "kernels/attention/test_same.py": 'M = load_manifest(HERE / "qk")\n',
         },
     )
     assert violations(kernels, ipu_kernels, ["attention", "softmax"], {}) == [
+        "attention/qk/pack.py:1: uses kernels/softmax/ (not in FAMILY_DEPS)",
         "attention/qk/stages.py:1: uses kernels/softmax/ (not in FAMILY_DEPS)",
+        "attention/test_chain.py:1: uses kernels/softmax/ (not in FAMILY_DEPS)",
         "attention/qk/notes.toml:1: uses kernels/softmax/ (not in FAMILY_DEPS)",
     ]
