@@ -3,7 +3,7 @@ only (planning/rust-port: the parity seam is ``ReferenceModel``).
 
 Each parity test runs the same program, the same calls, on both backends and
 requires identical commit records, ``Stats``, ``RunResult`` and ``status``,
-and identical errors. The Python backend is the oracle: no expected value here
+and identical errors. The Python backend is the reference: no expected value here
 comes from the Rust side.
 """
 
@@ -74,13 +74,13 @@ def _same(program: list[int] | bytes | None, *calls: Callable[[ReferenceModel], 
     """Make each call on both backends, in turn; require the same results,
     status and statistics after each. Returns the Python results."""
     models = _models(program)
-    oracle = []
+    expected = []
     for call in calls:
         python, rust = (_outcome(lambda m=m, c=call: c(m)) for m in models.values())
         assert rust == python, call
         assert _snapshot(models["rust"]) == _snapshot(models["python"]), call
-        oracle.append(python)
-    return oracle
+        expected.append(python)
+    return expected
 
 
 def _step(model: ReferenceModel) -> Any:
@@ -96,7 +96,7 @@ def _run(max_cycles: int | None = None) -> Callable[[ReferenceModel], Any]:
 
 def test_a_nop_halt_program_steps_identically():
     results = _same(assemble(NOP_HALT), _step, _step, _step, _step)
-    # The oracle's own story, so a test that passes on both is about something.
+    # The reference's own story, so a test that passes on both is about something.
     records = [value for kind, value in results[:3]]
     assert [(r.pc_before, r.pc_after, r.outcome) for r in records] == [
         (0, 1, "retired"),
@@ -210,49 +210,57 @@ def test_a_program_with_an_unported_instruction_is_refused_by_name():
     model = ReferenceModel(backend="rust")
     before = model.status
     with pytest.raises(NotYetPortedError) as caught:
-        model.load_program(assemble("NOP ;;\nSET LR0 CR2 ;;\nHALT ;;"))
+        model.load_program(assemble("NOP ;;\nACC.ADD ;;\nHALT ;;"))
     error = caught.value
-    assert (error.slot, error.mnemonic, error.pc) == ("lr", "SET", 1)
-    assert "lr SET" in str(error)
+    assert (error.slot, error.mnemonic, error.pc) == ("acc", "ACC.ADD", 1)
+    assert "acc ACC.ADD" in str(error)
     assert model.status == before
 
 
 def test_an_unported_method_is_refused_by_name():
     model = ReferenceModel(backend="rust")
-    with pytest.raises(NotYetPortedError, match=r"ReferenceModel\.read_register"):
-        model.read_register("lr", 0)
+    with pytest.raises(NotYetPortedError, match=r"ReferenceModel\.read_xmem"):
+        model.read_xmem(0, 1)
 
 
 #: A call of every ReferenceModel method the Rust backend has not ported.
 UNPORTED: dict[str, Callable[[ReferenceModel], Any]] = {
-    "reset": lambda m: m.reset(ElementFormat.NX8),
-    "set_fault_enable": lambda m: m.set_fault_enable(FaultId.F9, False),
-    "read_imem": lambda m: m.read_imem(0),
-    "read_register": lambda m: m.read_register("lr", 0),
-    "write_register": lambda m: m.write_register("lr", 1, 0),
-    "write_register_bytes": lambda m: m.write_register_bytes("r", 0, b"\x01"),
-    "write_pc": lambda m: m.write_pc(1),
     "read_xmem": lambda m: m.read_xmem(0, 1),
     "write_xmem": lambda m: m.write_xmem(0, b"\x01"),
     "read_xmem_metadata": lambda m: m.read_xmem_metadata(0),
     "write_xmem_metadata": lambda m: m.write_xmem_metadata(0, 1),
-    "observe_xmem_reads": lambda m: m.observe_xmem_reads(lambda a, s: None),
-    "observe_xmem_writes": lambda m: m.observe_xmem_writes(lambda a, s: None),
-    "observe_xmem_accesses": lambda m: m.observe_xmem_accesses(lambda access: None),
     "bind_tables": lambda m: m.bind_tables({0: (0, 1)}),
-    "tables": lambda m: m.tables(),
     "table_row": lambda m: m.table_row(0, 0),
     "debug_run": lambda m: m.debug_run(lambda model, cycles: DebugAction.CONTINUE),
     "attach_alias_profile": lambda m: m.attach_alias_profile(AliasProfile()),
     "alias_profile": lambda m: m.alias_profile(),
-    "fault_enabled": lambda m: m.fault_enabled(FaultId.F9),
-    "fault_flags": lambda m: m.fault_flags(),
-    "arith_flags": lambda m: m.arith_flags(),
-    "trace_header": lambda m: m.trace_header(),
 }
 
 #: The ReferenceModel members the Rust backend runs (the parity tests above).
-PORTED = {"backend", "element_format", "load_program", "run", "stats", "status", "step"}
+PORTED = {
+    "arith_flags",
+    "backend",
+    "element_format",
+    "fault_enabled",
+    "fault_flags",
+    "load_program",
+    "observe_xmem_accesses",
+    "observe_xmem_reads",
+    "observe_xmem_writes",
+    "read_imem",
+    "read_register",
+    "reset",
+    "run",
+    "set_fault_enable",
+    "stats",
+    "status",
+    "step",
+    "tables",
+    "trace_header",
+    "write_pc",
+    "write_register",
+    "write_register_bytes",
+}
 
 
 def test_every_method_is_ported_or_listed_as_not_yet_ported():

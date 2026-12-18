@@ -10,6 +10,9 @@
 //! configuration error, `NotImplementedError(slot, mnemonic, pc)` a program
 //! that uses an instruction not ported yet (the first word that uses it).
 
+use std::borrow::Cow;
+
+use ipu_emu_core::machine::RegValue;
 use ipu_emu_core::numerics::activations::{self, AaqError, ActivationParams};
 use ipu_emu_core::numerics::{lanes, nx8};
 use ipu_emu_core::{CommitRecord, LoadError, Model};
@@ -25,13 +28,17 @@ fn config_error(message: String) -> PyErr {
 /// An op of a record: (slot, mnemonic, ((operand, value), ...), emulator_only).
 type SlotOpTuple = (&'static str, &'static str, Vec<(&'static str, u32)>, bool);
 
-/// A record: (cycle, pc_before, pc_after, slots, outcome, fault), the fault
-/// being (F-n's n, pc) or None.
+/// A scalar register write: (bank, index, value).
+type RegWriteTuple = (&'static str, u32, u32);
+
+/// A record: (cycle, pc_before, pc_after, slots, reg_writes, outcome, fault),
+/// the fault being (F-n's n, pc) or None.
 type RecordTuple = (
     u64,
     u32,
     u32,
     Vec<SlotOpTuple>,
+    Vec<RegWriteTuple>,
     &'static str,
     Option<(u8, u32)>,
 );
@@ -51,11 +58,17 @@ fn record_tuple(record: &CommitRecord) -> RecordTuple {
         })
         .collect();
     let fault = record.fault.map(|fault| (fault.id, fault.pc));
+    let reg_writes = record
+        .reg_writes
+        .iter()
+        .map(|write| (write.bank, write.index, write.value))
+        .collect();
     (
         record.cycle,
         record.pc_before,
         record.pc_after,
         slots,
+        reg_writes,
         record.outcome.name(),
         fault,
     )
@@ -82,6 +95,87 @@ impl NativeModel {
     /// Raise ValueError unless the model is halted.
     fn check_writable(&self) -> PyResult<()> {
         self.model.check_writable().map_err(config_error)
+    }
+
+    /// Return to reset; IMEM, the program and the cycle limit are kept.
+    fn reset(&mut self) {
+        self.model.reset();
+        self.kept.clear();
+    }
+
+    /// Set or clear F-`fault`'s enable bit (ValueError for F-2 to F-6 cleared).
+    fn set_fault_enable(&mut self, fault: u8, enabled: bool) -> PyResult<()> {
+        self.model
+            .set_fault_enable(fault, enabled)
+            .map_err(config_error)
+    }
+
+    /// F-`fault`'s enable bit (ValueError for no fault).
+    fn fault_enabled(&self, fault: u8) -> PyResult<bool> {
+        self.model.fault_enabled(fault).map_err(config_error)
+    }
+
+    /// The IDs (F-n's n) of the faults whose sticky flag is set.
+    fn fault_flags(&self) -> Vec<u8> {
+        self.model.fault_flags()
+    }
+
+    /// The names of the arithmetic events whose sticky flag is set.
+    fn arith_flags(&self) -> Vec<&'static str> {
+        self.model.arith_flags()
+    }
+
+    /// A scalar register's value (`bank` is "lr" or "cr"); ValueError for none.
+    fn read_scalar(&self, bank: &str, index: usize) -> PyResult<u32> {
+        match self.model.read_register(bank, index) {
+            Some(RegValue::Scalar(value)) => Ok(value),
+            _ => Err(config_error(format!(
+                "{bank}[{index}] is no scalar register"
+            ))),
+        }
+    }
+
+    /// A vector register's bytes; ValueError for none.
+    fn read_vector(&self, bank: &str, index: usize) -> PyResult<Cow<'static, [u8]>> {
+        match self.model.read_register(bank, index) {
+            Some(RegValue::Vector(data)) => Ok(Cow::Owned(data.to_vec())),
+            _ => Err(config_error(format!(
+                "{bank}[{index}] is no vector register"
+            ))),
+        }
+    }
+
+    /// Write `data` at byte `offset` of bank `bank`, only while halted.
+    fn write_register_bytes(&mut self, bank: &str, offset: usize, data: &[u8]) -> PyResult<()> {
+        self.model
+            .write_register_bytes(bank, offset, data)
+            .map_err(config_error)
+    }
+
+    /// Raise ValueError unless the host may write the PC now.
+    fn check_pc_writable(&self) -> PyResult<()> {
+        self.model.check_pc_writable().map_err(config_error)
+    }
+
+    /// Set the PC (checked by the caller).
+    fn set_pc(&mut self, pc: u32) {
+        self.model.set_pc(pc);
+    }
+
+    /// The program-file bytes of the word at IMEM entry `pc`, or None.
+    fn read_imem(&self, pc: usize) -> Option<Cow<'static, [u8]>> {
+        self.model
+            .read_imem(pc)
+            .map(|word| Cow::Owned(word.to_vec()))
+    }
+
+    /// The loaded program's IMEM entries: each word's bytes, or None.
+    fn program_words(&self) -> Vec<Option<Cow<'static, [u8]>>> {
+        self.model
+            .program_words()
+            .iter()
+            .map(|word| word.map(|bytes| Cow::Owned(bytes.to_vec())))
+            .collect()
     }
 
     /// Load a program file's bytes.

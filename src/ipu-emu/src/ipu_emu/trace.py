@@ -15,31 +15,40 @@ from typing import IO, Any
 from ipu_emu.commit import CommitRecord
 from ipu_emu.ipu_state import IpuState
 from ipu_isa.codec.word import DecodedWord
+from ipu_isa.formats import ElementFormat
 from ipu_isa.trace_schema import SCHEMA_VERSION, isa_digest, program_digest
 
-__all__ = ["EMULATOR_VERSION", "TraceWriter", "read_trace", "trace_header"]
+__all__ = ["EMULATOR_VERSION", "TraceWriter", "program_trace_header", "read_trace", "trace_header"]
 
 #: ``ipu-emu``'s ``[project] version``.
 EMULATOR_VERSION = "0.1.0"
 
 
-def _program_digest(state: IpuState) -> str:
-    """``program_digest`` of the loaded words, encoded (an empty entry is 0)."""
-    return program_digest(
-        0 if word is None else DecodedWord(word).to_word()
-        for word in state.inst_mem[: state.program_length]
-    )
+def program_trace_header(fmt: ElementFormat, words: Iterable[int]) -> dict[str, Any]:
+    """The header of a trace of a program in element format *fmt*.
+
+    Args:
+        fmt: The element format the program runs in.
+        words: The loaded program's IMEM entries, encoded (an empty entry is 0).
+    """
+    return {
+        "schema_version": SCHEMA_VERSION,
+        "isa_digest": isa_digest(),
+        "format": fmt.value,
+        "program_digest": program_digest(words),
+        "emulator_version": EMULATOR_VERSION,
+    }
 
 
 def trace_header(state: IpuState) -> dict[str, Any]:
     """The header of a trace of *state*'s loaded program."""
-    return {
-        "schema_version": SCHEMA_VERSION,
-        "isa_digest": isa_digest(),
-        "format": state.fmt.value,
-        "program_digest": _program_digest(state),
-        "emulator_version": EMULATOR_VERSION,
-    }
+    return program_trace_header(
+        state.fmt,
+        (
+            0 if word is None else DecodedWord(word).to_word()
+            for word in state.inst_mem[: state.program_length]
+        ),
+    )
 
 
 class TraceWriter:

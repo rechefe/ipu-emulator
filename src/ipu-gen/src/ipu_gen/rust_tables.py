@@ -26,11 +26,16 @@ from pathlib import Path
 
 from ipu_isa.activations import AAQ_ACTIVATION_FN_NAMES, ACTIVATION_FN_NAMES
 from ipu_isa.codec.word import FieldSpec, word_bytes, word_layout
-from ipu_isa.faults import FaultId, reserved_operand_codes
+from ipu_isa.constants import CR_READ_ONLY_INITIAL_VALUES
+from ipu_isa.cr_halves import DEFAULT_DS, lcr_half_code
+from ipu_isa.faults import ArithmeticEvent, FaultId, reserved_operand_codes
 from ipu_isa.geometry import INST_MEM_WORDS
+from ipu_isa.incr_mod_pow2_k import LR_MOD_POW2_K_MIN
+from ipu_isa.operand_types import LCR_HALF_NAMES, OperandKind, OperandType
+from ipu_isa.registers import REGISTER_DEFINITIONS, lrd_pair
 from ipu_isa.slots import Slot
 from ipu_isa.tags import Tag
-from ipu_isa.timing import SLOT_EXECUTION_ORDER
+from ipu_isa.timing import SLOT_EXECUTION_ORDER, View
 from ipu_isa.view import Instruction, Isa, isa
 
 __all__ = [
@@ -95,6 +100,46 @@ def _operand_limit(view: Isa, instruction: Instruction, index: int) -> tuple[int
     return limit, sorted(code for code in reserved if code < limit)
 
 
+# Register bank of each register name the assembler accepts ("lr3" -> "lr"),
+# as ipu_emu.ipu derives it.
+_BANK_OF_NAME = {
+    name: bank
+    for bank, definition in REGISTER_DEFINITIONS.items()
+    for name in definition.get("assembler_values", ())
+}
+
+
+def _banks(operand_type: OperandType) -> frozenset[str | None]:
+    """The register banks an operand type's domain names; None for a name that
+    is not a register of one bank (an LRD pair)."""
+    return frozenset(_BANK_OF_NAME.get(name) for name in operand_type.domain.members)
+
+
+def _lr_write(instruction: Instruction) -> str:
+    """The ``LrWrite`` of ``instruction``: the LRs it writes, for fault F-3,
+    derived as ``ipu_emu.ipu`` does (its first ``write`` operand names an LR
+    or an LRD pair). Only the LR slot's writes are checked.
+
+    Raises:
+        ValueError: An LR instruction writes something that is neither.
+    """
+    if instruction.slot is not Slot.LR:
+        return "LrWrite::None"
+    for index, operand in enumerate(instruction.operands):
+        if not operand.write:
+            continue
+        banks = _banks(operand.type)
+        if operand.type.kind is OperandKind.REGISTER and banks == frozenset({"lr"}):
+            return f"LrWrite::Lr({index})"
+        if operand.type.kind is OperandKind.REGISTER and banks == frozenset({None}):
+            return f"LrWrite::Pair({index})"
+        raise ValueError(
+            f"{instruction.slot.value}/{instruction.mnemonic}.{operand.name}: "
+            "not an LR or LRD target"
+        )
+    return "LrWrite::None"
+
+
 def _instruction_static(view: Isa, instruction: Instruction) -> str:
     slot = instruction.slot
     bindings = dict(
@@ -110,6 +155,8 @@ def _instruction_static(view: Isa, instruction: Instruction) -> str:
             f"            column: {bindings[operand.name]},\n"
             f"            limit: {limit},\n"
             f"            reserved: &[{', '.join(str(code) for code in reserved)}],\n"
+            f'            type_name: "{operand.type.name}",\n'
+            f"            write: {'true' if operand.write else 'false'},\n"
             "        },\n"
         )
     return (
@@ -119,6 +166,7 @@ def _instruction_static(view: Isa, instruction: Instruction) -> str:
         f"    opcode: {instruction.opcode},\n"
         f'    mnemonic: "{instruction.mnemonic}",\n'
         f"    operands: &[\n{''.join(operands)}    ],\n"
+        f"    lr_write: {_lr_write(instruction)},\n"
         "};\n"
     )
 
@@ -219,6 +267,10 @@ pub struct OperandSpec {
     pub limit: u32,
     /// The reserved codes below `limit` (F-1).
     pub reserved: &'static [u32],
+    /// The operand's type (`ipu_isa.operand_types`), e.g. `"LrdIdx"`.
+    pub type_name: &'static str,
+    /// Whether it names the register the instruction writes.
+    pub write: bool,
 }
 
 impl OperandSpec {
@@ -236,6 +288,20 @@ pub struct InstructionSpec {
     pub opcode: u32,
     pub mnemonic: &'static str,
     pub operands: &'static [OperandSpec],
+    /// The LRs it writes (fault F-3), from its `write` operand's type.
+    pub lr_write: LrWrite,
+}
+
+/// The LRs an LR-slot instruction writes, by the operand that names them
+/// (an index into its operands).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LrWrite {
+    /// None (or not an LR-slot instruction).
+    None,
+    /// One LR, the operand's code.
+    Lr(usize),
+    /// An LRD pair (`LRD_PAIRS`), the operand's code.
+    Pair(usize),
 }
 
 /// One slot instance of the word: where its opcode and union columns lie, and
@@ -249,6 +315,68 @@ pub struct IssuePosition {
     pub instructions: &'static [&'static InstructionSpec],
 }
 """
+
+
+def _machine() -> str:
+    """The register banks and the register facts the handlers need
+    (``ipu_isa.registers``, ``ipu_isa.constants``, ``ipu_isa.cr_halves``)."""
+    banks = "".join(
+        f'    RegisterBank {{ name: "{name}", count: {d.get("count", 1)}, '
+        f"size_bytes: {d['size_bytes']}, vector: {'true' if d['vector'] else 'false'} }},\n"
+        for name, d in REGISTER_DEFINITIONS.items()
+    )
+    lr_count = REGISTER_DEFINITIONS["lr"].get("count", 1)
+    cr_count = REGISTER_DEFINITIONS["cr"].get("count", 1)
+    read_only = ", ".join(f"({i}, {v})" for i, v in sorted(CR_READ_ONLY_INITIAL_VALUES.items()))
+    codes = []
+    for code in range(len(LCR_HALF_NAMES)):
+        operand = lcr_half_code(code)
+        if operand.bank == "lr":
+            codes.append(f"LcrHalf::Lr({operand.index})")
+        elif operand.high is None:
+            codes.append(f"LcrHalf::Cr({operand.index})")
+        else:
+            high = "true" if operand.high else "false"
+            codes.append(f"LcrHalf::CrHalf {{ index: {operand.index}, high: {high} }}")
+    pairs = ", ".join(f"({lo}, {hi})" for lo, hi in (lrd_pair(n) for n in range(lr_count // 2)))
+    events = ", ".join(f'"{event.value}"' for event in ArithmeticEvent)
+    return (
+        "/// One register bank (`ipu_isa.registers.REGISTER_DEFINITIONS`).\n"
+        "#[derive(Debug)]\n"
+        "pub struct RegisterBank {\n"
+        "    pub name: &'static str,\n"
+        "    pub count: usize,\n"
+        "    pub size_bytes: usize,\n"
+        "    pub vector: bool,\n"
+        "}\n\n"
+        "/// Every register bank, in `REGISTER_DEFINITIONS` order.\n"
+        f"pub static REGISTER_BANKS: [RegisterBank; {len(REGISTER_DEFINITIONS)}] = [\n{banks}];\n\n"
+        f"/// LRs.\npub const LR_COUNT: usize = {lr_count};\n"
+        f"/// CRs.\npub const CR_COUNT: usize = {cr_count};\n"
+        "/// The read-only CRs and their values (`CR_READ_ONLY_INITIAL_VALUES`).\n"
+        f"pub static CR_READ_ONLY: [(usize, u32); {len(CR_READ_ONLY_INITIAL_VALUES)}] = "
+        f"[{read_only}];\n"
+        f"/// The default DS (`ipu_isa.cr_halves.DEFAULT_DS`).\npub const DEFAULT_DS: u32 = {DEFAULT_DS};\n"
+        "/// INC.MODP2's exponent is its encoded `k` plus this.\n"
+        f"pub const LR_MOD_POW2_K_MIN: u32 = {LR_MOD_POW2_K_MIN};\n\n"
+        "/// The register an `LcrHalfIdx` code names (`ipu_isa.cr_halves.lcr_half_code`).\n"
+        "#[derive(Clone, Copy, Debug, PartialEq, Eq)]\n"
+        "pub enum LcrHalf {\n"
+        "    Lr(usize),\n"
+        "    Cr(usize),\n"
+        "    /// A CR half, read sign-extended to 32 bits.\n"
+        "    CrHalf { index: usize, high: bool },\n"
+        "}\n\n"
+        "/// Each `LcrHalfIdx` code's register.\n"
+        f"pub static LCR_HALF_CODES: [LcrHalf; {len(codes)}] = [\n"
+        + "".join(f"    {c},\n" for c in codes)
+        + "];\n\n"
+        "/// Each `LrdIdx` code's (low, high) LRs (`ipu_isa.registers.lrd_pair`).\n"
+        f"pub static LRD_PAIRS: [(usize, usize); {lr_count // 2}] = [{pairs}];\n\n"
+        "/// The arithmetic events (`ipu_isa.faults.ArithmeticEvent`); bit `n` of a\n"
+        "/// flag mask is event `n`.\n"
+        f"pub static ARITH_EVENTS: [&str; {len(ArithmeticEvent)}] = [{events}];\n"
+    )
 
 
 def render_isa_tables(view: Isa | None = None) -> str:
@@ -281,7 +409,7 @@ def render_isa_tables(view: Isa | None = None) -> str:
         f"{_slot_enum(view)}\n"
         f"{_activation_enum('ActivationFn', 'ACTIVATE.EXACT', ACTIVATION_FN_NAMES)}\n"
         f"{_activation_enum('AaqActivationFn', 'ACTIVATE.QUANTIZE', AAQ_ACTIVATION_FN_NAMES)}\n"
-        f"{_TYPES}\n{_issue_positions(view)}\n{statics}"
+        f"{_TYPES}\n{_machine()}\n{_issue_positions(view)}\n{statics}"
     )
 
 
@@ -322,6 +450,18 @@ def _check_handler(module: str, name: str, params: Sequence[str], instruction: I
         )
 
 
+def _check_reads(instruction: Instruction) -> None:
+    """The Rust model resolves every read from the word's start: a ported
+    instruction whose read sees another view fails the build until Rust
+    supports it."""
+    for access in instruction.reads():
+        if access.view is not View.CYCLE_START:
+            raise HandlerError(
+                f"{instruction.slot.value}/{instruction.mnemonic} reads {access.register} "
+                f"as {access.view}; the Rust model reads only cycle_start views"
+            )
+
+
 def _ported(
     view: Isa, handlers: Mapping[str, Mapping[str, tuple[str, ...]]]
 ) -> list[tuple[Instruction, str]]:
@@ -334,6 +474,7 @@ def _ported(
             params = found.pop(instruction.execute_fn, None)
             if params is not None:
                 _check_handler(module, instruction.execute_fn, params, instruction)
+                _check_reads(instruction)
                 ported.append((instruction, module))
         if found:
             names = ", ".join(sorted(found))
