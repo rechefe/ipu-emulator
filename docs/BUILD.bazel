@@ -689,6 +689,7 @@ py_pytest_test(
         "//:GLOSSARY.md",
         "//src/ipu-isa:conformance/README.md",
         "//tools/bench:README.md",
+        "//tools/fuzz:README.md",
     ],
     deps = [requirement("pytest")],
 )

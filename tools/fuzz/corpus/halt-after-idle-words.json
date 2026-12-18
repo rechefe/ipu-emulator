@@ -1,0 +1,21 @@
+{
+ "version": 1,
+ "origin": {
+  "note": "seed case: two idle words, then HALT (the stop record's pc_after and the status after it)"
+ },
+ "format": "nx8",
+ "registers": [],
+ "xmem": [],
+ "program": [
+  [],
+  [],
+  [
+   [
+    "cond",
+    0,
+    "HALT",
+    {}
+   ]
+  ]
+ ]
+}

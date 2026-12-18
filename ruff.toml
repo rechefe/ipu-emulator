@@ -33,6 +33,7 @@ known-first-party = [
     "ipu_bench",
     "ipu_debug",
     "ipu_emu",
+    "ipu_fuzz",
     "ipu_gen",
     "ipu_harness",
     "ipu_isa",
