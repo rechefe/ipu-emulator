@@ -1,0 +1,113 @@
+load("@ipu_deps//:requirements.bzl", "requirement")
+load("@rules_python//python:defs.bzl", "py_binary", "py_library")
+load("@rules_python_pytest//python_pytest:defs.bzl", "py_pytest_test")
+load("//tools:lint.bzl", "ruff_test")
+load("//tools:typecheck.bzl", "mypy_test")
+
+exports_files(["README.md"])
+
+# The emulator's differential fuzzer (planning/rust-port D3, #345): random
+# programs from the spec's instructions that the Rust backend has ported, run
+# on the Python and Rust backends through the reference API and compared bit
+# for bit. README.md.
+py_library(
+    name = "ipu_fuzz",
+    srcs = glob(["ipu_fuzz/*.py"]),
+    imports = ["."],
+    deps = [
+        "//src/ipu-emu:ipu_emu_lib",
+        "//src/ipu-isa:ipu_isa_lib",
+    ],
+)
+
+mypy_test(
+    name = "mypy",
+    lib = ":ipu_fuzz",
+    strict = True,
+)
+
+#   bazel run //tools/fuzz:fuzz -- --seed 7 --cycles 200000
+#   bazel run //tools/fuzz:fuzz -- --replay tools/fuzz/corpus/*.json
+py_binary(
+    name = "fuzz",
+    srcs = ["ipu_fuzz/main.py"],
+    main = "ipu_fuzz/main.py",
+    deps = [":ipu_fuzz"],
+)
+
+# Rust runs the faithful model only (D8): the Python backend is pinned to it,
+# so the targets compare the same model under --config=proto too.
+_FAITHFUL = {"IPU_EMU_PROTOTYPING": "0"}
+
+# The fuzzer itself: the pool against the Rust handlers, determinism, and a
+# fake divergence (a stub backend) shrunk, reported and saved.
+py_pytest_test(
+    name = "test_fuzzer",
+    size = "medium",
+    srcs = ["test/test_fuzzer.py"],
+    data = ["//src/ipu-emu/rust:slot_handlers"],
+    env = _FAITHFUL,
+    deps = [
+        ":ipu_fuzz",
+        "//src/ipu-gen:ipu_gen_lib",
+        requirement("pytest"),
+    ],
+)
+
+# The short budget, on every pull request (the default tier). The seed is a
+# default: --test_env=IPU_FUZZ_SEED=<n> overrides it (README.md, "Targets").
+py_pytest_test(
+    name = "test_fuzz_short",
+    size = "medium",
+    srcs = ["test/test_fuzz_campaign.py"],
+    env = dict(_FAITHFUL, IPU_FUZZ_CYCLES = "20000", IPU_FUZZ_DEFAULT_SEED = "345"),
+    deps = [
+        ":ipu_fuzz",
+        requirement("pytest"),
+    ],
+)
+
+# The long budget: the retirement gate's whole 10M cycles (D14) each night, in
+# 32 chunks over 16 shards; each chunk logs the cycles it measured and writes
+# them as fuzz-chunk-<k>.json to its undeclared outputs. Sizing: a shard runs
+# 2 chunks of 312,500 cycles, about 8 minutes at the ~1,400 cycles/s the short
+# target shows, plus at most 5 minutes of shrinking on a mismatch: well inside
+# the 60-minute `enormous` timeout. Seed 1 unless --test_env=IPU_FUZZ_SEED=<n>.
+# The heavy tier (`enormous`, tagged nightly, --config=full).
+py_pytest_test(
+    name = "test_fuzz_nightly",
+    size = "enormous",
+    srcs = ["test/test_fuzz_campaign.py"],
+    args = ["-p", "pytest_shard_plugin"],
+    env = dict(
+        _FAITHFUL,
+        IPU_FUZZ_CHUNKS = "32",
+        IPU_FUZZ_CYCLES = "10000000",
+        IPU_FUZZ_DEFAULT_SEED = "1",
+    ),
+    shard_count = 16,
+    tags = ["nightly"],
+    deps = [
+        ":ipu_fuzz",
+        "//tools:pytest_shard_plugin",
+        requirement("pytest"),
+    ],
+)
+
+# The regression corpus: every saved case, on both backends (the default tier).
+py_pytest_test(
+    name = "test_fuzz_corpus",
+    size = "small",
+    srcs = ["test/test_fuzz_corpus.py"],
+    data = glob(["corpus/*.json"]),
+    env = _FAITHFUL,
+    deps = [
+        ":ipu_fuzz",
+        requirement("pytest"),
+    ],
+)
+
+ruff_test(
+    name = "ruff",
+    srcs = glob(["**/*.py"]),
+)

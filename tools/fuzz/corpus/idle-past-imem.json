@@ -1,0 +1,12 @@
+{
+ "version": 1,
+ "origin": {
+  "note": "seed case: no HALT, so idle words run to the end of IMEM and fault F-2"
+ },
+ "format": "fp32",
+ "registers": [],
+ "xmem": [],
+ "program": [
+  []
+ ]
+}
