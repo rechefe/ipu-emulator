@@ -18,7 +18,7 @@ from ipu_debug.session import DebugError, DebugSession
 from ipu_debug.tui.keymap import PaneId
 from ipu_debug.tui.pane import Editor, Reply
 from ipu_debug.tui.tabs import TabSet
-from ipu_emu.errors import EmulatorError
+from ipu_emu.reference import ConfigurationError
 
 # Parses an editor's text into a tab, given the tab being edited (None when
 # adding one): ``(tab, None)`` or ``(None, error text)``.
@@ -98,7 +98,7 @@ def value_editor(
                     raise ValueError("Enter a valid integer") from None
                 data = number.to_bytes(size, "little", signed=fmt in _SIGNED_FORMATS)
             write(data)
-        except (ValueError, OverflowError, struct.error, EmulatorError) as error:
+        except (ValueError, OverflowError, struct.error, ConfigurationError) as error:
             return Reply(f"Invalid value: {error}", error=True)
         return Reply(f"Updated {label}")
 

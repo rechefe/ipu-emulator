@@ -11,7 +11,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from ipu_emu.errors import ConfigurationError
+from ipu_emu.reference import ConfigurationError
 from ipu_harness.cases import at_values, expand, inputs_for, rng
 from ipu_harness.manifest import KernelManifest, load_manifest
 from ipu_harness.params import PlanError, plan_case

@@ -13,6 +13,9 @@
 #
 # "Nothing imports X except Y" is a row matter: list X only in Y's row.
 #
+# A row may list a module instead of a whole package (``ipu_emu.reference``):
+# the key's sources may import that module, and nothing else of its package.
+#
 # A key is a package or a subpackage (a quoted dotted key such as
 # "ipu_kernels.reference", E06-01). A source file follows the longest key that
 # is its module or a parent of it, so a subpackage row replaces its package's
@@ -46,21 +49,23 @@ ipu_as = ["ipu_isa"]
 ipu_emu = ["ipu_isa"]
 
 # The debugger (E08-03): one way onto the emulator and the ISA. Only the
-# runner (ipu_harness) imports it, so no other row lists ipu_debug.
+# runner (ipu_harness) imports it, so no other row lists ipu_debug. Of the
+# emulator, only the reference-model API and its stable re-exports (#340), so
+# a second backend behind that API has one contract to honour.
 ipu_debug = [
     "ipu_isa",
-    "ipu_emu",
+    "ipu_emu.reference",
 ]
 
 # The kernel framework (E06): the ISA, the assembler's session API and the
-# emulator's reference-model API, and ipu_debug for the CLI's --debug launch
-# (E06-12, imported only then). Never ipu_kernels, not
+# emulator's reference-model API (nothing else of ipu_emu, #340), and
+# ipu_debug for the CLI's --debug launch (E06-12, imported only then). Never ipu_kernels, not
 # even inside a function (Q62): the registry loader (E06-16), the pack lookup
 # (E06-05) and the reference lookup (E06-09) load kernel-side modules with
 # importlib.import_module(name)
 # on a name read from registry data. That is plugin loading, not an edge, and
 # this test only sees literal names.
-ipu_harness = ["ipu_isa", "ipu_as", "ipu_emu", "ipu_debug"]
+ipu_harness = ["ipu_isa", "ipu_as", "ipu_emu.reference", "ipu_debug"]
 
 # Kernel-side shared code builds on the framework. No other row lists
 # ipu_kernels. Kernel tests and per-kernel .py files under kernels/ are outside

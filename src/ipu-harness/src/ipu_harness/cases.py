@@ -35,7 +35,7 @@ from types import MappingProxyType
 
 import numpy as np
 
-from ipu_emu.errors import ConfigurationError
+from ipu_emu.reference import ConfigurationError
 from ipu_harness._codec import Array
 from ipu_harness._plugins import kernel_file
 from ipu_harness.manifest import CaseDecl, KernelManifest, Tier

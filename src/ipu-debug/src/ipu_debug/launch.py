@@ -7,7 +7,7 @@ import sys
 
 from ipu_debug.control import DebugControl
 from ipu_debug.errors import TerminalUnavailableError
-from ipu_emu.emulator import DebugCallback
+from ipu_emu.reference import DebugCallback, ReferenceModel
 
 
 def make_tui_debug_callback(kernel_name: str | None = None) -> tuple[DebugCallback, DebugControl]:
@@ -16,8 +16,8 @@ def make_tui_debug_callback(kernel_name: str | None = None) -> tuple[DebugCallba
 
     The callback builds one ``DebugSession`` (named *kernel_name*) and one
     view at the first stop and keeps them between stops. It returns the
-    user's action; on ``DebugAction.QUIT`` the run stops with
-    ``state.quit_requested`` set, and the caller decides what that means.
+    user's action; on ``DebugAction.QUIT`` the run stops as a quit
+    (``RunResult.quit``), and the caller decides what that means.
     """
     if not sys.stdin.isatty() or not sys.stdout.isatty():
         raise TerminalUnavailableError(
@@ -31,13 +31,13 @@ def make_tui_debug_callback(kernel_name: str | None = None) -> tuple[DebugCallba
     debug = None
     view = None
 
-    def callback(state, cycle):
+    def callback(model: ReferenceModel, cycle: int):
         nonlocal debug, view
         if debug is None:
-            debug = DebugSession(state, control, kernel_name=kernel_name)
-            view = debug_tui.new_debug_view_session(state)
+            debug = DebugSession(model, control, kernel_name=kernel_name)
+            view = debug_tui.new_debug_view_session(model)
         # Call curses directly so initialization failures never fall through
         # into an unattended run.
-        return debug_tui.run_debug_tui(state, cycle, control=control, session=view, debug=debug)
+        return debug_tui.run_debug_tui(model, cycle, control=control, session=view, debug=debug)
 
     return callback, control

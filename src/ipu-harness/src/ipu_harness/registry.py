@@ -26,7 +26,7 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Any
 
-from ipu_emu.errors import ConfigurationError
+from ipu_emu.reference import ConfigurationError
 from ipu_harness.expressions import evaluate
 from ipu_harness.family import REGISTRY_NAME, Entry, invalid_name, load_entry, read_registry
 from ipu_harness.manifest import TOML_NAME, KernelManifest, load_manifest

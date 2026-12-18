@@ -19,6 +19,7 @@ from pathlib import Path
 from ipu_debug.control import DebugControl
 from ipu_debug.errors import TerminalUnavailableError
 from ipu_debug.session import DebugSession
+from ipu_debug.stores import row_size_bytes
 from ipu_debug.tui.chrome import (
     Frames,
     Hits,
@@ -58,9 +59,8 @@ from ipu_debug.tui.pointer import Pointer
 from ipu_debug.tui.prompt import Prompt
 from ipu_debug.tui.screen import Input, Key, MouseEvent, Screen, run_in_terminal, terminal_available
 from ipu_debug.tui.workspace import DebugViewSession, new_debug_view_session
-from ipu_emu.emulator import DebugAction
-from ipu_emu.ipu import xmem_row_size_bytes
-from ipu_emu.ipu_state import IpuState
+from ipu_emu.reference import DebugAction, ReferenceModel
+from ipu_isa.formats import ElementFormat
 
 # Panes paint in this order, so a later one wins any shared cell.
 PANE_DRAW_ORDER: tuple[PaneId, ...] = ("disassembly", "registers", "xmem", "pipeline")
@@ -85,14 +85,14 @@ class CursesDebugView:
     def __init__(
         self,
         screen: Screen,
-        state: IpuState,
+        model: ReferenceModel,
         session: DebugViewSession,
         cycle: int,
         control: DebugControl | None = None,
         debug: DebugSession | None = None,
     ) -> None:
         self.screen = screen
-        self.state = state
+        self.model = model
         # The run's control and session, from whoever started the run; else
         # this view's own.
         if debug is not None:
@@ -100,7 +100,7 @@ class CursesDebugView:
             self.debug = debug
         else:
             self.control = control if control is not None else DebugControl()
-            self.debug = DebugSession(state, self.control)
+            self.debug = DebugSession(model, self.control)
         self.session = session
         self.cycle = cycle
         # Shared with the pane modules, which draw with the same styles.
@@ -238,14 +238,14 @@ class CursesDebugView:
             self.hits.scroll[pane_id] = drawing.scroll
 
     def _draw_header(self, canvas: Canvas, rect: Rect) -> None:
-        mode = "wide" if self.state.codec.element_bytes != 1 else "normal"
+        mode = "wide" if self.model.element_format() is ElementFormat.FP32 else "normal"
         segments = [
             self.debug.kernel_name or "IPU DEBUG",
             "PAUSED",
-            f"PC={self.state.program_counter:04d}",
+            f"PC={self.model.status.pc:04d}",
             f"cycle={self.cycle}",
             self.control.stop_reason or "paused",
-            f"{mode} / {xmem_row_size_bytes(self.state)}B rows",
+            f"{mode} / {row_size_bytes(self.model)}B rows",
         ]
         status = (self.session.message, self.session.message_is_error)
         draw_header(canvas, rect, segments, status, self.hits)
@@ -357,7 +357,7 @@ class CursesDebugView:
         return None
 
     def _execution_action(self, action: DebugAction) -> DebugAction:
-        self.session.commit_baseline(self.state)
+        self.session.commit_baseline(self.model)
         self.session.active = action in (DebugAction.CONTINUE, DebugAction.STEP)
         return action
 
@@ -449,7 +449,7 @@ class CursesDebugView:
 
 
 def run_debug_tui(
-    state: IpuState,
+    model: ReferenceModel,
     cycle: int,
     *,
     control: DebugControl | None = None,
@@ -458,7 +458,7 @@ def run_debug_tui(
 ) -> DebugAction:
     """Enter the terminal and return an execution action; interrupts cancel.
 
-    *control* is the one passed to ``run_with_debug``, and *session* the view
+    *control* is the one passed to ``ReferenceModel.debug_run``, and *session* the view
     kept from the previous stop; without them, this stop has its own. *debug*
     is the run's ``DebugSession`` (it carries the kernel name the header
     shows); when given, its control is the one used.
@@ -466,12 +466,12 @@ def run_debug_tui(
     if not terminal_available():
         raise TerminalUnavailableError("curses is not available on this platform")
     if session is None:
-        session = new_debug_view_session(state)
-    session.ensure_default_tab(state)
+        session = new_debug_view_session(model)
+    session.ensure_default_tab(model)
     session.active = True
 
     def run(screen: Screen) -> DebugAction:
-        return CursesDebugView(screen, state, session, cycle, control, debug).run()
+        return CursesDebugView(screen, model, session, cycle, control, debug).run()
 
     try:
         return run_in_terminal(run)

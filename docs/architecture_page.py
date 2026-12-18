@@ -62,6 +62,16 @@ def summary(init: Path) -> str:
     return re.sub(r"``([^`]+)``", r"`\1`", " ".join(first.split()))
 
 
+def _package_level(rows: Mapping[str, tuple[str, ...]]) -> dict[str, tuple[str, ...]]:
+    """The top-level rows, each entry its package: a row may allow one module
+    of a package (``ipu_emu.reference``), which is an edge to that package."""
+    return {
+        key: tuple(sorted({dep.split(".")[0] for dep in deps}))
+        for key, deps in rows.items()
+        if "." not in key
+    }
+
+
 def _depth(name: str, allowed: Mapping[str, tuple[str, ...]], seen: tuple[str, ...] = ()) -> int:
     if name in seen:
         raise ValueError(f"import cycle: {' -> '.join((*seen, name))}")
@@ -71,7 +81,7 @@ def _depth(name: str, allowed: Mapping[str, tuple[str, ...]], seen: tuple[str, .
 
 def packages(table: Path = TABLE, root: Path = SOURCE_ROOT) -> list[Package]:
     """Every package of the table, the ones that import nothing first, then by depth and name."""
-    allowed = {k: v for k, v in load_rows(table, "allowed").items() if "." not in k}
+    allowed = _package_level(load_rows(table, "allowed"))
     found = []
     for name in sorted(allowed, key=lambda n: (_depth(n, allowed), n)):
         inits = sorted(root.glob(f"*/src/{name}/__init__.py"))
@@ -132,12 +142,20 @@ def render_packages(pkgs: list[Package], table: Path = TABLE) -> str:
         f"| `{p.name}` | `{p.directory}` | {p.owns} | {_codes(p.imports)} | {_codes(p.imported_by)} |"
         for p in pkgs
     ]
+    rows = load_rows(table, "allowed")
     notes = [
         f"- `{key}` may import only {_codes(deps)}."
         if deps
         else f"- `{key}` imports no other first-party package."
-        for key, deps in load_rows(table, "allowed").items()
+        for key, deps in rows.items()
         if "." in key
+    ]
+    notes += [
+        f"- `{key}` imports only `{dep}` of `{dep.split('.')[0]}`."
+        for key, deps in rows.items()
+        if "." not in key
+        for dep in deps
+        if "." in dep
     ]
     notes += [
         f"- `{key}` imports {_codes(mods)} only inside a function."

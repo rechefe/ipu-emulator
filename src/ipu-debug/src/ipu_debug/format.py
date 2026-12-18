@@ -13,7 +13,7 @@ from dataclasses import dataclass
 
 from ipu_debug.session import XMEM_FORMAT_ITEM_SIZE_BYTES
 from ipu_debug.stores import metadata_text
-from ipu_emu.xmem import XMEM_WIDTH_BYTES
+from ipu_isa.formats import FORMATS, ElementFormat
 
 __all__ = [
     "CELL16_BACKGROUND_SHIFT",
@@ -34,6 +34,9 @@ __all__ = [
     "decode_16bit_cell",
     "tokenize_xmem",
 ]
+
+#: One XMEM "word" as the tokenizer groups hex rows: the NX8 row.
+_XMEM_WIDTH_BYTES = FORMATS[ElementFormat.NX8].row_bytes
 
 XMEM_VALUES_PER_LINE = {
     "hex": 16,
@@ -126,7 +129,7 @@ def _tokenize_line(
             text = VISIBLE_ALPHABET[cell & CELL16_CHARACTER_MASK]
             leading = " " if i == 0 or i % CELL16_CHARACTERS_PER_GROUP == 0 else ""
         else:
-            if fmt == "hex" and row_size > XMEM_WIDTH_BYTES and i > 0:
+            if fmt == "hex" and row_size > _XMEM_WIDTH_BYTES and i > 0:
                 leading = "  " if i % HEX_BYTES_PER_GROUP == 0 else " "
             text = _format_item(data, raw_start, fmt)
         tokens.append(XmemDisplayToken(text, leading, raw_start, item_size, fg, bg))

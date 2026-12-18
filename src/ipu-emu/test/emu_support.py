@@ -13,7 +13,6 @@ and its QF half, which the programs here keep in ``CR14.L``.
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass
 from typing import Any
 
 from ipu_as.lark_tree import assemble
@@ -23,9 +22,10 @@ from ipu_emu.geometry import R_CYCLIC_VALID_INDICES, R_REG_SIZE, vector_register
 from ipu_emu.ipu import Ipu
 from ipu_emu.ipu_state import IpuState
 from ipu_emu.outcome import CycleOutcome
+from ipu_emu.reference import ReferenceModel
 from ipu_emu.run_control import RunControl
 from ipu_isa.codec.word import DecodedWord
-from ipu_isa.cr_halves import qf
+from ipu_isa.cr_halves import HALF_MASK, qf
 from ipu_isa.formats import ElementFormat
 from ipu_isa.geometry import LANES
 from ipu_isa.nx8 import Nx8Format, encode_row
@@ -43,6 +43,8 @@ __all__ = [
     "load_r_reg_from_xmem",
     "new_state",
     "make_state",
+    "new_model",
+    "make_model",
     "run",
     "run_both",
     "store_acc_to_xmem",
@@ -50,17 +52,13 @@ __all__ = [
 ]
 
 
-@dataclass
 class BreakpointRunControl(RunControl):
-    """A :class:`RunControl` whose breakpoints and run target the emulator's own
-    ``run_with_debug`` tests set directly. The debugger's ``DebugControl`` lives
-    in ``ipu_debug``, which the emulator's tests do not depend on."""
-
-    def add_breakpoint(self, pc: int) -> None:
-        self._breakpoints = self._breakpoints | {pc}
+    """A :class:`RunControl` with the debugger's ``run_until``, for the
+    emulator's own ``run_with_debug`` tests. The debugger's ``DebugControl``
+    lives in ``ipu_debug``, which the emulator's tests do not depend on."""
 
     def run_until(self, pc: int, current_pc: int) -> bool:
-        self.run_target = pc if pc != current_pc else None
+        self.set_run_target(pc if pc != current_pc else None)
         return pc != current_pc
 
 
@@ -148,6 +146,31 @@ def make_state(
     state = new_state(cr=cr, fmt=fmt, **state_kw)
     load_program(state, assemble_program(asm))
     return state
+
+
+def new_model(
+    *, cr: Mapping[int, int] | None = None, fmt: ElementFormat | None = None
+) -> ReferenceModel:
+    """A ``ReferenceModel`` with no program loaded, preset as :func:`new_state`
+    presets a state: ``CR14.L`` holds :data:`QF_E4`, then *cr* presets whole
+    configuration registers. For tests of tools that drive the model through
+    its API (the debugger)."""
+    model = ReferenceModel(ElementFormat.NX8 if fmt is None else fmt)
+    cr14 = model.read_register("cr", 14)
+    assert isinstance(cr14, int)
+    model.write_register("cr", (cr14 & ~HALF_MASK) | QF_E4, 14)
+    for index, value in (cr or {}).items():
+        model.write_register("cr", value, index)
+    return model
+
+
+def make_model(
+    asm: str, *, cr: Mapping[int, int] | None = None, fmt: ElementFormat | None = None
+) -> ReferenceModel:
+    """Assemble *asm* and return a :func:`new_model` with the program loaded."""
+    model = new_model(cr=cr, fmt=fmt)
+    model.load_program(assemble(asm))
+    return model
 
 
 def run(asm: str, *, max_cycles: int = DEFAULT_MAX_CYCLES, **kw: Any) -> IpuState:

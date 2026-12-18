@@ -31,8 +31,14 @@ from types import MappingProxyType
 from typing import Protocol
 
 from ipu_as.session import AssemblyResult
-from ipu_emu.errors import ConfigurationError
-from ipu_emu.reference import ReferenceModel, RunResult, RunState, Stats, TraceWriter
+from ipu_emu.reference import (
+    ConfigurationError,
+    ReferenceModel,
+    RunResult,
+    RunState,
+    Stats,
+    TraceWriter,
+)
 from ipu_harness._plugins import load_file
 from ipu_harness.abi import apply, check_cr_reads, register_writes
 from ipu_harness.assembly import AssemblyCache, assemble_program

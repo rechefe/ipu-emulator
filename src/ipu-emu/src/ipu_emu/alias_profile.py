@@ -7,11 +7,12 @@ An observation is a measured motif, not a claim that its cycles can be removed.
 
 from __future__ import annotations
 
+import copy
 import json
 from collections import Counter
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
-from typing import Protocol
+from typing import Any, Protocol
 
 from ipu_emu.errors import ConfigurationError
 
@@ -73,15 +74,46 @@ class AliasProfile:
     Membership uses an integer bitset per event, not full event retention. This
     preserves exact overlap and union counts even for sequences completed later.
     Event membership is linear in executed instructions; examples are bounded.
+
+    ``ipu_emu.reference`` re-exports it (API 2.3.0) as a plain-data result:
+    a tool makes one with ``AliasProfile(metadata=...)``, attaches it with
+    ``ReferenceModel.attach_alias_profile``, and reads the report the model
+    fills with :meth:`to_dict`, :meth:`to_json` and :meth:`format_summary`.
+    A backend that measures the aliases itself fills an attached profile
+    with :meth:`fill`; this emulator records into it as it runs, through
+    members that are internal (:meth:`with_registry`, :meth:`bind`,
+    ``observer``, :meth:`emit`, :meth:`record`, ...).
+
+    Args:
+        metadata: Names the run in the report (``kernel``, ``case``); the
+            model adds ``mode`` and ``dtype``.
     """
 
-    def __init__(
-        self,
-        registry: DetectorRegistry | None = None,
+    def __init__(self, *, metadata: Mapping[str, str] | None = None) -> None:
+        self._configure(None, examples=3, metadata=metadata)
+
+    @classmethod
+    def with_registry(
+        cls,
+        registry: DetectorRegistry | None,
         *,
         examples: int = 3,
-        metadata: dict | None = None,
-    ):
+        metadata: Mapping[str, str] | None = None,
+    ) -> AliasProfile:
+        """A profile that runs *registry*'s detectors (the default registry's
+        when ``None``) and keeps *examples* examples per measurement.
+        Emulator-only: not part of the reference API."""
+        profile = cls.__new__(cls)
+        profile._configure(registry, examples=examples, metadata=metadata)
+        return profile
+
+    def _configure(
+        self,
+        registry: DetectorRegistry | None,
+        *,
+        examples: int,
+        metadata: Mapping[str, str] | None,
+    ) -> None:
         if registry is None:
             from ipu_emu.alias_detectors import default_registry
 
@@ -106,6 +138,9 @@ class AliasProfile:
         self.write_bytes = 0
         self.read_regions = set()
         self._bridge = None
+        # The report fill() gave, which to_dict() returns; None while the
+        # emulator records into the profile instead.
+        self._filled: dict[str, Any] | None = None
 
     @property
     def observer(self):
@@ -118,6 +153,8 @@ class AliasProfile:
         Raises:
             ConfigurationError: The profile already records another state.
         """
+        if self._filled is not None:
+            raise ConfigurationError("a filled AliasProfile is a result: attach a new one")
         if self._bridge is None:
             from ipu_emu.alias_observer import ExecutionObserver
 
@@ -202,7 +239,45 @@ class AliasProfile:
                 }
             )
 
-    def to_dict(self):
+    @property
+    def filled(self) -> bool:
+        """Whether :meth:`fill` gave the report (internal)."""
+        return self._filled is not None
+
+    def fill(self, report: Mapping[str, Any]) -> None:
+        """Replace the profile's report with *report* (2.3.0): how a backend
+        that measures the aliases itself fills an attached profile, after
+        each ``step``, ``run`` or ``debug_run``. :meth:`to_dict` then returns
+        a copy of it, and :meth:`to_json` and :meth:`format_summary` read it.
+
+        Args:
+            report: A report in :meth:`to_dict`'s schema (``schema_version``
+                1); it is copied.
+
+        Raises:
+            ConfigurationError: *report* is not a schema-1 report, or this
+                emulator records into the profile.
+        """
+        if self._bridge is not None:
+            raise ConfigurationError("this emulator records into this AliasProfile as it runs")
+        if not isinstance(report, Mapping) or report.get("schema_version") != 1:
+            raise ConfigurationError("an alias report has schema_version 1")
+        self._filled = copy.deepcopy(dict(report))
+
+    def to_dict(self) -> dict[str, Any]:
+        """The profile as a report: its metadata, its totals, each alias's
+        measurements and the instruction groups several aliases share.
+
+        The report (``schema_version`` 1) holds ``metadata`` (the caller's,
+        with the model's ``mode`` and ``dtype``); ``totals`` (``cycles``,
+        ``instructions``, ``read_bytes``, ``write_bytes``,
+        ``unique_read_bytes``, ``unique_profiled_instructions``,
+        ``unique_profiled_cycles``); ``aliases``, by alias ID, each with its
+        ``name``, ``unit``, ``description``, ``supported_modes``, ``status``
+        and ``measurements``; and ``overlap_instruction_groups``.
+        """
+        if self._filled is not None:
+            return copy.deepcopy(self._filled)
         aliases = {}
         for key, (definition, _) in self.registry.entries.items():
             rows = [
@@ -258,10 +333,12 @@ class AliasProfile:
             ],
         }
 
-    def to_json(self, **kwargs):
+    def to_json(self, **kwargs: Any) -> str:
+        """:meth:`to_dict` as JSON; *kwargs* go to ``json.dumps``."""
         return json.dumps(self.to_dict(), **kwargs)
 
-    def format_summary(self):
+    def format_summary(self) -> str:
+        """One line per alias measurement, as ``--profile-aliases`` prints it."""
         lines = ["--- Full ISA measurements (overlapping; no savings estimates) ---"]
         for key, entry in self.to_dict()["aliases"].items():
             if not entry["measurements"]:

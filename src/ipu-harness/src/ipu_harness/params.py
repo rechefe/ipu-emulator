@@ -32,7 +32,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from types import MappingProxyType
 
-from ipu_emu.errors import ConfigurationError
+from ipu_emu.reference import ConfigurationError
 from ipu_harness._codec import scalar_neighbours, scalar_word
 from ipu_harness.conditions import narrowed
 from ipu_harness.expressions import ROW_BYTES_NAME, ExpressionError, evaluate, evaluate_exact

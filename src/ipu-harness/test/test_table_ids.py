@@ -14,7 +14,7 @@ import numpy as np
 import pytest
 from scale_kernel import write_scale
 
-from ipu_emu.errors import ConfigurationError
+from ipu_emu.reference import ConfigurationError
 from ipu_harness.cases import expand
 from ipu_harness.chain import Chain, Resident
 from ipu_harness.manifest import KernelManifest, load_manifest

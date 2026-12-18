@@ -8,7 +8,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
 
-from ipu_emu.errors import ConfigurationError
+from ipu_emu.reference import ConfigurationError
 from ipu_harness._manifest_decls import BINDING_KEYS, KernelManifest, ParamDecl, TensorDecl
 from ipu_harness._manifest_params import read_condition
 from ipu_harness._toml_source import Reader, where

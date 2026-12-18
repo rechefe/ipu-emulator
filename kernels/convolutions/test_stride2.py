@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import pytest
 
-from ipu_emu.emulator import DebugAction
+from ipu_emu.reference import DebugAction
 from ipu_harness.cases import expand
 from ipu_harness.debug import DebugHook, DebugLaunch
 from ipu_harness.params import plan_case
@@ -54,8 +54,8 @@ def test_debug_stops_in_stage_2(registry, name):
     kernel = registry.kernel(name)
     stops = []
 
-    def debugger(state, cycles):
-        stops.append(state.program_counter)
+    def debugger(model, cycles):
+        stops.append(model.status.pc)
         return DebugAction.CONTINUE
 
     launch = DebugLaunch(break_on_entry=True, factory=lambda kernel: DebugHook(debugger))

@@ -20,7 +20,7 @@ from ipu_debug.tui.panes.pipeline import PipelineTab
 from ipu_debug.tui.panes.registers import RegisterTab
 from ipu_debug.tui.panes.xmem import XmemTab
 from ipu_debug.tui.tabs import TabSet
-from ipu_emu.ipu_state import IpuState
+from ipu_emu.reference import ReferenceModel
 
 
 def _new_panes() -> dict[str, TabSet[Any]]:
@@ -36,7 +36,7 @@ def _new_panes() -> dict[str, TabSet[Any]]:
 
 @dataclass
 class DebugViewSession:
-    """State retained between debugger callbacks for one IPU state."""
+    """State retained between debugger callbacks for one model."""
 
     active: bool = False
     initialized: bool = False
@@ -113,30 +113,30 @@ class DebugViewSession:
         self.message = text.replace("\n", " ").strip() or "Ready"
         self.message_is_error = error
 
-    def ensure_default_tab(self, state: IpuState) -> None:
+    def ensure_default_tab(self, model: ReferenceModel) -> None:
         """Give every pane its default tabs if it has none (the first stop's set on the first)."""
         fresh = not self.initialized
         if fresh and not self.xmem.tabs:
-            self.xmem.tabs.extend(xmem_pane.default_tabs(state))
+            self.xmem.tabs.extend(xmem_pane.default_tabs(model))
         if not self.disassembly.tabs:
             self.disassembly.tabs.extend(disassembly_pane.default_tabs(fresh))
         if not self.registers.tabs:
             self.registers.tabs.extend(registers_pane.default_tabs(fresh))
         if not self.pipeline.tabs:
-            self.pipeline.tabs.extend(pipeline_pane.default_tabs(state, fresh))
+            self.pipeline.tabs.extend(pipeline_pane.default_tabs(model, fresh))
         self.initialized = True
 
-    def commit_baseline(self, state: IpuState) -> None:
+    def commit_baseline(self, model: ReferenceModel) -> None:
         """Remember every tab's values, so the next stop marks what changed."""
-        debug = DebugSession(state)
+        debug = DebugSession(model)
         registers_pane.commit_baselines(debug, self.registers)
         pipeline_pane.commit_baselines(debug, self.pipeline)
         xmem_pane.commit_baselines(debug, self.xmem)
 
 
-def new_debug_view_session(state: IpuState) -> DebugViewSession:
-    """A TUI session for *state*, with its default XMEM tab. Whoever runs the
+def new_debug_view_session(model: ReferenceModel) -> DebugViewSession:
+    """A TUI session for *model*, with its default XMEM tab. Whoever runs the
     debugger keeps it and passes it to every stop, so the view persists."""
     session = DebugViewSession()
-    session.ensure_default_tab(state)
+    session.ensure_default_tab(model)
     return session

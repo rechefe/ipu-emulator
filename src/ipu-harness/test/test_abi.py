@@ -7,9 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from ipu_emu.errors import ConfigurationError
 from ipu_emu.ipu_state import IpuState
-from ipu_emu.reference import ReferenceModel
+from ipu_emu.reference import ConfigurationError, ReferenceModel
 from ipu_harness import manifest as manifest_module
 from ipu_harness.abi import apply, check_cr_reads, register_writes, template_names
 from ipu_harness.manifest import KernelManifest, ManifestError, load_manifest

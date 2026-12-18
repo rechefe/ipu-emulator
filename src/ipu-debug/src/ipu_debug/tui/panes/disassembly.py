@@ -22,8 +22,8 @@ from ipu_debug.tui.keymap import Command, PaneId
 from ipu_debug.tui.pane import PaneDrawing, Rect, Reply
 from ipu_debug.tui.screen import overlay_style
 from ipu_debug.tui.tabs import TabSet
-from ipu_emu.emulator import DebugAction
-from ipu_emu.ipu_state import INST_MEM_SIZE
+from ipu_emu.reference import DebugAction
+from ipu_isa.geometry import INST_MEM_WORDS
 
 # The pane's first row is a border, its second the tab bar, its third the
 # column header and its last a border.
@@ -75,12 +75,12 @@ def default_tabs(fresh: bool) -> list[DisassemblyTab]:
 
 def base_pc(session: DebugSession, tab: DisassemblyTab) -> int:
     """The PC *tab*'s cursor offset counts from: its target, or the current PC."""
-    return session.state.program_counter if tab.target is None else tab.target
+    return session.pc if tab.target is None else tab.target
 
 
 def cursor_pc(session: DebugSession, tab: DisassemblyTab) -> int:
     """The instruction under *tab*'s cursor, inside instruction memory."""
-    return max(0, min(INST_MEM_SIZE - 1, base_pc(session, tab) + tab.cursor_offset))
+    return max(0, min(INST_MEM_WORDS - 1, base_pc(session, tab) + tab.cursor_offset))
 
 
 def all_operations(disassembly: str) -> list[str]:
@@ -137,7 +137,7 @@ class DisassemblyPane:
         """Instruction *pc* as ``PC <pc>: op;`` lines, one per slot, ending ``;;``."""
         text = self._texts.get(pc)
         if text is None:
-            instruction = session.state.inst_mem[pc] if 0 <= pc < INST_MEM_SIZE else None
+            instruction = session.instruction(pc)
             if instruction is None:
                 line = session.disassemble(pc, 1)
                 text = f"PC {pc}: {line[0].text}" if line else "PC out of bounds"
@@ -171,7 +171,7 @@ class DisassemblyPane:
             above += len(self.operations(session, tab, first))
         rows: list[tuple[int, int, str]] = []
         last = first
-        for pc in range(first, INST_MEM_SIZE):
+        for pc in range(first, INST_MEM_WORDS):
             if len(rows) >= visible:
                 break
             last = pc
@@ -219,8 +219,8 @@ class DisassemblyPane:
             y = rect.y + 3 + row
             drawing.hits.append((Rect(y, rect.x + 1, 1, row_width), pc))
             self._draw_row(listing, y, rect.x + 1, (pc, slot, operation), slot_labels)
-        drawing.scroll = (first, last - first + 1, INST_MEM_SIZE)
-        readout = f" {first:04d}-{last:04d}/{INST_MEM_SIZE} "
+        drawing.scroll = (first, last - first + 1, INST_MEM_WORDS)
+        readout = f" {first:04d}-{last:04d}/{INST_MEM_WORDS} "
         canvas.top_pane_header(rect, [TITLE], readout, focused=focused)
         return drawing
 
@@ -235,7 +235,7 @@ class DisassemblyPane:
         """Draw one operation row: its prefix, its operation and its slot name."""
         canvas, colors, glyphs = listing.canvas, self.theme.colors, self.theme.glyphs
         pc, slot, operation = row
-        is_current = pc == listing.session.state.program_counter
+        is_current = pc == listing.session.pc
         is_empty = operation in EMPTY_DISASSEMBLY_OPERATIONS
         # The executing instruction is always marked; the reverse-video bar
         # belongs to the cursor, and covers every slot of that instruction.
@@ -284,7 +284,7 @@ class DisassemblyPane:
             gap = max(0, limit - x - DISASSEMBLY_PREFIX_WIDTH + 1)
             canvas.add(y, x + DISASSEMBLY_PREFIX_WIDTH - 1, " ", attr, gap)
             return
-        is_current = pc == listing.session.state.program_counter
+        is_current = pc == listing.session.pc
         marker = glyphs.current_row if is_current else glyphs.normal_row
         breakpoint = "B" if pc in listing.session.control.breakpoints else " "
         canvas.add(y, x, f"{marker}{breakpoint}{pc:04d}  ", attr, limit - x)
@@ -295,7 +295,7 @@ class DisassemblyPane:
 
     def _slot_labels(self, listing: _Listing, pc: int) -> list[str]:
         """The slot name of each of instruction *pc*'s rows."""
-        if listing.session.state.inst_mem[pc] is None:
+        if listing.session.instruction(pc) is None:
             return []
         operations = all_operations(self.disassembly(listing.session, pc))
         return [
@@ -315,8 +315,8 @@ class DisassemblyPane:
     ) -> None:
         """The commands each pipeline stage holds at the paused cycle."""
         colors = self.theme.colors
-        pc = session.state.program_counter
-        instruction = session.state.inst_mem[pc] if 0 <= pc < INST_MEM_SIZE else None
+        pc = session.pc
+        instruction = session.instruction(pc)
         width = max(1, rect.width - 3)
         heading = f"Pipeline stages / PC {pc:04d} / cycle {self.cycle} / ready"
         canvas.add(rect.y + 2, rect.x + 1, heading, colors.border, width)
@@ -358,7 +358,7 @@ class DisassemblyPane:
             tab.fmt = formats[(index + 1) % len(formats)]
             return Reply(f"Disassembly format: {tab.fmt}")
         if command is Command.EDIT_VALUE:
-            pc = session.state.program_counter
+            pc = session.pc
             return scalar_editor(session, self.id, "pc", pc, PC_HINT)
         if command is Command.TOGGLE_BREAKPOINT:
             pc = cursor_pc(session, tab)
@@ -401,7 +401,7 @@ class DisassemblyPane:
                 view.stages_scroll = STAGES_END if end else 0
             else:
                 base = base_pc(session, tab)
-                tab.cursor_offset = (INST_MEM_SIZE - 1 - base) if end else -base
+                tab.cursor_offset = (INST_MEM_WORDS - 1 - base) if end else -base
 
     def _page_size(self, session: DebugSession, tab: DisassemblyTab, rect: Rect) -> int:
         """How many instructions one screen of *tab* shows."""
@@ -429,7 +429,7 @@ class DisassemblyPane:
             view.stages_scroll = max(0, view.stages_scroll + dy)
             return
         base = base_pc(session, tab)
-        tab.cursor_offset = max(-base, min(INST_MEM_SIZE - 1 - base, tab.cursor_offset + dy))
+        tab.cursor_offset = max(-base, min(INST_MEM_WORDS - 1 - base, tab.cursor_offset + dy))
 
     def _tab_editor(self, command: Command, view: DisassemblyTabs) -> Reply:
         tab = view.current()
@@ -446,8 +446,8 @@ class DisassemblyPane:
                     target = int(token, 0)
                 except ValueError:
                     return None, "expected 'current' or a numeric PC"
-                if not 0 <= target < INST_MEM_SIZE:
-                    return None, f"PC must be between 0 and {INST_MEM_SIZE - 1}"
+                if not 0 <= target < INST_MEM_WORDS:
+                    return None, f"PC must be between 0 and {INST_MEM_WORDS - 1}"
             fmt = existing.fmt if isinstance(existing, DisassemblyTab) else "compact"
             return DisassemblyTab(target=target, fmt=fmt), None
 

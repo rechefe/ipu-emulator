@@ -15,7 +15,7 @@ import types
 from pathlib import Path
 
 import pytest
-from emu_support import make_state
+from emu_support import make_model
 
 import ipu_debug.tui.screen as screen_module
 from ipu_debug.control import DebugControl
@@ -43,7 +43,7 @@ from ipu_debug.tui.screen import (
 )
 from ipu_debug.tui.tabs import TabSet
 from ipu_debug.tui.view import CursesDebugView
-from ipu_emu.emulator import DebugAction, run_with_debug
+from ipu_emu.reference import DebugAction
 
 _PACKAGE = Path(__file__).parent.parent
 GOLDEN = Path(__file__).parent / "baselines" / "tui"
@@ -88,17 +88,17 @@ def xmem_pattern() -> bytes:
 
 def play(stops: list[list[object]]) -> str:
     """Run the program, pressing each stop's keys; the last stop's screen."""
-    state = make_state(PROGRAM)
-    DebugSession(state).write_xmem(0, xmem_pattern())
+    model = make_model(PROGRAM)
+    DebugSession(model).write_xmem(0, xmem_pattern())
     control = DebugControl()
-    debug = DebugSession(state, control, kernel_name="golden")
-    session = new_debug_view_session(state)
+    debug = DebugSession(model, control, kernel_name="golden")
+    session = new_debug_view_session(model)
     screen = FakeScreen()
     pending = list(stops)
     captured: list[str] = []
 
-    def paused(state, cycle):
-        view = CursesDebugView(screen, state, session, cycle, control, debug)
+    def paused(stopped, cycle):
+        view = CursesDebugView(screen, stopped, session, cycle, control, debug)
         view.glyphs = UNICODE_GLYPHS
         for key in pending.pop(0):
             view.render()
@@ -113,7 +113,7 @@ def play(stops: list[list[object]]) -> str:
         captured.append(screen.grid())
         return DebugAction.QUIT
 
-    run_with_debug(state, paused, break_on_entry=True, control=control)
+    model.debug_run(paused, break_on_entry=True, control=control)
     assert len(captured) == 1 and not pending
     return captured[0]
 
@@ -229,13 +229,12 @@ class TestKeymap:
         assert lookup(Focus.XMEM, Key.F9) is None
 
     def test_every_command_has_a_handler(self):
-        view = CursesDebugView(FakeScreen(), make_state("NOP;;"), _session(), cycle=0)
+        view = CursesDebugView(FakeScreen(), make_model("NOP;;"), _session(), cycle=0)
         assert set(view.commands) >= set(KEYMAP.values())
 
 
 def _session():
-    state = make_state("NOP;;")
-    return new_debug_view_session(state)
+    return new_debug_view_session(make_model("NOP;;"))
 
 
 def _covered_by_range(label: str, shown: str) -> bool:

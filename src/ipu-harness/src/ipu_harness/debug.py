@@ -16,15 +16,15 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
 
-from ipu_emu.errors import ConfigurationError
-from ipu_emu.reference import ReferenceModel, RunResult
-
-if TYPE_CHECKING:
-    from ipu_emu.alias_profile import AliasProfile
-    from ipu_emu.emulator import DebugCallback
-    from ipu_emu.run_control import RunControl
+from ipu_emu.reference import (
+    AliasProfile,
+    ConfigurationError,
+    DebugCallback,
+    ReferenceModel,
+    RunControl,
+    RunResult,
+)
 
 __all__ = [
     "DebugHook",
@@ -111,8 +111,6 @@ def debug_run(
 
 def new_alias_profile(**metadata: str) -> AliasProfile:
     """An empty ``AliasProfile`` for one run, its ``metadata`` naming the run."""
-    from ipu_emu.alias_profile import AliasProfile
-
     return AliasProfile(metadata=dict(metadata))
 
 

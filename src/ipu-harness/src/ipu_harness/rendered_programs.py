@@ -18,7 +18,7 @@ import warnings
 from collections.abc import Sequence
 from pathlib import Path
 
-from ipu_emu.errors import ConfigurationError
+from ipu_emu.reference import ConfigurationError
 from ipu_harness.kernel_bin import default_programs
 from ipu_harness.registry import Registry, kernel_tree
 from ipu_isa.errors import IpuError

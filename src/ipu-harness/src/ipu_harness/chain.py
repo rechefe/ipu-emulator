@@ -63,8 +63,7 @@ from types import MappingProxyType
 
 import numpy as np
 
-from ipu_emu.errors import ConfigurationError
-from ipu_emu.reference import ReferenceModel
+from ipu_emu.reference import ConfigurationError, ReferenceModel
 from ipu_harness._codec import Array, decode_rows, encode_rows
 from ipu_harness.assembly import AssemblyCache, assemble
 from ipu_harness.cases import Case, checked_input

@@ -17,7 +17,8 @@ match the version above.
 The contract is:
 
 - the names in `ipu_emu.reference.__all__`, with their signatures, dataclass
-  fields and enum values;
+  fields and enum values, including the names it re-exports from other
+  `ipu_emu` modules (see [Stable re-exports](#stable-re-exports));
 - the commit records `step()` returns (`ipu_emu.commit`), field by field;
 - the commit record and trace header schemas, which are language-neutral JSON
   Schema files in `ipu_isa/schemas/`.
@@ -67,13 +68,76 @@ a separate promise.
   CR (`LD.LUT`, `ACTIVATE.QUANTIZE`, `ACTIVATE.EXACT`) holds a table ID 0-15,
   and an ID that is not bound or an offset past the table's rows faults F-6.
   With none bound, the reset state, a CR holds a flat row as before. 2.2.0
-  also added the field `XmemAccess.storage_row` (default `None`).
+  also added the field `XmemAccess.storage_row` (default `None`);
+  2.3.0 added what the kernel harness and the debugger used to reach inside
+  `ipu_emu` for, so that they use this API only: the
+  [stable re-exports](#stable-re-exports) below, the module function
+  `xmem_rows()`, and the methods `element_format()`, `read_imem()`,
+  `write_register_bytes()`, `write_pc()`, `observe_xmem_writes()` and
+  `table_row()`. In 2.3.0 the `debug_run()` callback receives the model
+  itself, and may write registers, XMEM and the PC at a stop; before, it
+  received the emulator's internal state, which was outside the contract.
   Nothing earlier changed.
 
-`debug_run()` is the one escape hatch for tools such as the debugger: its
-callback receives the emulator's internal state, and that argument's type,
-like its `control` argument's, is outside the contract. The method's
-signature and what it returns follow the version.
+`debug_run()` is for tools such as the debugger. At each stop its callback
+receives the model, between words:
+
+| From inside the callback | Methods |
+|---|---|
+| Allowed: every read | `status`, `read_register()`, `read_imem()`, `read_xmem()`, `read_xmem_metadata()`, `element_format()`, `tables()`, `table_row()`, `stats()`, `fault_enabled()`, `fault_flags()`, `arith_flags()`, `alias_profile()`, `trace_header()` |
+| Allowed: the host writes, as while halted | `write_register()`, `write_register_bytes()`, `write_pc()`, `write_xmem()`, `write_xmem_metadata()` |
+| Allowed: observers, whose reports start with the next word | `observe_xmem_reads()`, `observe_xmem_writes()`, `observe_xmem_accesses()` |
+| Refused with `ConfigurationError` | `reset()`, `load_program()`, `set_fault_enable()`, `bind_tables()`, `attach_alias_profile()`, `step()`, `run()`, `debug_run()` |
+
+`write_pc()` outside a stop works only before the first word after a
+`reset()` or `load_program()`: once the model has halted after running (a
+`HALT` word, or the debugger's quit past IMEM) it refuses a new PC until the
+next `reset()` or `load_program()`.
+
+A `RunControl` holds the breakpoints and the run target a debug run honours.
+They change only through its methods (`add_breakpoint()`,
+`remove_breakpoint()`, `clear_breakpoints()`, `set_breakpoints()`,
+`set_run_target()`); `breakpoints` is a read-only view. The run reads them
+when it starts and again after each callback returns, and reports to the
+control at each stop (`report_stop()`, before the callback: the stop reason
+and the last word retired) and once at its end (`report_end()`). It never
+touches the control per word, so an implementation that is not Python keeps
+its run loop to itself.
+
+An `AliasProfile` is a plain-data result. The caller makes one with
+`AliasProfile(metadata=...)` and attaches it; the model fills it, so that
+once each `step()`, `run()` or `debug_run()` returns, `to_dict()`
+(and `to_json()`, `format_summary()`) reports every word since the
+attachment. This model records into the profile as it runs; an
+implementation that measures the aliases itself writes the report with
+`fill()`.
+
+### Stable re-exports
+
+Since 2.3.0 `ipu_emu.reference` re-exports the other `ipu_emu` names a tool
+needs beside a model. They are part of the contract like the rest of
+`__all__`; import them from `ipu_emu.reference`, never from the module that
+defines them, which can change in any release.
+
+| Name | What it is |
+|---|---|
+| `RunState`, `Status`, `RunResult`, `Stats` | What the model reports about a run (`status`, `run()`, `stats()`). |
+| `ConfigurationError` | The error every method raises for a host access the IPU refuses. |
+| `DebugAction` | What a `debug_run()` callback returns: `CONTINUE`, `STEP` or `QUIT`. |
+| `DebugCallback` | The type of a `debug_run()` callback: `callback(model, cycles)`. |
+| `RunControl` | The breakpoints and run target `debug_run()` honours, and why it stopped; changed through its methods. |
+| `AliasProfile` | What `attach_alias_profile()` takes: a plain-data result. Construct it, then read it with `to_dict()`, `to_json()` or `format_summary()`; an implementation fills it with `fill()`. |
+| `DEFAULT_CYCLE_LIMIT` | The cycle limit a model starts with. |
+| `DEFAULT_DS_CR` | The CR whose low half holds the default DS after `reset()`. |
+| `EMULATOR_VERSION` | The model's version, as a trace header names it. |
+| `ADDRESS_OPERANDS` | The (base CR, offset LR) operand names of the instructions that address an XMEM row. |
+
+The kernel harness (`ipu_harness`) and the debugger (`ipu_debug`) import
+nothing else from `ipu_emu`: `//tools:test_import_graph` fails if they
+import another `ipu_emu` module (`tools/import_graph.toml`), import a name
+of `ipu_emu.reference` that is not in its `__all__` (a `_`-prefixed name
+never is), or read an `ipu_emu.<module>` attribute other than `reference`. A second implementation of this API therefore
+has one contract to honour.
 
 Each schema carries its own version, at the end of its `$id`. An optional
 field added is a minor bump; a field removed or renamed, or a meaning

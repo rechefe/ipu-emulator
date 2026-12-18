@@ -13,7 +13,7 @@ import pytest
 from scale_kernel import write_scale
 
 import ipu_harness
-from ipu_emu.errors import ConfigurationError
+from ipu_emu.reference import ConfigurationError
 from ipu_harness import params
 from ipu_harness.cases import expand
 from ipu_harness.debug import DebugLaunch

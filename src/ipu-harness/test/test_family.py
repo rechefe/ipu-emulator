@@ -8,7 +8,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from ipu_emu.errors import ConfigurationError
+from ipu_emu.reference import ConfigurationError
 from ipu_harness import kernel_bin, kernel_test, registry_bzl
 from ipu_harness.cases import expand, inputs_for
 from ipu_harness.family import (

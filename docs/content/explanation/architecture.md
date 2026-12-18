@@ -204,8 +204,10 @@ The [Reference model API](../reference/reference-model-api.md) page lists
 them and says what a breaking change is. Everything else in `ipu_emu`, and
 every other package's Python API, is internal and can change in any release
 ([ADR 0004](https://github.com/rechefe/ipu-emulator/blob/master/docs/adr/0004-stable-reference-model-api.md)).
-The harness drives the emulator through the reference model API only, like an
-RTL testbench.
+The harness and the debugger drive the emulator through the reference model
+API only, like an RTL testbench: their rows of `tools/import_graph.toml` allow
+`ipu_emu.reference` and nothing else of `ipu_emu`, and
+`//tools:test_import_graph` fails on any other import.
 
 ## Where to change what
 
