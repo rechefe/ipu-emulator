@@ -3485,6 +3485,150 @@ To run other values, add a case (<a href="../../how-to/write-a-kernel/">Write a 
 <td>fp32</td>
 </tr>
 <tr>
+<td><code>conv1d_tm</code></td>
+<td><code>default</code></td>
+<td><code>cin=512</code>, <code>cout=512</code>, <code>t_in=16</code>, <code>k=5</code>, <code>pad=2</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>conv1d_tm</code></td>
+<td><code>dp3_first</code></td>
+<td><code>cin=26</code>, <code>cout=512</code>, <code>t_in=16</code>, <code>k=5</code>, <code>pad=2</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>conv1d_tm</code></td>
+<td><code>dp3_up_channels</code></td>
+<td><code>cin=512</code>, <code>cout=1024</code>, <code>t_in=8</code>, <code>k=5</code>, <code>pad=2</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>conv1d_tm</code></td>
+<td><code>dp3_1024</code></td>
+<td><code>cin=1024</code>, <code>cout=1024</code>, <code>t_in=8</code>, <code>k=5</code>, <code>pad=2</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>conv1d_tm</code></td>
+<td><code>dp3_2048</code></td>
+<td><code>cin=2048</code>, <code>cout=2048</code>, <code>t_in=4</code>, <code>k=5</code>, <code>pad=2</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>conv1d_tm</code></td>
+<td><code>downsample</code></td>
+<td><code>cin=512</code>, <code>cout=512</code>, <code>t_in=16</code>, <code>k=3</code>, <code>stride=2</code>, <code>pad=1</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>conv1d_tm</code></td>
+<td><code>residual_1x1</code></td>
+<td><code>cin=512</code>, <code>cout=1024</code>, <code>t_in=8</code>, <code>k=1</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>conv1d_tm</code></td>
+<td><code>final_1x1</code></td>
+<td><code>cin=512</code>, <code>cout=26</code>, <code>t_in=16</code>, <code>k=1</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>conv1d_tm</code></td>
+<td><code>channels</code></td>
+<td><code>cin=(1, 129)</code>, <code>cout=(1, 129)</code>, <code>t_in=6</code>, <code>k=5</code>, <code>pad=2</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>conv1d_tm</code></td>
+<td><code>one_step</code></td>
+<td><code>cin=200</code>, <code>cout=130</code>, <code>t_in=1</code>, <code>k=5</code>, <code>pad=2</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>conv1d_tm</code></td>
+<td><code>strides</code></td>
+<td><code>cin=130</code>, <code>cout=40</code>, <code>t_in=(7, 9)</code>, <code>k=3</code>, <code>stride=(2, 3)</code>, <code>pad=(0, 2)</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>conv1d_tm</code></td>
+<td><code>even_taps</code></td>
+<td><code>cin=64</code>, <code>cout=256</code>, <code>t_in=5</code>, <code>k=(2, 4)</code>, <code>pad=1</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>conv1d_tm</code></td>
+<td><code>wide_taps</code></td>
+<td><code>cin=257</code>, <code>cout=64</code>, <code>t_in=3</code>, <code>k=7</code>, <code>pad=(3, 6)</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>conv1d_tm</code></td>
+<td><code>single</code></td>
+<td><code>cin=1</code>, <code>cout=1</code>, <code>t_in=1</code>, <code>k=1</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>conv1d_tm_c64</code></td>
+<td><code>default</code></td>
+<td><code>cin=64</code>, <code>cout=64</code>, <code>t_in=8</code>, <code>k=5</code>, <code>pad=2</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>conv1d_tm_c64</code></td>
+<td><code>nomad_up1</code></td>
+<td><code>cin=256</code>, <code>cout=64</code>, <code>t_in=4</code>, <code>k=5</code>, <code>pad=2</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>conv1d_tm_c64</code></td>
+<td><code>nomad_t4</code></td>
+<td><code>cin=64</code>, <code>cout=64</code>, <code>t_in=4</code>, <code>k=5</code>, <code>pad=2</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>conv1d_tm_c64</code></td>
+<td><code>action_in</code></td>
+<td><code>cin=2</code>, <code>cout=64</code>, <code>t_in=8</code>, <code>k=5</code>, <code>pad=2</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>conv1d_tm_c64</code></td>
+<td><code>downsample</code></td>
+<td><code>cin=64</code>, <code>cout=64</code>, <code>t_in=8</code>, <code>k=3</code>, <code>stride=2</code>, <code>pad=1</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>conv1d_tm_c64</code></td>
+<td><code>dp_t16</code></td>
+<td><code>cin=64</code>, <code>cout=64</code>, <code>t_in=16</code>, <code>k=5</code>, <code>pad=2</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>conv1d_tm_c64</code></td>
+<td><code>odd</code></td>
+<td><code>cin=(7, 129)</code>, <code>cout=(5, 64)</code>, <code>t_in=7</code>, <code>k=3</code>, <code>pad=1</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>conv1d_tm_c64</code></td>
+<td><code>strides</code></td>
+<td><code>cin=130</code>, <code>cout=40</code>, <code>t_in=(9, 12)</code>, <code>k=4</code>, <code>stride=(2, 3)</code>, <code>pad=(0, 3)</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>conv1d_tm_c64</code></td>
+<td><code>wide_taps</code></td>
+<td><code>cin=33</code>, <code>cout=17</code>, <code>t_in=3</code>, <code>k=7</code>, <code>pad=(3, 6)</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>conv1d_tm_c64</code></td>
+<td><code>small</code></td>
+<td><code>cin=1</code>, <code>cout=1</code>, <code>t_in=3</code>, <code>k=2</code>, <code>pad=(0, 1)</code></td>
+<td>fp32</td>
+</tr>
+<tr>
 <td><code>conv1x1</code></td>
 <td><code>default</code></td>
 <td><code>in_channels=3</code>, <code>height=3</code>, <code>width=8</code>, <code>out_channels=2</code>, <code>kernel_size=1</code>, <code>stride=1</code>, <code>padding=0</code>, <code>activation=none</code></td>
@@ -3512,6 +3656,312 @@ To run other values, add a case (<a href="../../how-to/write-a-kernel/">Write a 
 <td><code>conv1x1</code></td>
 <td><code>partial_group</code></td>
 <td><code>in_channels=129</code>, <code>height=1</code>, <code>width=2</code>, <code>out_channels=2</code>, <code>kernel_size=1</code>, <code>stride=1</code>, <code>padding=0</code>, <code>activation=none</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>conv1x1_tm_c64</code></td>
+<td><code>default</code></td>
+<td><code>cin=256</code>, <code>cout=64</code>, <code>h_in=4</code>, <code>w_in=6</code>, <code>kh=1</code>, <code>kw=1</code>, <code>act=1</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>conv1x1_tm_c64</code></td>
+<td><code>odd</code></td>
+<td><code>cin=(65, 200)</code>, <code>cout=(1, 37)</code>, <code>h_in=3</code>, <code>w_in=5</code>, <code>kh=1</code>, <code>kw=1</code>, <code>act=(0, 1, 2)</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>conv1x1_tm_c64</code></td>
+<td><code>strided</code></td>
+<td><code>cin=384</code>, <code>cout=64</code>, <code>h_in=7</code>, <code>w_in=(7, 8)</code>, <code>kh=1</code>, <code>kw=1</code>, <code>sh=(2, 3)</code>, <code>sw=(2, 1)</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>conv1x1_tm_c64</code></td>
+<td><code>narrow</code></td>
+<td><code>cin=128</code>, <code>cout=48</code>, <code>h_in=3</code>, <code>w_in=(1, 2)</code>, <code>kh=1</code>, <code>kw=1</code>, <code>act=1</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>conv1x1_tm_c64</code></td>
+<td><code>resnet_l2_down</code></td>
+<td><code>cin=512</code>, <code>cout=64</code>, <code>h_in=8</code>, <code>w_in=8</code>, <code>kh=1</code>, <code>kw=1</code>, <code>act=1</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>conv2d_tm</code></td>
+<td><code>default</code></td>
+<td><code>cin=64</code>, <code>cout=64</code>, <code>h_in=6</code>, <code>w_in=6</code>, <code>kh=3</code>, <code>kw=3</code>, <code>ph=1</code>, <code>pw=1</code>, <code>act=1</code>, <code>residual=True</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>conv2d_tm</code></td>
+<td><code>resnet_stem</code></td>
+<td><code>cin=3</code>, <code>cout=64</code>, <code>h_in=9</code>, <code>w_in=10</code>, <code>kh=7</code>, <code>kw=7</code>, <code>sh=2</code>, <code>sw=2</code>, <code>ph=3</code>, <code>pw=3</code>, <code>act=1</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>conv2d_tm</code></td>
+<td><code>resnet_down</code></td>
+<td><code>cin=64</code>, <code>cout=128</code>, <code>h_in=5</code>, <code>w_in=6</code>, <code>kh=3</code>, <code>kw=3</code>, <code>sh=2</code>, <code>sw=2</code>, <code>ph=1</code>, <code>pw=1</code>, <code>act=1</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>conv2d_tm</code></td>
+<td><code>resnet_shortcut</code></td>
+<td><code>cin=64</code>, <code>cout=128</code>, <code>h_in=5</code>, <code>w_in=6</code>, <code>kh=1</code>, <code>kw=1</code>, <code>sh=2</code>, <code>sw=2</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>conv2d_tm</code></td>
+<td><code>wide</code></td>
+<td><code>cin=256</code>, <code>cout=200</code>, <code>h_in=3</code>, <code>w_in=2</code>, <code>kh=3</code>, <code>kw=3</code>, <code>ph=1</code>, <code>pw=1</code>, <code>residual=True</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>conv2d_tm</code></td>
+<td><code>effnet_stem</code></td>
+<td><code>cin=3</code>, <code>cout=40</code>, <code>h_in=7</code>, <code>w_in=8</code>, <code>kh=3</code>, <code>kw=3</code>, <code>sh=2</code>, <code>sw=2</code>, <code>ph=1</code>, <code>pw=1</code>, <code>act=2</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>conv2d_tm</code></td>
+<td><code>dreamer</code></td>
+<td><code>cin=32</code>, <code>cout=64</code>, <code>h_in=6</code>, <code>w_in=6</code>, <code>kh=4</code>, <code>kw=4</code>, <code>sh=2</code>, <code>sw=2</code>, <code>ph=1</code>, <code>pw=1</code>, <code>act=2</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>conv2d_tm</code></td>
+<td><code>one_pixel</code></td>
+<td><code>cin=5</code>, <code>cout=7</code>, <code>h_in=1</code>, <code>w_in=1</code>, <code>kh=3</code>, <code>kw=3</code>, <code>ph=1</code>, <code>pw=1</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>conv2d_tm</code></td>
+<td><code>corners</code></td>
+<td><code>cin=2</code>, <code>cout=3</code>, <code>h_in=3</code>, <code>w_in=4</code>, <code>kh=7</code>, <code>kw=7</code>, <code>ph=(3, 6)</code>, <code>pw=3</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>conv2d_tm</code></td>
+<td><code>rect</code></td>
+<td><code>cin=9</code>, <code>cout=130</code>, <code>h_in=5</code>, <code>w_in=7</code>, <code>kh=(1, 3)</code>, <code>kw=(3, 2)</code>, <code>sh=1</code>, <code>sw=(1, 3)</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>conv2d_tm</code></td>
+<td><code>lanes</code></td>
+<td><code>cin=(1, 128)</code>, <code>cout=1</code>, <code>h_in=4</code>, <code>w_in=3</code>, <code>kh=2</code>, <code>kw=3</code>, <code>ph=1</code>, <code>pw=2</code>, <code>sh=2</code>, <code>act=2</code>, <code>residual=True</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>conv2d_tm</code></td>
+<td><code>single</code></td>
+<td><code>cin=1</code>, <code>cout=1</code>, <code>h_in=1</code>, <code>w_in=1</code>, <code>kh=1</code>, <code>kw=1</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>conv2d_tm</code></td>
+<td><code>tail_project</code></td>
+<td><code>cin=144</code>, <code>cout=32</code>, <code>h_in=3</code>, <code>w_in=3</code>, <code>kh=1</code>, <code>kw=1</code>, <code>residual=True</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>conv2d_tm</code></td>
+<td><code>tail_k</code></td>
+<td><code>cin=(129, 300)</code>, <code>cout=130</code>, <code>h_in=4</code>, <code>w_in=2</code>, <code>kh=3</code>, <code>kw=1</code>, <code>sh=2</code>, <code>ph=1</code>, <code>act=2</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>conv2d_tm_agg</code></td>
+<td><code>default</code></td>
+<td><code>cin=96</code>, <code>cout=16</code>, <code>h_in=6</code>, <code>w_in=7</code>, <code>kh=3</code>, <code>kw=3</code>, <code>ph=1</code>, <code>pw=1</code>, <code>act=2</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>conv2d_tm_agg</code></td>
+<td><code>refinenet</code></td>
+<td><code>cin=192</code>, <code>cout=64</code>, <code>h_in=5</code>, <code>w_in=(4, 5)</code>, <code>kh=3</code>, <code>kw=3</code>, <code>ph=1</code>, <code>pw=1</code>, <code>y_p64=(0, 1)</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>conv2d_tm_agg</code></td>
+<td><code>residual</code></td>
+<td><code>cin=130</code>, <code>cout=(5, 37)</code>, <code>h_in=4</code>, <code>w_in=3</code>, <code>kh=3</code>, <code>kw=3</code>, <code>ph=1</code>, <code>pw=1</code>, <code>act=(0, 1, 2)</code>, <code>residual=True</code>, <code>y_p64=(0, 1)</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>conv2d_tm_agg</code></td>
+<td><code>strided</code></td>
+<td><code>cin=300</code>, <code>cout=24</code>, <code>h_in=7</code>, <code>w_in=(6, 7)</code>, <code>kh=(3, 4)</code>, <code>kw=(3, 4)</code>, <code>sh=2</code>, <code>sw=2</code>, <code>ph=1</code>, <code>pw=1</code>, <code>act=1</code>, <code>y_p64=(0, 1)</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>conv2d_tm_agg</code></td>
+<td><code>corners</code></td>
+<td><code>cin=40</code>, <code>cout=(1, 2)</code>, <code>h_in=2</code>, <code>w_in=3</code>, <code>kh=5</code>, <code>kw=5</code>, <code>ph=(2, 4)</code>, <code>pw=2</code>, <code>y_p64=(0, 1)</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>conv2d_tm_agg</code></td>
+<td><code>wide</code></td>
+<td><code>cin=256</code>, <code>cout=128</code>, <code>h_in=3</code>, <code>w_in=4</code>, <code>kh=2</code>, <code>kw=3</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>conv2d_tm_c3</code></td>
+<td><code>default</code></td>
+<td><code>cin=3</code>, <code>cout=64</code>, <code>h_in=6</code>, <code>w_in=8</code>, <code>kh=7</code>, <code>kw=7</code>, <code>sh=2</code>, <code>sw=2</code>, <code>ph=3</code>, <code>pw=3</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>conv2d_tm_c3</code></td>
+<td><code>odd</code></td>
+<td><code>cin=3</code>, <code>cout=13</code>, <code>h_in=5</code>, <code>w_in=(5, 7)</code>, <code>kh=7</code>, <code>kw=7</code>, <code>sh=2</code>, <code>sw=2</code>, <code>ph=3</code>, <code>pw=3</code>, <code>act=0</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>conv2d_tm_c3</code></td>
+<td><code>yolo</code></td>
+<td><code>cin=3</code>, <code>cout=16</code>, <code>h_in=6</code>, <code>w_in=9</code>, <code>kh=3</code>, <code>kw=3</code>, <code>sh=2</code>, <code>sw=2</code>, <code>ph=1</code>, <code>pw=1</code>, <code>act=2</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>conv2d_tm_c3</code></td>
+<td><code>gray</code></td>
+<td><code>cin=1</code>, <code>cout=5</code>, <code>h_in=4</code>, <code>w_in=6</code>, <code>kh=3</code>, <code>kw=3</code>, <code>ph=1</code>, <code>pw=1</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>conv2d_tm_c3</code></td>
+<td><code>k5</code></td>
+<td><code>cin=2</code>, <code>cout=32</code>, <code>h_in=7</code>, <code>w_in=6</code>, <code>kh=5</code>, <code>kw=5</code>, <code>sh=2</code>, <code>sw=2</code>, <code>ph=2</code>, <code>pw=2</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>conv2d_tm_c3</code></td>
+<td><code>nopad</code></td>
+<td><code>cin=2</code>, <code>cout=64</code>, <code>h_in=5</code>, <code>w_in=9</code>, <code>kh=2</code>, <code>kw=3</code>, <code>sw=1</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>conv2d_tm_c64</code></td>
+<td><code>default</code></td>
+<td><code>cin=64</code>, <code>cout=64</code>, <code>h_in=6</code>, <code>w_in=6</code>, <code>kh=3</code>, <code>kw=3</code>, <code>ph=1</code>, <code>pw=1</code>, <code>act=1</code>, <code>residual=True</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>conv2d_tm_c64</code></td>
+<td><code>odd</code></td>
+<td><code>cin=7</code>, <code>cout=5</code>, <code>h_in=4</code>, <code>w_in=5</code>, <code>kh=3</code>, <code>kw=3</code>, <code>ph=1</code>, <code>pw=1</code>, <code>act=2</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>conv2d_tm_c64</code></td>
+<td><code>resnet_down</code></td>
+<td><code>cin=64</code>, <code>cout=128</code>, <code>h_in=5</code>, <code>w_in=6</code>, <code>kh=3</code>, <code>kw=3</code>, <code>sh=2</code>, <code>sw=2</code>, <code>ph=1</code>, <code>pw=1</code>, <code>act=1</code>, <code>y_p64=0</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>conv2d_tm_c64</code></td>
+<td><code>resnet_shortcut</code></td>
+<td><code>cin=64</code>, <code>cout=128</code>, <code>h_in=5</code>, <code>w_in=6</code>, <code>kh=1</code>, <code>kw=1</code>, <code>sh=2</code>, <code>sw=2</code>, <code>y_p64=0</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>conv2d_tm_c64</code></td>
+<td><code>part_g1</code></td>
+<td><code>cin=20</code>, <code>cout=100</code>, <code>h_in=3</code>, <code>w_in=7</code>, <code>kh=2</code>, <code>kw=5</code>, <code>sw=4</code>, <code>pw=2</code>, <code>residual=True</code>, <code>y_p64=0</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>conv2d_tm_c64</code></td>
+<td><code>dreamer</code></td>
+<td><code>cin=32</code>, <code>cout=64</code>, <code>h_in=6</code>, <code>w_in=8</code>, <code>kh=4</code>, <code>kw=4</code>, <code>sh=2</code>, <code>sw=2</code>, <code>ph=1</code>, <code>pw=1</code>, <code>act=2</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>conv2d_tm_c64</code></td>
+<td><code>corners</code></td>
+<td><code>cin=2</code>, <code>cout=3</code>, <code>h_in=3</code>, <code>w_in=(4, 3)</code>, <code>kh=7</code>, <code>kw=7</code>, <code>ph=(3, 6)</code>, <code>pw=3</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>conv2d_tm_c64</code></td>
+<td><code>one_pixel</code></td>
+<td><code>cin=5</code>, <code>cout=7</code>, <code>h_in=1</code>, <code>w_in=1</code>, <code>kh=3</code>, <code>kw=3</code>, <code>ph=1</code>, <code>pw=1</code>, <code>residual=True</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>conv2d_tm_c64</code></td>
+<td><code>rect</code></td>
+<td><code>cin=9</code>, <code>cout=13</code>, <code>h_in=5</code>, <code>w_in=7</code>, <code>kh=(1, 3)</code>, <code>kw=5</code>, <code>sh=(1, 2)</code>, <code>sw=(1, 3)</code>, <code>pw=2</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>conv2d_tm_c64</code></td>
+<td><code>nopad</code></td>
+<td><code>cin=9</code>, <code>cout=13</code>, <code>h_in=4</code>, <code>w_in=(7, 8)</code>, <code>kh=3</code>, <code>kw=2</code>, <code>sw=2</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>conv2d_tm_c64</code></td>
+<td><code>single</code></td>
+<td><code>cin=1</code>, <code>cout=1</code>, <code>h_in=1</code>, <code>w_in=1</code>, <code>kh=1</code>, <code>kw=1</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>conv2d_tm_c64b</code></td>
+<td><code>default</code></td>
+<td><code>cin=64</code>, <code>cout=64</code>, <code>h_in=6</code>, <code>w_in=6</code>, <code>act=1</code>, <code>residual=True</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>conv2d_tm_c64b</code></td>
+<td><code>plain</code></td>
+<td><code>cin=64</code>, <code>cout=64</code>, <code>h_in=6</code>, <code>w_in=6</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>conv2d_tm_c64b</code></td>
+<td><code>one_block</code></td>
+<td><code>cin=5</code>, <code>cout=7</code>, <code>h_in=2</code>, <code>w_in=2</code>, <code>act=(0, 1)</code>, <code>residual=(False, True)</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>conv2d_tm_c64b</code></td>
+<td><code>part</code></td>
+<td><code>cin=20</code>, <code>cout=33</code>, <code>h_in=4</code>, <code>w_in=8</code>, <code>act=1</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>conv2d_tm_c64b</code></td>
+<td><code>tall</code></td>
+<td><code>cin=64</code>, <code>cout=64</code>, <code>h_in=8</code>, <code>w_in=2</code>, <code>residual=True</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>conv2d_tm_c64b</code></td>
+<td><code>odd_w</code></td>
+<td><code>cin=64</code>, <code>cout=64</code>, <code>h_in=6</code>, <code>w_in=(3, 5)</code>, <code>act=1</code>, <code>residual=(False, True)</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>conv2d_tm_c64b</code></td>
+<td><code>silu</code></td>
+<td><code>cin=64</code>, <code>cout=64</code>, <code>h_in=4</code>, <code>w_in=(4, 5)</code>, <code>act=2</code>, <code>residual=(False, True)</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>conv2d_tm_c64b</code></td>
+<td><code>odd_h</code></td>
+<td><code>cin=64</code>, <code>cout=64</code>, <code>h_in=5</code>, <code>w_in=6</code>, <code>residual=(False, True)</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>conv2d_tm_c64b</code></td>
+<td><code>odd_both</code></td>
+<td><code>cin=9</code>, <code>cout=13</code>, <code>h_in=(3, 5)</code>, <code>w_in=(3, 7)</code>, <code>act=1</code>, <code>residual=(False, True)</code></td>
 <td>fp32</td>
 </tr>
 <tr>
@@ -3566,6 +4016,72 @@ To run other values, add a case (<a href="../../how-to/write-a-kernel/">Write a 
 <td><code>conv_first_layer</code></td>
 <td><code>default</code></td>
 <td><code>in_channels=3</code>, <code>out_channels=16</code>, <code>kernel_size=3</code>, <code>stride=2</code>, <code>padding=1</code>, <code>dilation=1</code>, <code>groups=1</code>, <code>has_bias=True</code>, <code>apply_relu=True</code>, <code>height=256</code>, <code>width=256</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>conv_transpose1d_tm</code></td>
+<td><code>default</code></td>
+<td><code>cin=512</code>, <code>cout=512</code>, <code>t_in=8</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>conv_transpose1d_tm</code></td>
+<td><code>dp3_1024</code></td>
+<td><code>cin=1024</code>, <code>cout=1024</code>, <code>t_in=4</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>conv_transpose1d_tm</code></td>
+<td><code>reduced</code></td>
+<td><code>cin=256</code>, <code>cout=256</code>, <code>t_in=4</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>conv_transpose1d_tm</code></td>
+<td><code>one_step</code></td>
+<td><code>cin=200</code>, <code>cout=130</code>, <code>t_in=1</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>conv_transpose1d_tm</code></td>
+<td><code>channels</code></td>
+<td><code>cin=(1, 129)</code>, <code>cout=(1, 129)</code>, <code>t_in=3</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>conv_transpose1d_tm</code></td>
+<td><code>long</code></td>
+<td><code>cin=130</code>, <code>cout=64</code>, <code>t_in=17</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>conv_transpose2d_tm</code></td>
+<td><code>default</code></td>
+<td><code>cin=128</code>, <code>cout=128</code>, <code>h_in=6</code>, <code>w_in=5</code>, <code>k=2</code>, <code>act=1</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>conv_transpose2d_tm</code></td>
+<td><code>k4</code></td>
+<td><code>cin=256</code>, <code>cout=128</code>, <code>h_in=3</code>, <code>w_in=4</code>, <code>k=4</code>, <code>act=1</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>conv_transpose2d_tm</code></td>
+<td><code>dpt</code></td>
+<td><code>cin=(48, 96)</code>, <code>cout=(48, 96)</code>, <code>h_in=3</code>, <code>w_in=2</code>, <code>k=(2, 4)</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>conv_transpose2d_tm</code></td>
+<td><code>sam2</code></td>
+<td><code>cin=(256, 64)</code>, <code>cout=(64, 32)</code>, <code>h_in=2</code>, <code>w_in=3</code>, <code>k=2</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>conv_transpose2d_tm</code></td>
+<td><code>odd</code></td>
+<td><code>cin=(1, 130)</code>, <code>cout=(1, 200)</code>, <code>h_in=(1, 2)</code>, <code>w_in=(1, 3)</code>, <code>k=(1, 3)</code>, <code>act=(0, 1)</code></td>
 <td>fp32</td>
 </tr>
 <tr>
@@ -4232,6 +4748,84 @@ To run other values, add a case (<a href="../../how-to/write-a-kernel/">Write a 
 <td><code>depthwise_conv_universal_relu</code></td>
 <td><code>c4_6x65</code></td>
 <td><code>in_channels=4</code>, <code>out_channels=4</code>, <code>height=6</code>, <code>width=65</code>, <code>kernel_size=3</code>, <code>dilation=1</code>, <code>padding=1</code>, <code>stride=1</code>, <code>groups=4</code>, <code>has_bias=False</code>, <code>apply_relu=True</code>, <code>fpb=25</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>dwconv2d_tm</code></td>
+<td><code>default</code></td>
+<td><code>channels=144</code>, <code>h_in=6</code>, <code>w_in=7</code>, <code>kh=3</code>, <code>kw=3</code>, <code>ph=1</code>, <code>pw=1</code>, <code>act=2</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>dwconv2d_tm</code></td>
+<td><code>k5_s2</code></td>
+<td><code>channels=192</code>, <code>h_in=9</code>, <code>w_in=8</code>, <code>kh=5</code>, <code>kw=5</code>, <code>sh=2</code>, <code>sw=2</code>, <code>ph=2</code>, <code>pw=2</code>, <code>act=2</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>dwconv2d_tm</code></td>
+<td><code>k3_s2</code></td>
+<td><code>channels=40</code>, <code>h_in=7</code>, <code>w_in=6</code>, <code>kh=3</code>, <code>kw=3</code>, <code>sh=2</code>, <code>sw=2</code>, <code>ph=1</code>, <code>pw=1</code>, <code>act=1</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>dwconv2d_tm</code></td>
+<td><code>k5_small</code></td>
+<td><code>channels=300</code>, <code>h_in=2</code>, <code>w_in=3</code>, <code>kh=5</code>, <code>kw=5</code>, <code>ph=2</code>, <code>pw=2</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>dwconv2d_tm</code></td>
+<td><code>rect</code></td>
+<td><code>channels=(1, 128)</code>, <code>h_in=5</code>, <code>w_in=7</code>, <code>kh=(1, 3)</code>, <code>kw=(3, 2)</code>, <code>sw=(1, 3)</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>dwconv2d_tm</code></td>
+<td><code>one_pixel</code></td>
+<td><code>channels=129</code>, <code>h_in=1</code>, <code>w_in=1</code>, <code>kh=3</code>, <code>kw=3</code>, <code>ph=1</code>, <code>pw=1</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>dwconv2d_tm</code></td>
+<td><code>single</code></td>
+<td><code>channels=1</code>, <code>h_in=1</code>, <code>w_in=1</code>, <code>kh=1</code>, <code>kw=1</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>dwconv2d_tm_c64</code></td>
+<td><code>default</code></td>
+<td><code>channels=40</code>, <code>h_in=5</code>, <code>w_in=7</code>, <code>kh=3</code>, <code>kw=3</code>, <code>ph=1</code>, <code>pw=1</code>, <code>act=2</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>dwconv2d_tm_c64</code></td>
+<td><code>even</code></td>
+<td><code>channels=24</code>, <code>h_in=4</code>, <code>w_in=8</code>, <code>kh=3</code>, <code>kw=3</code>, <code>ph=1</code>, <code>pw=1</code>, <code>act=1</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>dwconv2d_tm_c64</code></td>
+<td><code>k5_s2</code></td>
+<td><code>channels=64</code>, <code>h_in=7</code>, <code>w_in=(9, 10)</code>, <code>kh=5</code>, <code>kw=5</code>, <code>sh=2</code>, <code>sw=2</code>, <code>ph=2</code>, <code>pw=2</code>, <code>act=2</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>dwconv2d_tm_c64</code></td>
+<td><code>k3_s2</code></td>
+<td><code>channels=33</code>, <code>h_in=6</code>, <code>w_in=(7, 8)</code>, <code>kh=3</code>, <code>kw=3</code>, <code>sh=2</code>, <code>sw=2</code>, <code>ph=1</code>, <code>pw=1</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>dwconv2d_tm_c64</code></td>
+<td><code>k5_s1</code></td>
+<td><code>channels=17</code>, <code>h_in=3</code>, <code>w_in=(5, 6)</code>, <code>kh=5</code>, <code>kw=5</code>, <code>ph=2</code>, <code>pw=2</code>, <code>act=1</code></td>
+<td>fp32</td>
+</tr>
+<tr>
+<td><code>dwconv2d_tm_c64</code></td>
+<td><code>nopad</code></td>
+<td><code>channels=8</code>, <code>h_in=4</code>, <code>w_in=7</code>, <code>kh=2</code>, <code>kw=3</code></td>
 <td>fp32</td>
 </tr>
 <tr>

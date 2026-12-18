@@ -3027,7 +3027,7 @@ query the kernel computes wrongly. These tests guard it:</p>
 <h2 id="current-coverage">Current coverage<a class="headerlink" href="#current-coverage" title="Permanent link">&para;</a></h2>
 <p>Generated from <code>default_registry()</code> when the docs are built; it is the report
 <code>bazel run //kernels:query</code> prints.</p>
-<p>136 kernels, 56 operations.</p>
+<p>148 kernels, 61 operations.</p>
 <table>
 <thead>
 <tr>
@@ -3138,9 +3138,58 @@ query the kernel computes wrongly. These tests guard it:</p>
 <td>Layer 5: 160 + 160 -&gt; 320 channels</td>
 </tr>
 <tr>
+<td><code>conv1d</code></td>
+<td><code>conv1d_tm</code></td>
+<td><code>//kernels/convolutions/conv1d_tm</code></td>
+<td>fp32</td>
+<td></td>
+</tr>
+<tr>
+<td><code>conv1d</code></td>
+<td><code>conv1d_tm_c64</code></td>
+<td><code>//kernels/convolutions/conv1d_tm_c64</code></td>
+<td>fp32</td>
+<td></td>
+</tr>
+<tr>
 <td><code>conv2d</code></td>
 <td><code>conv1x1</code></td>
 <td><code>//kernels/convolutions/conv1x1</code></td>
+<td>fp32</td>
+<td></td>
+</tr>
+<tr>
+<td><code>conv2d</code></td>
+<td><code>conv1x1_tm_c64</code></td>
+<td><code>//kernels/convolutions/conv1x1_tm_c64</code></td>
+<td>fp32</td>
+<td></td>
+</tr>
+<tr>
+<td><code>conv2d</code></td>
+<td><code>conv2d_tm</code></td>
+<td><code>//kernels/convolutions/conv2d_tm</code></td>
+<td>fp32</td>
+<td></td>
+</tr>
+<tr>
+<td><code>conv2d</code></td>
+<td><code>conv2d_tm_agg</code></td>
+<td><code>//kernels/convolutions/conv2d_tm_agg</code></td>
+<td>fp32</td>
+<td></td>
+</tr>
+<tr>
+<td><code>conv2d</code></td>
+<td><code>conv2d_tm_c64</code></td>
+<td><code>//kernels/convolutions/conv2d_tm_c64</code></td>
+<td>fp32</td>
+<td></td>
+</tr>
+<tr>
+<td><code>conv2d</code></td>
+<td><code>conv2d_tm_c64b</code></td>
+<td><code>//kernels/convolutions/conv2d_tm_c64b</code></td>
 <td>fp32</td>
 <td></td>
 </tr>
@@ -3264,6 +3313,27 @@ query the kernel computes wrongly. These tests guard it:</p>
 <td>1x1 conv2d + folded batch-norm bias + ReLU (FP32, width &lt;= 128)</td>
 </tr>
 <tr>
+<td><code>conv2d_stem</code></td>
+<td><code>conv2d_tm_c3</code></td>
+<td><code>//kernels/convolutions/conv2d_tm_c3</code></td>
+<td>fp32</td>
+<td></td>
+</tr>
+<tr>
+<td><code>conv_transpose1d</code></td>
+<td><code>conv_transpose1d_tm</code></td>
+<td><code>//kernels/convolutions/conv_transpose1d_tm</code></td>
+<td>fp32</td>
+<td></td>
+</tr>
+<tr>
+<td><code>conv_transpose2d</code></td>
+<td><code>conv_transpose2d_tm</code></td>
+<td><code>//kernels/convolutions/conv_transpose2d_tm</code></td>
+<td>fp32</td>
+<td></td>
+</tr>
+<tr>
 <td><code>deform_attn</code></td>
 <td><code>deform_attn_tm</code></td>
 <td><code>//kernels/sampling/deform_attn_tm</code></td>
@@ -3274,6 +3344,20 @@ query the kernel computes wrongly. These tests guard it:</p>
 <td><code>depth_to_space</code></td>
 <td><code>depth_to_space</code></td>
 <td><code>//kernels/reshape/depth_to_space</code></td>
+<td>fp32</td>
+<td></td>
+</tr>
+<tr>
+<td><code>dwconv2d</code></td>
+<td><code>dwconv2d_tm</code></td>
+<td><code>//kernels/convolutions/dwconv2d_tm</code></td>
+<td>fp32</td>
+<td></td>
+</tr>
+<tr>
+<td><code>dwconv2d</code></td>
+<td><code>dwconv2d_tm_c64</code></td>
+<td><code>//kernels/convolutions/dwconv2d_tm_c64</code></td>
 <td>fp32</td>
 <td></td>
 </tr>
