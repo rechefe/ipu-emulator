@@ -117,7 +117,7 @@ implementation that measures the aliases itself writes the report with
 ### Backends
 
 Since 2.4.0 two implementations run a `ReferenceModel`: the Python emulator,
-the default and the oracle, and its Rust port. `ReferenceModel(backend="rust")`,
+which is the default and the reference, and its Rust port. `ReferenceModel(backend="rust")`,
 or `IPU_EMU_BACKEND=rust`, or a `--config=rust` build (in that order) selects
 the Rust port; `model.backend` names the one in use. For what it runs, the
 Rust port gives the same results as the Python emulator, bit for bit. It
