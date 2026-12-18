@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797591017856,
+  "lastUpdate": 1797591020124,
   "repoUrl": "https://github.com/rechefe/ipu-emulator",
   "entries": {
     "Times and memory (smaller is better)": [
@@ -6966,6 +6966,64 @@ window.BENCHMARK_DATA = {
             "value": 4545.308765,
             "unit": "cycles/s",
             "extra": "default case; cycles=179282 run=39.443 s"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "name": "David Sheinenzon",
+            "username": "DavidShenzi",
+            "email": "157813140+DavidShenzi@users.noreply.github.com"
+          },
+          "committer": {
+            "name": "GitHub",
+            "username": "web-flow",
+            "email": "noreply@github.com"
+          },
+          "id": "25aa68d4ac3fc043724f5bd72b507e5e6f4f7c2c",
+          "message": "softmax and sampling: softmax_groups_tm, spatial_softmax_tm, deform_attn_tm, resize_bilinear_tm (#321)\n\n* normalize: RMSNorm, row LayerNorm and GroupNorm kernels (rmsnorm*, layernorm_rows, groupnorm_*)\n\nSeven new normalize folder kernels: rmsnorm, rmsnorm_rows, rmsnorm_heads_tm,\nlayernorm_rows, groupnorm_cm, groupnorm_mish and groupnorm_mish_tm (the last two\nand groupnorm_cm use mish). One family chain test: DP3's obs_encoder projection\n(linear's gemv_act into layernorm_rows). normalize uses linear (FAMILY_DEPS).\n\nBaseline: src/ipu-as/test/baselines/format/kernels.json gains the editor\nformat recording of this PR's new .asm files (test_every_kernel_is_recorded);\nno existing entry changes.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\n\n* elementwise: RoPE, SwiGLU, gated residual, RNN cell and selective scan kernels\n\nSeven new elementwise folder kernels: rope, rope_tm, swiglu_gate,\ngated_residual_rows, channel_scale_rows, rnn_cell_tm and selective_scan_tm.\nTwo family chain tests: recurrent cells (gemm_tm -> layernorm_rows -> cell) and\nsqueeze-and-excite (global_avgpool_tm -> gemm_tm -> channel scale).\nelementwise uses linear, normalize and pooling (FAMILY_DEPS).\n\nBaseline: src/ipu-as/test/baselines/format/kernels.json gains the editor\nformat recording of this PR's new .asm files (test_every_kernel_is_recorded);\nno existing entry changes.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\n\n* softmax and sampling: softmax_groups_tm, spatial_softmax_tm, deform_attn_tm, resize_bilinear_tm\n\nFour new folder kernels: grouped softmax and spatial soft-argmax softmax in the\ntoken-major layout (softmax), deformable-attention sampling and bilinear resize\n(sampling). No cross-family use. test_alias_profile_kernels (nightly) exempts\nsoftmax_groups_tm from its log2(e)-row check: the kernel multiplies by a scale\nin a CR and reads no such row.\n\nBaseline: src/ipu-as/test/baselines/format/kernels.json gains the editor\nformat recording of this PR's new .asm files (test_every_kernel_is_recorded);\nno existing entry changes.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\n\n---------\n\nCo-authored-by: david_sh <david_sh@users.noreply.github.com>\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-17T06:12:57Z",
+          "url": "https://github.com/rechefe/ipu-emulator/commit/25aa68d4ac3fc043724f5bd72b507e5e6f4f7c2c"
+        },
+        "date": 1797591019673,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "assemble/words_per_s",
+            "value": 8288.197116,
+            "unit": "words/s",
+            "extra": "files=158 words=10754"
+          },
+          {
+            "name": "emulator/faithful/matmul_384x192_x128.default/cycles_per_s",
+            "value": 7568.438714,
+            "unit": "cycles/s",
+            "extra": "cycles=77186 best of 5: 10.198 s"
+          },
+          {
+            "name": "emulator/faithful/fully_connected.e4/cycles_per_s",
+            "value": 10879.683348,
+            "unit": "cycles/s",
+            "extra": "cycles=2674 best of 5: 0.246 s"
+          },
+          {
+            "name": "emulator/faithful/fully_connected.dynamic/cycles_per_s",
+            "value": 10583.844482,
+            "unit": "cycles/s",
+            "extra": "cycles=2674 best of 5: 0.253 s"
+          },
+          {
+            "name": "kernel/identity/cycles_per_s",
+            "value": 8256.479272,
+            "unit": "cycles/s",
+            "extra": "default case; cycles=17 run=0.002 s"
+          },
+          {
+            "name": "kernel/matmul_720x240_x128/cycles_per_s",
+            "value": 7715.113759,
+            "unit": "cycles/s",
+            "extra": "default case; cycles=179282 run=23.238 s"
           }
         ]
       }
