@@ -41,7 +41,7 @@ from ipu_debug.tui.keymap import Command, PaneId
 from ipu_debug.tui.pane import PaneDrawing, Rect, Reply
 from ipu_debug.tui.screen import overlay_style
 from ipu_debug.tui.tabs import TabSet
-from ipu_emu.ipu_state import IpuState
+from ipu_emu.reference import ReferenceModel
 from ipu_isa.formats import ElementFormat
 
 # The pane's first row is a border, its second the tab bar, its last a border.
@@ -109,14 +109,14 @@ class PipelineTab:
         return f"{pipeline_spec(self.register_key).label} {self.fmt or 'auto'}"
 
 
-def _is_wide(state: IpuState) -> bool:
-    """*state* runs in the four-byte FP32 mode."""
-    return state.codec.element_bytes != 1
+def _is_wide(fmt: ElementFormat) -> bool:
+    """*fmt* is the four-byte FP32 mode."""
+    return fmt is ElementFormat.FP32
 
 
-def backing(state: IpuState, spec: PipelineRegisterSpec) -> str:
-    """The register file entry holding *spec* in *state*'s mode."""
-    if _is_wide(state) and spec.wide_backing is not None:
+def backing(fmt: ElementFormat, spec: PipelineRegisterSpec) -> str:
+    """The register file entry holding *spec* in mode *fmt*."""
+    if _is_wide(fmt) and spec.wide_backing is not None:
         return spec.wide_backing
     return spec.backing
 
@@ -125,29 +125,29 @@ def read_register(session: DebugSession, spec: PipelineRegisterSpec) -> bytes:
     """The bytes of *spec* now."""
     if spec.key == AAQ_ROW:
         return session.last_aaq_row().data
-    value = session.register(backing(session.state, spec), spec.index).value
+    value = session.register(backing(session.element_format, spec), spec.index).value
     assert isinstance(value, bytes)  # Vector registers read as bytes.
     return value
 
 
-def auto_format(state: IpuState, spec: PipelineRegisterSpec) -> str:
+def auto_format(fmt: ElementFormat, spec: PipelineRegisterSpec) -> str:
     """The format of a tab without one: the mode's arithmetic for the wide values."""
-    if _is_wide(state) and spec.key in _WIDE_VALUE_REGISTERS:
+    if _is_wide(fmt) and spec.key in _WIDE_VALUE_REGISTERS:
         return "f32"
     if spec.key in _WORD_REGISTERS:
         return "f32"
     return "hex"
 
 
-def default_format(state: IpuState, spec: PipelineRegisterSpec) -> str:
+def default_format(fmt: ElementFormat, spec: PipelineRegisterSpec) -> str:
     """The explicit format a fresh tab of *spec* starts in (auto tabs keep auto)."""
     if spec.key == "r_mask":
         return "bits"
     if spec.key == AAQ_ROW:
-        return "f32" if _is_wide(state) else "int8"
-    if state.fmt is ElementFormat.NX8 and spec.key in ("r0", "r1", "r_cyclic"):
+        return "f32" if _is_wide(fmt) else "int8"
+    if fmt is ElementFormat.NX8 and spec.key in ("r0", "r1", "r_cyclic"):
         return "int8"  # an NX8 element's bytes; its value needs the row's metadata
-    return auto_format(state, spec)
+    return auto_format(fmt, spec)
 
 
 def aaq_row_title(session: DebugSession) -> str:
@@ -160,10 +160,11 @@ def aaq_row_title(session: DebugSession) -> str:
     return f"row {row.row}, {metadata_text(row.metadata)}"
 
 
-def default_tabs(state: IpuState, fresh: bool) -> list[PipelineTab]:
+def default_tabs(model: ReferenceModel, fresh: bool) -> list[PipelineTab]:
     """One tab per register on the first stop; afterwards just R0."""
     specs = PIPELINE_REGISTERS if fresh else PIPELINE_REGISTERS[:1]
-    return [PipelineTab(register_key=spec.key, fmt=default_format(state, spec)) for spec in specs]
+    fmt = model.element_format()
+    return [PipelineTab(register_key=spec.key, fmt=default_format(fmt, spec)) for spec in specs]
 
 
 def commit_baselines(session: DebugSession, tabs: TabSet[PipelineTab]) -> None:
@@ -188,13 +189,13 @@ def value_geometry(fmt: str) -> tuple[int, int]:
     return geometry.get(fmt, (4, F32_DISPLAY_WIDTH))
 
 
-def item_spacing(state: IpuState, fmt: str, item_in_line: int) -> int:
+def item_spacing(mode: ElementFormat, fmt: str, item_in_line: int) -> int:
     """The gap before value *item_in_line* of a line: groups get a wider one."""
     if item_in_line == 0:
         return 0
     if fmt == "cell16":
         return 1 if item_in_line % CELL16_CHARACTERS_PER_GROUP == 0 else 0
-    if fmt == "hex" and _is_wide(state) and item_in_line % HEX_BYTES_PER_GROUP == 0:
+    if fmt == "hex" and _is_wide(mode) and item_in_line % HEX_BYTES_PER_GROUP == 0:
         return 2
     return 1
 
@@ -267,9 +268,9 @@ def value_grid(session: DebugSession, tab: PipelineTab, rect: Rect) -> ValueGrid
     """Lay *tab*'s register out in *rect*."""
     spec = pipeline_spec(tab.register_key)
     data = read_register(session, spec)
-    fmt = tab.fmt or auto_format(session.state, spec)
+    fmt = tab.fmt or auto_format(session.element_format, spec)
     size, width = value_geometry(fmt)
-    per_line = _fit_items(width, rect, lambda item: item_spacing(session.state, fmt, item))
+    per_line = _fit_items(width, rect, lambda item: item_spacing(session.element_format, fmt, item))
     mask = spec.key == "r_mask"
     if mask:
         # A line never straddles two mask slots.
@@ -365,7 +366,7 @@ class PipelinePane:
         hits: list[tuple[Rect, Any]] = []
         for item_index in range(first_item, min(grid.item_count, first_item + grid.per_line)):
             hit_x = x
-            x += item_spacing(lines.session.state, grid.fmt, item_index - first_item)
+            x += item_spacing(lines.session.element_format, grid.fmt, item_index - first_item)
             available = max(0, min(grid.value_width, limit - x))
             if not available:
                 break
@@ -420,7 +421,7 @@ class PipelinePane:
             return self._tab_editor(command, view)
         if command is Command.CYCLE_FORMAT:
             spec = pipeline_spec(tab.register_key)
-            current = tab.fmt or auto_format(session.state, spec)
+            current = tab.fmt or auto_format(session.element_format, spec)
             formats = PIPELINE_REGISTER_FORMATS
             index = formats.index(current) if current in formats else -1
             tab.fmt = formats[(index + 1) % len(formats)]
@@ -468,9 +469,9 @@ class PipelinePane:
     def _value_editor(self, session: DebugSession, tab: PipelineTab) -> Reply:
         """Edit the value under the cursor, written back with ``write_register_bytes``."""
         spec = pipeline_spec(tab.register_key)
-        fmt = tab.fmt or auto_format(session.state, spec)
+        fmt = tab.fmt or auto_format(session.element_format, spec)
         size, _ = value_geometry(fmt)
-        name = backing(session.state, spec)
+        name = backing(session.element_format, spec)
         register = read_register(session, spec)
         tab.cursor = max(0, min(tab.cursor, len(register) // size - 1))
         start = tab.cursor * size

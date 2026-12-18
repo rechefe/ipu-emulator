@@ -208,7 +208,7 @@ The debugger also closes on a fault and prints this line.
     before running it, then read `profile.to_dict()` or `profile.to_json()`:
 
     ```python
-    from ipu_emu.alias_profile import AliasProfile
+    from ipu_emu.reference import AliasProfile
 
     profile = AliasProfile(metadata={"experiment": "hardware-baseline"})
     model.attach_alias_profile(profile)  # model: an ipu_emu.reference.ReferenceModel

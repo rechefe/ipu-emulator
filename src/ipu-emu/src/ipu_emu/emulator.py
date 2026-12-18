@@ -30,7 +30,12 @@ from ipu_emu.run_control import RunControl
 
 
 class DebugAction(Enum):
-    """Action returned by a debug callback on breakpoint."""
+    """Action returned by a debug callback on breakpoint.
+
+    ``CONTINUE`` runs to the next stop, ``STEP`` runs the paused word and
+    stops again, and ``QUIT`` ends the run where it stopped.
+    ``ipu_emu.reference`` re-exports it (API 2.3.0).
+    """
 
     CONTINUE = auto()
     STEP = auto()
@@ -46,9 +51,10 @@ DebugCallback = Callable[[IpuState, int], DebugAction]
 DEFAULT_MAX_CYCLES = DEFAULT_CYCLE_LIMIT
 
 
-def _word_at(state: IpuState, pc: int):
-    """The IMEM word at *pc*, or ``None`` outside IMEM (the fetch faults F-2)."""
-    return state.inst_mem[pc] if 0 <= pc < len(state.inst_mem) else None
+def _word_at(state: IpuState, pc: int | None):
+    """The IMEM word at *pc*, or ``None`` outside IMEM (the fetch faults F-2)
+    or when *pc* is ``None``."""
+    return state.inst_mem[pc] if pc is not None and 0 <= pc < len(state.inst_mem) else None
 
 
 def load_program(state: IpuState, instructions: list[dict[str, int]]) -> None:
@@ -136,7 +142,9 @@ def run_with_debug(
     the return value count completed instructions. *control* holds the
     breakpoints and run target the run honours, and receives its stop reason
     and last completed instruction; a caller that shares it with a debugger
-    frontend passes it in, else a fresh one is used.
+    frontend passes it in, else a fresh one is used. The run reads *control*
+    when it starts and after each callback returns, and reports to it at each
+    stop and at its end, never per word (``ipu_emu.run_control``).
     ``break_on_entry`` stops at the prepared PC before the first instruction.
 
     ``state.stats`` describes this run only, unless *reset_stats* is false;
@@ -153,8 +161,11 @@ def run_with_debug(
     # TODO: express this loop over the steppable engine
     # (planning/riscv-host-integration/03-steppable-engine.md).
     control = control if control is not None else RunControl()
-    control.last_completed_pc = None
-    control.last_completed_instruction = None
+    # Read at the start and after each stop only: the callback is the only
+    # code that runs while the run is paused, so nothing else changes them.
+    breakpoints = control.breakpoints
+    run_target = control.run_target
+    last_pc: int | None = None  # the last word this run retired
     entry_pending = break_on_entry
     try:
         # As in run_until_complete; a debugger's quit (PC past IMEM) ends the
@@ -162,14 +173,13 @@ def run_with_debug(
         while state.halt is None:
             clock.admit()
             issued_pc = state.program_counter
-            issued_instruction = _word_at(state, issued_pc)
             reasons = []
             if entry_pending:
                 reasons.append("entry")
                 entry_pending = False
-            if state.program_counter in control.breakpoints:
+            if issued_pc in breakpoints:
                 reasons.append("breakpoint")
-            if state.program_counter == control.run_target:
+            if issued_pc == run_target:
                 reasons.append("run target")
             if stepping:
                 reasons.append("step")
@@ -179,24 +189,21 @@ def run_with_debug(
             if result == CycleOutcome.BREAK:
                 reasons.append("BREAK instruction")
             if reasons:
-                control.stop_reason = ", ".join(reasons)
-                control.run_target = None
+                control.report_stop(", ".join(reasons), last_pc, _word_at(state, last_pc))
                 action = debug_callback(state, clock.cycles)
                 if action == DebugAction.QUIT or state.is_halted:
                     state.quit_requested = action == DebugAction.QUIT
                     break
                 stepping = action == DebugAction.STEP
+                breakpoints = control.breakpoints
+                run_target = control.run_target
                 # Resume the paused instruction exactly once, including when
                 # the callback edits PC. A later loop visit can stop again.
                 issued_pc = state.program_counter
-                issued_instruction = _word_at(state, issued_pc)
                 cycle.retire()
-            control.last_completed_pc = issued_pc
-            control.last_completed_instruction = (
-                dict(issued_instruction) if issued_instruction is not None else None
-            )
+            last_pc = issued_pc
             clock.count_cycle()
     finally:
-        control.run_target = None
+        control.report_end(last_pc, _word_at(state, last_pc))
         clock.end_run()
     return clock.cycles

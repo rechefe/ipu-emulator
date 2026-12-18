@@ -4,9 +4,9 @@ Since ADR 0007 the AaQ stage stores its own result: ``ACTIVATE.QUANTIZE``
 writes one row (128 NX8 bytes and the row's metadata word, or 512 FP32 bytes)
 and ``ACTIVATE.EXACT`` one FP32 row. No register holds that row any more (the
 old ``POST_AAQ_REG``), so the debugger remembers which row was written last:
-an XMEM observer, one per memory, records every whole-row write. Only the
-AaQ slot writes whole rows while a program runs; the debugger's own edits
-write single values.
+an XMEM write observer (``ReferenceModel.observe_xmem_writes``), one per
+model, records every whole-row write. Only the AaQ slot writes whole rows
+while a program runs; the debugger's own edits write single values.
 """
 
 from __future__ import annotations
@@ -14,12 +14,19 @@ from __future__ import annotations
 import weakref
 from dataclasses import dataclass
 
-from ipu_emu.ipu import xmem_row_size_bytes
-from ipu_emu.ipu_state import IpuState
-from ipu_emu.xmem import METADATA_UNIT_BYTES, XMem
+from ipu_emu.reference import ReferenceModel
+from ipu_isa.formats import FORMATS, ElementFormat
 from ipu_isa.nx8 import SCALE_BIAS, split_metadata
 
-__all__ = ["AaqRow", "last_aaq_row", "metadata_text", "track_aaq_stores"]
+__all__ = ["AaqRow", "last_aaq_row", "metadata_text", "row_size_bytes", "track_aaq_stores"]
+
+#: The bytes of one XMEM row in each element format: what one AaQ store writes.
+_ROW_SIZES = frozenset(info.row_bytes for info in FORMATS.values())
+
+
+def row_size_bytes(model: ReferenceModel) -> int:
+    """Bytes of one XMEM row in *model*'s element format: 128 (NX8) or 512 (FP32)."""
+    return FORMATS[model.element_format()].row_bytes
 
 
 @dataclass(frozen=True)
@@ -48,41 +55,39 @@ class _StoreTracker:
     def __init__(self) -> None:
         self.last: int | None = None
 
-    def observe(self, kind: str, address: int, size: int, data: object) -> None:
-        del data
-        if kind == "write" and size in (METADATA_UNIT_BYTES, 4 * METADATA_UNIT_BYTES):
-            if address % size == 0:
-                self.last = address
+    def observe(self, address: int, size: int) -> None:
+        if size in _ROW_SIZES and address % size == 0:
+            self.last = address
 
 
-#: One tracker per live memory, by identity (``XMem`` compares by value, so it
-#: is no dictionary key); an entry goes when its memory is collected.
+#: One tracker per live model, by identity; an entry goes when its model is
+#: collected.
 _TRACKERS: dict[int, _StoreTracker] = {}
 
 
-def _tracker(xmem: XMem) -> _StoreTracker | None:
-    return _TRACKERS.get(id(xmem))
+def _tracker(model: ReferenceModel) -> _StoreTracker | None:
+    return _TRACKERS.get(id(model))
 
 
-def track_aaq_stores(state: IpuState) -> None:
-    """Start remembering *state*'s AaQ stores (once per memory; later calls do nothing)."""
-    if _tracker(state.xmem) is None:
+def track_aaq_stores(model: ReferenceModel) -> None:
+    """Start remembering *model*'s AaQ stores (once per model; later calls do nothing)."""
+    if _tracker(model) is None:
         tracker = _StoreTracker()
-        state.xmem.add_observer(tracker.observe)
-        _TRACKERS[id(state.xmem)] = tracker
-        weakref.finalize(state.xmem, _TRACKERS.pop, id(state.xmem), None)
+        model.observe_xmem_writes(tracker.observe)
+        _TRACKERS[id(model)] = tracker
+        weakref.finalize(model, _TRACKERS.pop, id(model), None)
 
 
-def last_aaq_row(state: IpuState) -> AaqRow:
+def last_aaq_row(model: ReferenceModel) -> AaqRow:
     """The row the last AaQ store wrote since :func:`track_aaq_stores`."""
-    row_bytes = xmem_row_size_bytes(state)
-    tracker = _tracker(state.xmem)
+    row_bytes = row_size_bytes(model)
+    tracker = _tracker(model)
     address = None if tracker is None else tracker.last
     if address is None or address % row_bytes:
         return AaqRow(None, bytes(row_bytes), None)
-    data = state.xmem.snapshot_bytes(address, row_bytes)
-    nx8 = row_bytes == METADATA_UNIT_BYTES
-    return AaqRow(address, data, state.xmem.snapshot_metadata(address) if nx8 else None)
+    data = model.read_xmem(address, row_bytes)
+    nx8 = model.element_format() is ElementFormat.NX8
+    return AaqRow(address, data, model.read_xmem_metadata(address) if nx8 else None)
 
 
 def metadata_text(word: int) -> str:

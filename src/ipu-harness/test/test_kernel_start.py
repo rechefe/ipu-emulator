@@ -13,7 +13,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from ipu_emu.errors import ConfigurationError
+from ipu_emu.reference import ConfigurationError
 from ipu_harness import stages
 from ipu_harness.cases import expand
 from ipu_harness.chain import Chain

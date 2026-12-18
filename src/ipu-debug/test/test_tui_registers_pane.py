@@ -1,6 +1,6 @@
 """The registers pane on its own: session and tabs in, lines out.
 
-No screen and no view: every test builds a ``DebugSession`` on a real state,
+No screen and no view: every test builds a ``DebugSession`` on a real model,
 renders ``RegistersPane`` into a rectangle and reads the lines it returns.
 """
 
@@ -9,7 +9,7 @@ from __future__ import annotations
 import struct
 
 import pytest
-from emu_support import make_state
+from emu_support import make_model
 
 from ipu_debug.control import DebugControl
 from ipu_debug.session import REGFILE_SCHEMA, DebugSession, is_scalar
@@ -26,8 +26,7 @@ from ipu_debug.tui.panes.registers import (
     grid_shape,
 )
 from ipu_debug.tui.tabs import TabSet
-from ipu_emu.emulator import DebugAction, run_with_debug
-from ipu_emu.ipu_state import IpuState
+from ipu_emu.reference import DebugAction, ReferenceModel
 
 RECT = Rect(10, 40, 12, 100)
 COLORS = Palette()
@@ -35,7 +34,7 @@ COLORS = Palette()
 
 def make(tab: RegisterTab | None = None) -> tuple[RegistersPane, DebugSession, TabSet]:
     pane = RegistersPane(Theme(COLORS, UNICODE_GLYPHS))
-    return pane, DebugSession(IpuState()), TabSet([tab or RegisterTab()])
+    return pane, DebugSession(ReferenceModel()), TabSet([tab or RegisterTab()])
 
 
 def text(drawing) -> str:
@@ -91,13 +90,13 @@ def test_the_cursor_is_highlighted_more_strongly_when_focused():
 
 
 def test_values_changed_by_a_step_are_marked():
-    state = make_state("SET lr2 cr1;; NOP;; HALT;;")
+    model = make_model("SET lr2 cr1;; NOP;; HALT;;")
     control = DebugControl()
-    session = DebugSession(state, control)
+    session = DebugSession(model, control)
     pane, _, tabs = make()
     drawings = []
 
-    def paused(state, cycle):
+    def paused(stopped, cycle):
         if not drawings:
             commit_baselines(session, tabs)
             drawings.append(pane.render(session, tabs, RECT))
@@ -105,10 +104,10 @@ def test_values_changed_by_a_step_are_marked():
         drawings.append(pane.render(session, tabs, RECT))
         return DebugAction.QUIT
 
-    run_with_debug(state, paused, break_on_entry=True, control=control)
+    model.debug_run(paused, break_on_entry=True, control=control)
     before, after = drawings
 
-    assert state.regfile.get_lr(2) == 1
+    assert model.read_register("lr", 2) == 1
     changed = [line for line in after.lines if line.style & COLORS.changed == COLORS.changed]
     assert "".join(line.text for line in changed) == "00000001"
     assert not [line for line in before.lines if line.style == COLORS.changed]

@@ -24,7 +24,7 @@ from typing import get_args
 
 from ipu_as.session import AssemblyResult, AssemblySession
 from ipu_as.template import REQUIRED, Param, ParamSpec
-from ipu_emu.errors import ConfigurationError
+from ipu_emu.reference import ConfigurationError
 from ipu_harness.abi import template_names
 from ipu_harness.manifest import ParamType
 from ipu_harness.params import CasePlan

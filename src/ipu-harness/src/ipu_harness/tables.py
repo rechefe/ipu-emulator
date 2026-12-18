@@ -42,8 +42,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Literal
 
-from ipu_emu.errors import ConfigurationError
-from ipu_emu.reference import ReferenceModel, XmemAccess
+from ipu_emu.reference import ConfigurationError, ReferenceModel, XmemAccess
 from ipu_harness._manifest_tables import STAGE_PREFIX
 from ipu_harness._plugins import load_file
 from ipu_harness.expressions import ExpressionError, evaluate

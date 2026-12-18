@@ -17,7 +17,7 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
-from ipu_emu.errors import ConfigurationError
+from ipu_emu.reference import ConfigurationError
 from ipu_harness.family import BZL_NAME, REGISTRY_NAME, render_bzl
 
 UPDATE = "bazel run //kernels:update_registry_bzl"

@@ -80,7 +80,7 @@ The counters describe one run: loading a program resets them, so a second
 program on the same model reports only itself.
 
 A run that reaches its cycle limit faults F-9, with the PC of the word that
-would have run next. The default limit is `ipu_emu.emulator.DEFAULT_MAX_CYCLES`
+would have run next. The default limit is `ipu_emu.reference.DEFAULT_CYCLE_LIMIT`
 (1 000 000); `--max-cycles N` sets it for one run, and 0 removes it. A run that
 executed an [ISA idiom](../explanation/isa-idioms.md) counts it:
 `--profile-aliases` prints the idioms' measurements, and `--alias-report FILE`

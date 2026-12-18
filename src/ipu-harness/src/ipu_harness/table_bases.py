@@ -24,8 +24,7 @@ import re
 from collections.abc import Mapping
 
 from ipu_as.session import AssemblySession
-from ipu_emu.errors import ConfigurationError
-from ipu_emu.xmem_access import ADDRESS_OPERANDS
+from ipu_emu.reference import ADDRESS_OPERANDS, ConfigurationError
 from ipu_harness.manifest import ZERO_REGISTER, KernelManifest
 from ipu_isa.view import Isa, isa
 

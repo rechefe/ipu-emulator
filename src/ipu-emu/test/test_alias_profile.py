@@ -72,7 +72,7 @@ def test_registry_extension_needs_no_emulator_changes():
                 yield Match("custom_move", (event,), metrics={"observed": 1})
 
     registry = default_registry().copy().register(AliasDefinition("custom_move", "Custom"), Custom)
-    state = new_state(alias_profile=AliasProfile(registry))
+    state = new_state(alias_profile=AliasProfile.with_registry(registry))
     load_program(
         state, assemble_program("MULT.RC.VE LR0 CR1 0 LR0 CR15.L CR14.L; ACC.ADD.FIRST;;\nHALT;;")
     )
@@ -242,7 +242,7 @@ def test_overlap_and_bounded_examples():
 
     for key in ("a", "b"):
         registry.register(AliasDefinition(key, key), Empty)
-    profile = AliasProfile(registry, examples=1)
+    profile = AliasProfile.with_registry(registry, examples=1)
     a, b = Event(1, 1, 0, "mult", "MULT"), Event(2, 1, 0, "acc", "ACC")
     profile.record(Match("a", (a, b)))
     profile.record(Match("b", (a,)))

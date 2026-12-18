@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from ipu_as.errors import TemplateError
-from ipu_emu.errors import ConfigurationError
+from ipu_emu.reference import ConfigurationError
 from ipu_harness.assembly import AssemblyCache, assemble, template_values
 from ipu_harness.manifest import KernelManifest, load_manifest
 from ipu_harness.params import plan_case

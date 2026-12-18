@@ -50,9 +50,8 @@ import traceback
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any
 
-from ipu_emu.errors import ConfigurationError
+from ipu_emu.reference import ConfigurationError
 from ipu_harness import benchmark
 from ipu_harness.assembly import AssemblyCache
 from ipu_harness.cases import Case, expand
@@ -244,7 +243,7 @@ def _per_format(path: Path, fmt: Variant, many: bool) -> Path:
 
 
 def _report_profile(args: argparse.Namespace, result: RunResult, many: bool) -> None:
-    profile: Any = result.alias_profile  # ipu_emu's AliasProfile is untyped
+    profile = result.alias_profile
     if profile is None:
         return
     if args.alias_report is None:

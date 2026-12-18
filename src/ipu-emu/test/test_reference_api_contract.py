@@ -32,7 +32,16 @@ from ipu_emu.commit import (
 from ipu_emu.emulator import DebugAction
 from ipu_emu.errors import ConfigurationError
 from ipu_emu.ipu_state import INST_MEM_SIZE
-from ipu_emu.reference import API_VERSION, ReferenceModel, RunResult, RunState, Stats, Status
+from ipu_emu.reference import (
+    API_VERSION,
+    ReferenceModel,
+    RunControl,
+    RunResult,
+    RunState,
+    Stats,
+    Status,
+    xmem_rows,
+)
 from ipu_emu.trace import TraceWriter, read_trace
 from ipu_emu.xmem_access import XmemAccess
 from ipu_isa.codec.word import DecodedWord, pack_program, word_bytes
@@ -541,6 +550,83 @@ SNAPSHOTS["2.2.0"] = {
     "XmemAccess": {**SNAPSHOTS["2.1.0"]["XmemAccess"], "storage_row": "int | None"},
 }
 
+# 2.3.0: what the harness and the debugger reached inside ipu_emu for, so a
+# second backend has one contract to honour. Re-exported, unchanged: the error
+# the API raises, the types debug_run() and attach_alias_profile() take, and
+# the constants a tool needs beside a model. Added: debug_run()'s callback
+# receives the model itself (its argument was outside the contract before),
+# which may write registers, XMEM and the PC at a stop; element_format(),
+# read_imem(), write_register_bytes(), write_pc(), observe_xmem_writes(),
+# table_row(), and xmem_rows(). An addition: every 2.2.0 call works as before.
+# Every name here can be implemented by a backend that is not Python: a debug
+# run reads RunControl and reports to it only at a stop and at its end, and an
+# AliasProfile is a plain-data result the model fills (fill() for a backend).
+SNAPSHOTS["2.3.0"] = {
+    **SNAPSHOTS["2.2.0"],
+    "__all__": sorted(
+        [
+            *SNAPSHOTS["2.2.0"]["__all__"],
+            "ADDRESS_OPERANDS",
+            "AliasProfile",
+            "ConfigurationError",
+            "DEFAULT_CYCLE_LIMIT",
+            "DEFAULT_DS_CR",
+            "DebugAction",
+            "DebugCallback",
+            "EMULATOR_VERSION",
+            "RunControl",
+            "xmem_rows",
+        ]
+    ),
+    "ReferenceModel": {
+        **SNAPSHOTS["2.2.0"]["ReferenceModel"],
+        "element_format": "(self) -> 'ElementFormat'",
+        "observe_xmem_writes": "(self, callback: 'Callable[[int, int], None]')"
+        " -> 'Callable[[], None]'",
+        "read_imem": "(self, pc: 'int') -> 'int | None'",
+        "table_row": "(self, table_id: 'int', offset: 'int') -> 'int'",
+        "write_pc": "(self, pc: 'int') -> 'None'",
+        "write_register_bytes": "(self, name: 'str', offset: 'int', data: 'bytes') -> 'None'",
+    },
+    "AliasProfile": {
+        "__init__": "(self, *, metadata: 'Mapping[str, str] | None' = None) -> 'None'",
+        "fill": "(self, report: 'Mapping[str, Any]') -> 'None'",
+        "format_summary": "(self) -> 'str'",
+        "to_dict": "(self) -> 'dict[str, Any]'",
+        "to_json": "(self, **kwargs: 'Any') -> 'str'",
+    },
+    "DebugAction": ["CONTINUE", "STEP", "QUIT"],
+    "DebugCallback": "Callable[[ReferenceModel, int], DebugAction]",
+    "RunControl": {
+        "__init__": "(self) -> 'None'",
+        "add_breakpoint": "(self, pc: 'int') -> 'None'",
+        "breakpoints": "property",
+        "clear_breakpoints": "(self) -> 'None'",
+        "last_completed_instruction": "property",
+        "last_completed_pc": "property",
+        "remove_breakpoint": "(self, pc: 'int') -> 'None'",
+        "report_end": "(self, last_completed_pc: 'int | None',"
+        " last_completed_instruction: 'Mapping[str, int] | None') -> 'None'",
+        "report_stop": "(self, reason: 'str', last_completed_pc: 'int | None',"
+        " last_completed_instruction: 'Mapping[str, int] | None') -> 'None'",
+        "run_target": "property",
+        "set_breakpoints": "(self, pcs: 'Iterable[int]') -> 'None'",
+        "set_run_target": "(self, pc: 'int | None') -> 'None'",
+        "stop_reason": "property",
+    },
+    "constants": {
+        "ADDRESS_OPERANDS": (("base", "offset"), ("table_id", "table_offset")),
+        "DEFAULT_CYCLE_LIMIT": "int",
+        "DEFAULT_DS_CR": 15,
+        "EMULATOR_VERSION": "str",
+    },
+    "xmem_rows": "(fmt: 'ElementFormat') -> 'int'",
+}
+
+#: The members of a re-exported class that are its contract; the rest of it is
+#: internal (the profiler's observer plumbing, for one).
+_ALIAS_PROFILE_MEMBERS = ("__init__", "fill", "format_summary", "to_dict", "to_json")
+
 _RECORD_TYPES = (CommitRecord, SlotOp, RegWrite, XmemWrite, XmemMetaWrite, FaultInfo, XmemAccess)
 
 
@@ -548,15 +634,22 @@ def _fields(cls: type) -> dict[str, str]:
     return {f.name: str(f.type) for f in dataclasses.fields(cls)}
 
 
-def _surface() -> dict:
-    model: dict[str, str] = {}
-    for name, member in sorted(vars(ReferenceModel).items()):
+def _members(cls: type) -> dict[str, str]:
+    """``cls``'s public members and ``__init__``: a signature, or ``property``."""
+    members: dict[str, str] = {}
+    for name, member in sorted(vars(cls).items()):
         if name.startswith("_") and name != "__init__":
             continue
-        model[name] = "property" if isinstance(member, property) else str(inspect.signature(member))
+        members[name] = (
+            "property" if isinstance(member, property) else str(inspect.signature(member))
+        )
+    return members
+
+
+def _surface() -> dict:
     return {
         "__all__": sorted(api.__all__),
-        "ReferenceModel": model,
+        "ReferenceModel": _members(ReferenceModel),
         "Status": _fields(Status),
         "RunResult": _fields(RunResult),
         "Stats": _fields(Stats),
@@ -568,6 +661,21 @@ def _surface() -> dict:
             for name in ("__init__", "close", "write", "write_all")
         },
         "read_trace": str(inspect.signature(api.read_trace)),
+        # 2.3.0.
+        "AliasProfile": {
+            name: str(inspect.signature(getattr(api.AliasProfile, name)))
+            for name in _ALIAS_PROFILE_MEMBERS
+        },
+        "DebugAction": [a.name for a in api.DebugAction],
+        "DebugCallback": api.DebugCallback,
+        "RunControl": _members(RunControl),
+        "constants": {
+            "ADDRESS_OPERANDS": api.ADDRESS_OPERANDS,
+            "DEFAULT_CYCLE_LIMIT": type(api.DEFAULT_CYCLE_LIMIT).__name__,
+            "DEFAULT_DS_CR": api.DEFAULT_DS_CR,
+            "EMULATOR_VERSION": type(api.EMULATOR_VERSION).__name__,
+        },
+        "xmem_rows": str(inspect.signature(api.xmem_rows)),
     }
 
 
@@ -857,7 +965,7 @@ def test_observe_xmem_accesses_names_the_base_cr_and_offset_lr_of_each_row():
 
 
 _PLAIN = (int, float, str, bytes, bool, type(None), enum.Enum, tuple, typing.Mapping)
-_API_MODULES = {"ipu_emu.reference", "ipu_emu.commit"}
+_API_MODULES = {"ipu_emu.reference", "ipu_emu.run_status", "ipu_emu.commit"}
 
 
 def _assert_plain(value: object, path: str) -> None:
@@ -971,8 +1079,9 @@ def test_debug_run_stops_for_the_callback_and_continues():
     model = _model("BREAK ;;\nINC LR0 1 ;;\nHALT ;;")
     stops = []
 
-    def callback(state, cycles):
-        stops.append((state.program_counter, cycles))
+    def callback(stopped, cycles):
+        assert stopped is model  # the callback reads the model itself (2.3.0)
+        stops.append((stopped.status.pc, cycles))
         return DebugAction.CONTINUE
 
     result = model.debug_run(callback, break_on_entry=True)
@@ -988,14 +1097,14 @@ def test_debug_run_stops_for_the_callback_and_continues():
 
 def test_debug_run_quit_pauses_where_it_stopped():
     model = _model()
-    result = model.debug_run(lambda state, cycles: DebugAction.QUIT, break_on_entry=True)
+    result = model.debug_run(lambda stopped, cycles: DebugAction.QUIT, break_on_entry=True)
     assert result == RunResult(Status(RunState.RUNNING, 0), 0, quit=True)
     assert model.run().cycles == 12  # the run picks up at the PC the quit left
 
 
 def test_debug_run_reports_a_fault():
     model = _model("INC LR0 1 ;;\n" + FAULT)
-    result = model.debug_run(lambda state, cycles: DebugAction.CONTINUE)
+    result = model.debug_run(lambda stopped, cycles: DebugAction.CONTINUE)
     assert result == RunResult(Status(RunState.FAULTED, 1, FaultId.F3), 1)
 
 
@@ -1006,7 +1115,9 @@ def test_an_alias_profile_records_the_runs_after_it_is_attached():
     model.attach_alias_profile(profile)
     assert model.alias_profile() is profile
     model.run()
-    assert profile.cycles == 2 and profile.events > 0
+    totals = profile.to_dict()["totals"]
+    assert totals["cycles"] == 2 and totals["instructions"] > 0
+    assert profile.to_dict()["metadata"].keys() >= {"mode", "dtype"}  # the model's names
     other = _model()
     with pytest.raises(ConfigurationError, match="single model"):
         other.attach_alias_profile(profile)
@@ -1019,7 +1130,7 @@ def test_an_alias_profile_records_the_runs_after_it_is_attached():
 def test_a_quit_at_a_break_word_leaves_no_stop_for_the_next_step():
     program = "INC LR0 1 ;;\nBREAK ; INC LR0 1 ;;\nHALT ;;"
     model = _model(program)
-    model.debug_run(lambda state, cycles: DebugAction.QUIT)
+    model.debug_run(lambda stopped, cycles: DebugAction.QUIT)
     plain = _model(program)
     plain.step()
     # The next word is recorded as a plain step's (outcome retired, no BREAK
@@ -1030,8 +1141,8 @@ def test_a_quit_at_a_break_word_leaves_no_stop_for_the_next_step():
 def test_the_debuggers_quit_past_imem_halts_the_model():
     model = _model()
 
-    def quit_like_ipu_debug(state, cycles):
-        state.program_counter = INST_MEM_SIZE  # DebugSession.halt()
+    def quit_like_ipu_debug(stopped, cycles):
+        stopped.write_pc(INST_MEM_SIZE)  # DebugSession.halt()
         return DebugAction.QUIT
 
     result = model.debug_run(quit_like_ipu_debug, break_on_entry=True)
@@ -1048,9 +1159,9 @@ def test_attaching_another_profile_detaches_the_one_before():
     first, second = AliasProfile(), AliasProfile()
     model.attach_alias_profile(first)
     model.attach_alias_profile(second)
-    assert first.observer is None  # it no longer watches the model
     model.run()
-    assert first.cycles == 0 and second.cycles == 12
+    assert first.to_dict()["totals"]["cycles"] == 0  # it no longer watches the model
+    assert second.to_dict()["totals"]["cycles"] == 12
     _model().attach_alias_profile(first)  # free again
     with pytest.raises(ConfigurationError, match="no AliasProfile"):
         model.attach_alias_profile(None)
@@ -1072,9 +1183,233 @@ def test_a_program_that_fills_imem_faults_f2_stepped_or_run():
 def test_ctrl_c_in_a_debug_run_ends_it_as_a_quit():
     model = _model()
 
-    def interrupted(state, cycles):
+    def interrupted(stopped, cycles):
         raise KeyboardInterrupt
 
     result = model.debug_run(interrupted, break_on_entry=True)
     assert result.quit and result == RunResult(Status(RunState.RUNNING, 0), 0, quit=True)
     assert model.run().quit is False and model.status.state is RunState.HALTED
+
+
+# -- 2.3.0 ----------------------------------------------------------------------
+
+
+def test_the_debug_callback_writes_registers_xmem_and_the_pc_at_a_stop():
+    # Word 0 is skipped: the callback moves the PC to word 1 at the entry stop.
+    model = _model("INC LR0 1 ;;\nINC LR1 1 ;;\nHALT ;;")
+
+    def edit(stopped, cycles):
+        stopped.write_register("lr", 41, 1)
+        stopped.write_register_bytes("r", 130, b"\x07\x08")  # R1, bytes 2 and 3
+        stopped.write_xmem(256, b"\x09")
+        stopped.write_pc(1)
+        return DebugAction.CONTINUE
+
+    result = model.debug_run(edit, break_on_entry=True)
+    assert result == RunResult(Status(RunState.HALTED, 2), 2)
+    assert (model.read_register("lr", 0), model.read_register("lr", 1)) == (0, 42)
+    assert model.read_register("r", 1)[:4] == b"\x00\x00\x07\x08"
+    assert model.read_xmem(256, 1) == b"\x09"
+
+
+def test_a_stop_refuses_what_would_end_the_run_under_the_callback():
+    model = _model()
+    refused = []
+
+    def callback(stopped, cycles):
+        for call in (
+            stopped.step,
+            stopped.run,
+            lambda: stopped.reset(ElementFormat.NX8),
+            lambda: stopped.load_program(_words(LOOP)),
+            lambda: stopped.bind_tables(None),
+            lambda: stopped.set_fault_enable(FaultId.F9, False),
+            lambda: stopped.attach_alias_profile(AliasProfile()),
+            lambda: stopped.debug_run(lambda *_: DebugAction.QUIT),
+        ):
+            with pytest.raises(ConfigurationError, match="refused at a debug_run stop"):
+                call()
+            refused.append(call)
+        return DebugAction.QUIT
+
+    model.debug_run(callback, break_on_entry=True)
+    assert len(refused) == 8
+    assert model.fault_enabled(FaultId.F9)
+
+
+def test_write_pc_sets_where_the_next_word_is_fetched_and_is_checked():
+    model = _model("INC LR0 1 ;;\nINC LR1 1 ;;\nHALT ;;")
+    model.write_pc(1)
+    assert model.status == Status(RunState.HALTED, 1)
+    assert model.run().cycles == 2 and model.read_register("lr", 0) == 0
+    for pc in (-1, INST_MEM_SIZE + 1, True, 1.0):
+        with pytest.raises(ConfigurationError, match="a PC is"):
+            _model().write_pc(pc)
+    running = _model()
+    running.step()
+    with pytest.raises(ConfigurationError, match="halted"):
+        running.write_pc(0)
+
+
+def test_write_pc_is_refused_once_the_model_halted_after_running():
+    model = _model()
+    model.run()
+    with pytest.raises(ConfigurationError, match="halted after running"):
+        model.write_pc(0)
+    assert model.status == Status(RunState.HALTED, 3)  # the HALT word's PC still
+    model.reset(ElementFormat.NX8)
+    model.write_pc(1)  # before the first word again
+    assert model.status == Status(RunState.HALTED, 1)
+
+
+def test_run_control_changes_only_through_its_mutators():
+    control = RunControl()
+    assert control.breakpoints == frozenset() and control.run_target is None
+    control.add_breakpoint(3)
+    control.add_breakpoint(5)
+    control.remove_breakpoint(3)
+    control.remove_breakpoint(7)  # none there: nothing happens
+    assert control.breakpoints == {5}
+    control.set_breakpoints([1, 2])
+    assert control.breakpoints == {1, 2}
+    with pytest.raises(AttributeError):
+        control.breakpoints.add(4)  # type: ignore[attr-defined]
+    control.clear_breakpoints()
+    control.set_run_target(4)
+    assert (control.breakpoints, control.run_target) == (frozenset(), 4)
+    assert (control.stop_reason, control.last_completed_pc) == ("paused", None)
+
+
+class _CountingControl(RunControl):
+    """Counts the run's reads of what it honours and its reports."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.reads = 0
+        self.reports: list[tuple[str, int | None]] = []
+
+    @property
+    def breakpoints(self) -> frozenset[int]:
+        self.reads += 1
+        return super().breakpoints
+
+    def report_stop(self, reason, last_completed_pc, last_completed_instruction):
+        self.reports.append((reason, last_completed_pc))
+        super().report_stop(reason, last_completed_pc, last_completed_instruction)
+
+    def report_end(self, last_completed_pc, last_completed_instruction):
+        self.reports.append(("end", last_completed_pc))
+        super().report_end(last_completed_pc, last_completed_instruction)
+
+
+def test_a_debug_run_reads_and_reports_its_control_only_at_stops_and_its_end():
+    model = _model()  # LOOP: 12 words, word 1 runs 5 times
+    control = _CountingControl()
+    control.add_breakpoint(2)
+    control.set_run_target(1)
+    seen = []
+
+    def callback(stopped, cycles):
+        seen.append((control.stop_reason, control.last_completed_pc, control.run_target))
+        return DebugAction.CONTINUE
+
+    result = model.debug_run(callback, control=control)
+    assert result.cycles == 12
+    # Word 2 (BNE) is a breakpoint each of the 5 times round the loop; the run
+    # target (word 1) stops once and is cleared.
+    assert seen == [("run target", 0, None)] + [("breakpoint", 1, None)] * 5
+    assert control.reads == 1 + len(seen)  # at the start and after each stop
+    assert control.reports == [(r, pc) for r, pc, _ in seen] + [("end", 3)]
+    assert control.last_completed_instruction == DecodedWord.from_word(_words(LOOP)[3])
+
+
+def test_an_alias_profile_a_backend_fills_is_plain_data():
+    report = AliasProfile().to_dict()  # an empty report, in the schema
+    report["metadata"] = {"kernel": "k", "mode": "native", "dtype": "NX8"}
+    report["totals"]["cycles"] = 7
+    profile = AliasProfile(metadata={"kernel": "k"})
+    profile.fill(report)
+    report["totals"]["cycles"] = 0  # fill() copied it
+    assert profile.to_dict()["totals"]["cycles"] == 7
+    assert '"cycles": 7' in profile.to_json()
+    assert profile.format_summary().startswith("--- Full ISA measurements")
+    with pytest.raises(ConfigurationError, match="schema_version 1"):
+        AliasProfile().fill({"schema_version": 2})
+    with pytest.raises(ConfigurationError, match="filled"):
+        _model().attach_alias_profile(profile)
+    recording = AliasProfile()
+    _model().attach_alias_profile(recording)
+    with pytest.raises(ConfigurationError, match="records into"):
+        recording.fill(report)
+
+
+def test_write_register_bytes_writes_part_of_a_vector_bank():
+    model = _model()
+    model.write_register_bytes("r", 127, b"\x01\x02")  # the last byte of R0, the first of R1
+    assert model.read_register("r", 0)[-1:] == b"\x01"
+    assert model.read_register("r", 1)[:1] == b"\x02"
+    for name, offset, data, match in (
+        ("lr", 0, b"\x00", "no vector register bank"),
+        ("nope", 0, b"\x00", "no vector register bank"),
+        ("r", 255, b"\x00\x00", "outside the bank's 256 bytes"),
+        ("r", -1, b"\x00", "outside the bank"),
+    ):
+        with pytest.raises(ConfigurationError, match=match):
+            model.write_register_bytes(name, offset, data)
+
+
+def test_read_imem_returns_the_words_programs_wrote():
+    model = ReferenceModel()
+    assert model.read_imem(0) is None  # nothing loaded
+    words = _words(LOOP)
+    model.load_program(pack_program(words))
+    assert [model.read_imem(pc) for pc in range(len(words) + 1)] == [*words, None]
+    model.load_program(_words("HALT ;;"))  # a shorter program leaves the rest
+    assert [model.read_imem(pc) for pc in range(len(words))] == [_words("HALT ;;")[0], *words[1:]]
+    for pc in (-1, INST_MEM_SIZE, True):
+        with pytest.raises(ConfigurationError, match="IMEM has words"):
+            model.read_imem(pc)
+
+
+@pytest.mark.parametrize("fmt", list(ElementFormat))
+def test_element_format_is_the_constructors_then_the_last_resets(fmt):
+    other = ElementFormat.FP32 if fmt is ElementFormat.NX8 else ElementFormat.NX8
+    model = ReferenceModel(fmt)
+    assert model.element_format() is fmt
+    model.reset(other)
+    assert model.element_format() is other
+
+
+def test_xmem_rows_per_format():
+    # By hand: NX8 reaches 16384 rows of 128 bytes (2 MB); FP32 the whole
+    # 512 MiB in rows of 512 bytes.
+    assert xmem_rows(ElementFormat.NX8) == 16384
+    assert xmem_rows(ElementFormat.FP32) == (512 << 20) // 512
+
+
+def test_table_row_resolves_flat_and_through_a_bound_table_set():
+    model = _model()
+    assert model.table_row(5, 3) == 8  # none bound: CR + LR
+    with pytest.raises(ConfigurationError, match="XMEM row 16384 is out of range in NX8"):
+        model.table_row(16380, 4)
+    model.bind_tables({2: (100, 10)})
+    assert model.table_row(2, 9) == 109
+    with pytest.raises(ConfigurationError, match=r"table ID 3 is not bound \(bound IDs: \[2\]\)"):
+        model.table_row(3, 0)
+    with pytest.raises(ConfigurationError):
+        model.table_row(2, 10)  # past the table's 10 rows
+
+
+def test_observe_xmem_writes_reports_the_programs_and_the_hosts_writes():
+    model = ReferenceModel(ElementFormat.FP32)  # ACTIVATE.EXACT is FP32-only
+    model.load_program(_words("ACTIVATE.EXACT identity CR15.L CR5 LR0 ;;\nHALT ;;"))
+    model.write_register("cr", 3, index=5)
+    writes: list[tuple[int, int]] = []
+    stop = model.observe_xmem_writes(lambda address, size: writes.append((address, size)))
+    model.write_xmem(4, b"\x01\x02")
+    model.write_xmem_metadata(0, 1)  # metadata: not reported
+    model.run()
+    assert writes == [(4, 2), (3 * 512, 512)]  # row 3 of 512 bytes
+    stop()
+    model.write_xmem(0, b"\x00")
+    assert writes == [(4, 2), (3 * 512, 512)]

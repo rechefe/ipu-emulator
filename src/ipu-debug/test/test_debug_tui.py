@@ -6,7 +6,7 @@ import struct
 import tempfile
 
 import pytest
-from emu_support import ElementFormat, make_state, new_state
+from emu_support import ElementFormat, make_model, new_model
 
 import ipu_debug.format as debug_format
 import ipu_debug.tui.chrome as chrome
@@ -16,7 +16,8 @@ import ipu_debug.tui.panes.registers as registers_pane
 import ipu_debug.tui.pointer as pointer
 import ipu_debug.tui.view as debug_tui
 from ipu_debug.control import DebugControl
-from ipu_debug.session import DebugSession, XmemRequest
+from ipu_debug.session import DebugSession, XmemRequest, instruction_at
+from ipu_debug.stores import row_size_bytes
 from ipu_debug.tui.keymap import KEY_BINDINGS, PANE_FOCUS_ORDER, footer_text, help_lines
 from ipu_debug.tui.layout import MIN_TERMINAL_COLUMNS
 from ipu_debug.tui.panes.disassembly import DisassemblyPane, DisassemblyTab
@@ -32,9 +33,8 @@ from ipu_debug.tui.panes.xmem import XmemTab
 from ipu_debug.tui.screen import COLOR_MASK, FakeScreen, Key, MouseEvent
 from ipu_debug.tui.view import CursesDebugView, run_debug_tui
 from ipu_debug.tui.workspace import DebugViewSession, new_debug_view_session
-from ipu_emu.emulator import DebugAction
-from ipu_emu.ipu import xmem_row_size_bytes
-from ipu_emu.ipu_state import INST_MEM_SIZE, IpuState
+from ipu_emu.reference import DebugAction, ReferenceModel
+from ipu_isa.geometry import INST_MEM_WORDS
 
 
 def cell(screen: FakeScreen, y: int, x: int) -> str:
@@ -48,18 +48,18 @@ def row_text(screen: FakeScreen, y: int) -> str:
 
 
 def make_view(
-    state: IpuState | None = None,
+    state: ReferenceModel | None = None,
     *,
     screen: FakeScreen | None = None,
     session: DebugViewSession | None = None,
 ) -> tuple[CursesDebugView, FakeScreen, DebugViewSession]:
-    state = state or IpuState()
+    state = state or ReferenceModel()
     screen = screen or FakeScreen()
     # Most interaction tests use one explicit tab per pane. Default-tab
     # integration tests pass a fresh session explicitly.
     session = session or DebugViewSession.with_tabs(
         initialized=True,
-        xmem=[XmemTab(XmemRequest("row", "0", "0", xmem_row_size_bytes(state), "hex"))],
+        xmem=[XmemTab(XmemRequest("row", "0", "0", row_size_bytes(state), "hex"))],
         disassembly=[DisassemblyTab()],
         registers=[RegisterTab()],
         pipeline=[PipelineTab()],
@@ -97,8 +97,8 @@ class TestLayout:
         assert "Terminal must be at least 48x12" in screen.text()
 
     def test_render_shows_status_registers_disassembly_and_xmem(self):
-        state = IpuState()
-        state.regfile.set_lr(0, 0x12)
+        state = ReferenceModel()
+        state.write_register("lr", 0x12, 0)
         view, screen, _ = make_view(state)
 
         view.render()
@@ -123,11 +123,11 @@ class TestLayout:
         )
 
     def test_register_columns_are_complete_and_separate(self):
-        state = IpuState()
-        state.regfile.set_lr(0, 0x12345678)
-        state.regfile.set_lr(8, 0x89ABCDEF)
-        state.regfile.set_cr(2, 0x10203040)
-        state.regfile.set_cr(8, 0x50607080)
+        state = ReferenceModel()
+        state.write_register("lr", 0x12345678, 0)
+        state.write_register("lr", 0x89ABCDEF, 8)
+        state.write_register("cr", 0x10203040, 2)
+        state.write_register("cr", 0x50607080, 8)
         view, screen, _ = make_view(state, screen=FakeScreen(columns=140))
 
         view.render()
@@ -141,11 +141,11 @@ class TestLayout:
         assert "C08 " in written
         assert "12345678" in written
         assert "89abcdef" in written
-        assert f"{state.regfile.get_cr(0):08x}" in written
-        assert state.regfile.get_cr(0) == 0
-        assert state.regfile.get_cr(1) == 1
-        assert f"{state.regfile.get_cr(2):08x}" in written
-        assert f"{state.regfile.get_cr(8):08x}" in written
+        assert f"{state.read_register('cr', 0):08x}" in written
+        assert state.read_register("cr", 0) == 0
+        assert state.read_register("cr", 1) == 1
+        assert f"{state.read_register('cr', 2):08x}" in written
+        assert f"{state.read_register('cr', 8):08x}" in written
 
     def test_register_columns_never_touch_each_other(self):
         view, screen, _ = make_view(screen=FakeScreen(columns=140))
@@ -341,7 +341,7 @@ class TestTitleFitting:
         text = screen.text()
         assert view.rects["disassembly"].width == (tui_layout.MIN_DISASSEMBLY_COLUMNS)
         assert "Instructions" in text
-        assert f"/{INST_MEM_SIZE} " not in text
+        assert f"/{INST_MEM_WORDS} " not in text
 
     def test_pane_shows_both_the_title_and_the_readout_when_they_fit(self):
         view, screen, _ = make_view()
@@ -350,20 +350,20 @@ class TestTitleFitting:
 
         text = screen.text()
         assert "Instructions" in text
-        assert f"/{INST_MEM_SIZE} " in text
+        assert f"/{INST_MEM_WORDS} " in text
 
 
 class TestSessionPersistence:
     def test_default_tab_is_one_full_active_row(self):
-        normal = new_debug_view_session(IpuState())
-        wide_state = new_state(fmt=ElementFormat.FP32)
+        normal = new_debug_view_session(ReferenceModel())
+        wide_state = new_model(fmt=ElementFormat.FP32)
         wide = new_debug_view_session(wide_state)
 
-        assert normal.xmem.tabs[0].request.count == xmem_row_size_bytes(IpuState())
-        assert wide.xmem.tabs[0].request.count == xmem_row_size_bytes(wide_state)
+        assert normal.xmem.tabs[0].request.count == row_size_bytes(ReferenceModel())
+        assert wide.xmem.tabs[0].request.count == row_size_bytes(wide_state)
 
     def test_the_session_passed_to_each_stop_persists(self, monkeypatch):
-        state = IpuState()
+        state = ReferenceModel()
         session = new_debug_view_session(state)
         seen = []
 
@@ -392,9 +392,9 @@ class TestSessionPersistence:
         assert session.xmem.tabs[0].scroll == 3
 
     def test_step_keeps_view_active_and_captures_baseline(self):
-        state = IpuState()
+        state = ReferenceModel()
         view, _, session = make_view(state)
-        state.regfile.set_lr(0, 9)
+        state.write_register("lr", 9, 0)
 
         result = view.handle_key(Key.F8)
 
@@ -403,7 +403,7 @@ class TestSessionPersistence:
         assert session.registers.tabs[0].baseline[("lr", 0)] == 9
 
     def test_comparison_baselines_are_stored_per_tab(self):
-        state = IpuState()
+        state = ReferenceModel()
         view, _, session = make_view(state)
         session.registers.tabs.append(RegisterTab("lr"))
         session.pipeline.tabs.append(PipelineTab("r1"))
@@ -414,7 +414,7 @@ class TestSessionPersistence:
         assert all(tab.baseline_data is not None for tab in session.pipeline.tabs)
 
     def test_new_tab_has_no_stale_comparison_baseline(self):
-        state = IpuState()
+        state = ReferenceModel()
         view, _, session = make_view(state)
         view.handle_key(Key.F8)
         session.focus = "registers"
@@ -459,7 +459,7 @@ class TestDedicatedControls:
         assert quit_view.handle_key("q") == DebugAction.QUIT
         assert not quit_session.active
         assert f10_view.handle_key(Key.F10) is None
-        assert f10_view.state.program_counter == 0
+        assert f10_view.model.status.pc == 0
         assert not f10_session.active
 
     @pytest.mark.parametrize("pane", PANE_FOCUS_ORDER)
@@ -507,9 +507,9 @@ class TestDedicatedControls:
 
 class TestXmemTabs:
     def test_f2_adds_valid_symbolic_xmem_tab(self):
-        state = IpuState()
-        state.regfile.set_cr(4, 2)
-        state.regfile.set_lr(0, 1)
+        state = ReferenceModel()
+        state.write_register("cr", 2, 4)
+        state.write_register("lr", 1, 0)
         view, _, session = make_view(state)
 
         view.handle_key(Key.F2)
@@ -523,7 +523,7 @@ class TestXmemTabs:
         resolved = DebugSession(state).read_xmem(tab.request)
         assert resolved.metadata["row"] == 3
 
-        state.regfile.set_lr(0, 2)
+        state.write_register("lr", 2, 0)
         resolved = DebugSession(state).read_xmem(tab.request)
         assert resolved.metadata["row"] == 4
 
@@ -617,9 +617,9 @@ class TestXmemTabs:
         )
 
     def test_cell16_selection_preserves_encoded_color_pair(self):
-        state = IpuState()
+        state = ReferenceModel()
         cell = 0 | (14 << 8) | (4 << 12)
-        state.xmem.write_address(0, struct.pack("<H", cell))
+        state.write_xmem(0, struct.pack("<H", cell))
         session = DebugViewSession.with_tabs(
             initialized=True,
             xmem=[XmemTab(XmemRequest("byte", "0", "0", 1, "cell16"))],
@@ -644,8 +644,8 @@ class TestXmemTabs:
         assert character_attrs == [encoded_color | selection_emphasis]
 
     def test_cell16_title_reports_colors_encoded_in_memory(self):
-        state = IpuState()
-        state.xmem.write_address(
+        state = ReferenceModel()
+        state.write_xmem(
             0,
             struct.pack("<HH", 0 | (14 << 8) | (4 << 12), 1 | (2 << 8)),
         )
@@ -678,11 +678,11 @@ class TestXmemTabs:
         assert len({style & COLOR_MASK for style in styles}) == 256
 
     def test_changed_register_and_xmem_value_are_highlighted(self):
-        state = IpuState()
+        state = ReferenceModel()
         view, screen, session = make_view(state)
         session.commit_baseline(state)
-        state.regfile.set_lr(0, 2)
-        state.xmem.write_address(0, b"\x01")
+        state.write_register("lr", 2, 0)
+        state.write_xmem(0, b"\x01")
 
         view.render()
 
@@ -702,7 +702,7 @@ class TestXmemTabs:
         ],
     )
     def test_all_xmem_formats_render(self, xmem_request):
-        state = IpuState()
+        state = ReferenceModel()
         session = DebugViewSession.with_tabs(initialized=True, xmem=[XmemTab(xmem_request)])
         view, screen, _ = make_view(state, session=session)
 
@@ -824,8 +824,8 @@ class TestPipelineRegisters:
         assert session.focus == pane
 
     def test_scalar_register_format_cycles_and_renders(self):
-        state = IpuState()
-        state.regfile.set_lr(0, 0xFFFFFFFF)
+        state = ReferenceModel()
+        state.write_register("lr", 0xFFFFFFFF, 0)
         view, screen, session = make_view(state)
         session.focus = "registers"
 
@@ -858,9 +858,9 @@ class TestPipelineRegisters:
         assert session.registers.tabs[1].fmt == "u32"
 
     def test_unsigned_register_formats_use_xmem_zero_padding(self):
-        state = IpuState()
-        state.regfile.set_lr(0, 1)
-        state.regfile.mutable("r")[:4] = struct.pack("<I", 1)
+        state = ReferenceModel()
+        state.write_register("lr", 1, 0)
+        state.write_register_bytes("r", 0, struct.pack("<I", 1))
         session = DebugViewSession(initialized=True)
         session.ensure_default_tab(state)
         session.registers.tabs[0].fmt = "u32"
@@ -883,8 +883,8 @@ class TestPipelineRegisters:
         assert "0000000001" in row_text(screen, view.rects["pipeline"].y + 2)
 
     def test_leading_zeros_of_a_wide_value_are_dimmed(self):
-        state = IpuState()
-        state.regfile.set_lr(1, 0x12)
+        state = ReferenceModel()
+        state.write_register("lr", 0x12, 1)
         view, screen, _ = make_view(state, screen=FakeScreen(columns=140))
 
         view.render()
@@ -919,8 +919,8 @@ class TestPipelineRegisters:
         assert session.xmem.tabs[0].request.fmt == "hex"
 
     def test_xmem_format_cycle_preserves_aligned_resolved_byte_range(self):
-        state = IpuState()
-        state.regfile.set_cr(3, 4)
+        state = ReferenceModel()
+        state.write_register("cr", 4, 3)
         session = DebugViewSession.with_tabs(
             initialized=True,
             xmem=[XmemTab(XmemRequest("byte", "cr3", "0", 2, "u32"))],
@@ -961,8 +961,8 @@ class TestPipelineRegisters:
         assert session.registers.tabs[0].cursor == grid_rows + 1
 
     def test_disassembly_focus_owns_keyboard_scrolling(self):
-        state = IpuState()
-        state.program_counter = 10
+        state = ReferenceModel()
+        state.write_pc(10)
         view, _, session = make_view(state)
         view.render()
         session.focus = "disassembly"
@@ -986,7 +986,7 @@ def cursor_payload(view, session, pane):
     """What the pane's cursor currently points at, in ``value_hits`` terms."""
     if pane == "disassembly":
         tab = session.disassembly_tab()
-        base = view.state.program_counter if tab.target is None else tab.target
+        base = view.model.status.pc if tab.target is None else tab.target
         return base + tab.cursor_offset
     if pane == "registers":
         return session.register_tab().cursor
@@ -1119,8 +1119,8 @@ class TestMousePlacesTheCursor:
         assert session.registers.tabs[0].cursor == index
 
     def test_clicking_an_instruction_moves_the_disassembly_cursor(self):
-        state = IpuState()
-        state.program_counter = 20
+        state = ReferenceModel()
+        state.write_pc(20)
         view, _, session = make_view(state)
         view.render()
         rect, pc = view.hits.values["disassembly"][-1]
@@ -1280,7 +1280,7 @@ class TestMouseAndTerminalFallbacks:
         assert session.pipeline.tabs[0].cursor > 0
 
     def test_run_debug_tui_uses_the_terminal_and_returns_action(self, monkeypatch):
-        state = IpuState()
+        state = ReferenceModel()
         monkeypatch.setattr(debug_tui, "run_in_terminal", lambda body: body(FakeScreen([Key.F5])))
 
         session = new_debug_view_session(state)
@@ -1290,7 +1290,7 @@ class TestMouseAndTerminalFallbacks:
     def test_curses_initialization_failure_is_logged_and_raised(
         self, monkeypatch, tmp_path, capsys
     ):
-        state = IpuState()
+        state = ReferenceModel()
 
         def in_terminal(body):
             raise OSError("no terminal")
@@ -1307,7 +1307,7 @@ class TestMouseAndTerminalFallbacks:
         assert str(log) in capsys.readouterr().err
 
     def test_a_pane_that_raises_is_logged_and_propagates(self, monkeypatch, tmp_path, capsys):
-        state = IpuState()
+        state = ReferenceModel()
 
         def broken_render(self, *args, **kwargs):
             raise RuntimeError("a bug in a pane")
@@ -1324,7 +1324,7 @@ class TestMouseAndTerminalFallbacks:
         assert str(log) in capsys.readouterr().err
 
     def test_an_unwritable_log_still_raises_the_original_error(self, monkeypatch, capsys):
-        state = IpuState()
+        state = ReferenceModel()
 
         def in_terminal(body):
             raise ValueError("the real failure")
@@ -1337,7 +1337,7 @@ class TestMouseAndTerminalFallbacks:
         assert "the real failure" in capsys.readouterr().err
 
     def test_wrapper_restores_terminal_when_view_raises(self, monkeypatch, tmp_path):
-        state = IpuState()
+        state = ReferenceModel()
         restored = False
 
         class BrokenScreen(FakeScreen):
@@ -1438,7 +1438,7 @@ class TestJumpKeys:
         view.render()
 
         view.handle_key(Key.END)
-        assert session.disassembly.tabs[0].cursor_offset == (INST_MEM_SIZE - 1)
+        assert session.disassembly.tabs[0].cursor_offset == (INST_MEM_WORDS - 1)
         view.handle_key(Key.HOME)
         assert session.disassembly.tabs[0].cursor_offset == 0
 
@@ -1866,8 +1866,8 @@ class TestDebuggerImprovements:
         assert view.hits.values
 
     def test_pipeline_bits_are_clipped_and_maximize_reveals_full_value(self):
-        state = IpuState()
-        state.regfile.mutable("r")[:4] = b"\x01\x00\x00\x80"
+        state = ReferenceModel()
+        state.write_register_bytes("r", 0, b"\x01\x00\x00\x80")
         view, screen, session = make_view(state)
         session.focus = "pipeline"
         session.pipeline.tabs[0].fmt = "bits"
@@ -1916,21 +1916,21 @@ class TestDebuggerImprovements:
         assert view.control.run_target == 1
 
     def test_scalar_edit_refreshes_symbolic_xmem_without_rereads_between_frames(self, monkeypatch):
-        state = IpuState()
-        state.xmem.write_address(0, b"\x11")
-        state.xmem.write_address(128, b"\x22")
+        state = ReferenceModel()
+        state.write_xmem(0, b"\x11")
+        state.write_xmem(128, b"\x22")
         view, _, session = make_view(state)
         request = XmemRequest("row", "0", "lr0", 1, "hex")
         session.xmem.tabs = [XmemTab(request)]
         session.focus = "registers"
         reads = []
-        original = state.xmem.snapshot_bytes
+        original = state.read_xmem
 
         def read(address, count):
             reads.append((address, count))
             return original(address, count)
 
-        monkeypatch.setattr(state.xmem, "snapshot_bytes", read)
+        monkeypatch.setattr(state, "read_xmem", read)
         for _ in range(3):
             view.render()
         assert reads == [(0, 1)]
@@ -1945,9 +1945,9 @@ class TestDebuggerImprovements:
         assert resolved.data == b"\x22"
 
     def test_cr_edit_moves_the_session_generation_and_refreshes_xmem(self):
-        state = IpuState()
-        state.xmem.write_address(0, b"\x11")
-        state.xmem.write_address(128, b"\x22")
+        state = ReferenceModel()
+        state.write_xmem(0, b"\x11")
+        state.write_xmem(128, b"\x22")
         view, _, session = make_view(state)
         request = XmemRequest("row", "0", "cr2", 1, "hex")
         session.xmem.tabs = [XmemTab(request)]
@@ -1979,7 +1979,7 @@ class TestDebuggerImprovements:
         view.handle_key(Key.ENTER)
         assert "read-only" in session.message
         assert view.prompt.mode == "scalar"
-        assert view.state.regfile.get_cr(index) == index
+        assert view.model.read_register("cr", index) == index
         for key in (
             Key.F5,
             Key.F6,
@@ -2002,17 +2002,17 @@ class TestDebuggerImprovements:
         view.handle_key("e")
         view.prompt.text = "-1"
         view.handle_key(Key.ENTER)
-        assert view.state.regfile.get_cr(2) == LR_CR_SCALAR_VALUE_MASK
+        assert view.model.read_register("cr", 2) == LR_CR_SCALAR_VALUE_MASK
         view.handle_key("e")
         view.prompt.text = "0"
         view.handle_key(Key.ESCAPE)
-        assert view.state.regfile.get_cr(2) == LR_CR_SCALAR_VALUE_MASK
+        assert view.model.read_register("cr", 2) == LR_CR_SCALAR_VALUE_MASK
 
     def test_f6_is_unbound_and_cannot_leave_the_tui(self):
         screen = FakeScreen([Key.F6, Key.F8])
         view, _, session = make_view(screen=screen)
         assert view.run() == DebugAction.STEP
-        assert view.state.program_counter == 0
+        assert view.model.status.pc == 0
         assert session.active
         assert not screen.keys
 
@@ -2146,7 +2146,7 @@ class TestResponsiveMouseUI:
         mouse(view, track.y, track.x, press=True)
         assert view.pointer.scroll_drag == "disassembly"
         mouse(view, track.y + track.height - 1, track.x, motion=True)
-        assert session.disassembly_tab().cursor_offset == INST_MEM_SIZE - 1
+        assert session.disassembly_tab().cursor_offset == INST_MEM_WORDS - 1
         mouse(view, track.y + track.height - 1, track.x, release=True)
         assert view.pointer.scroll_drag is None
 
@@ -2282,13 +2282,13 @@ class TestMouseUsability:
 class TestPipelineStageView:
     @staticmethod
     def program(source):
-        return make_state(source)
+        return make_model(source)
 
     def test_stage_decoding_includes_each_metadata_slot(self):
         from ipu_debug.pipeline import SLOT_LABELS, stage_operations
 
         state = self.program("SET lr2 cr1;;")
-        slots = dict(stage_operations(state.inst_mem[0]))
+        slots = dict(stage_operations(instruction_at(state, 0)))
         assert tuple(slots) == SLOT_LABELS
         assert slots["LR0"].startswith("SET ")
         assert slots["MULT"].startswith("NOP")
@@ -2297,37 +2297,32 @@ class TestPipelineStageView:
         assert all(op == "NOP" for _, op in stage_operations(None))
 
     def test_trace_tracks_actual_branch_pc_and_does_not_record_stops(self):
-        from ipu_emu.emulator import run_with_debug
-
         state = self.program("B +3;; NOP;; NOP;; SET lr2 cr1;; HALT;;")
         control = DebugControl()
         stops = []
 
-        def paused(state, cycle):
-            stops.append((state.program_counter, cycle, control.last_completed_pc))
+        def paused(stopped, cycle):
+            stops.append((stopped.status.pc, cycle, control.last_completed_pc))
             return DebugAction.STEP if len(stops) < 3 else DebugAction.QUIT
 
-        assert run_with_debug(state, paused, break_on_entry=True, control=control) == 2
+        assert state.debug_run(paused, break_on_entry=True, control=control).cycles == 2
         assert stops == [(0, 0, None), (3, 1, 0), (4, 2, 3)]
-        assert control.last_completed_instruction == state.inst_mem[3]
-        assert control.last_completed_instruction is not state.inst_mem[3]
+        assert control.last_completed_instruction == instruction_at(state, 3)
 
     def test_trace_follows_pc_edits_and_resets_for_a_new_run(self):
-        from ipu_emu.emulator import run_with_debug
-
         state = self.program("NOP;; NOP;; SET lr2 cr1;; HALT;;")
         control = DebugControl()
 
-        def paused(state, cycle):
+        def paused(stopped, cycle):
             if cycle == 0:
-                state.program_counter = 2
+                stopped.write_pc(2)
                 return DebugAction.STEP
             assert control.last_completed_pc == 2
             return DebugAction.QUIT
 
-        run_with_debug(state, paused, break_on_entry=True, control=control)
-        run_with_debug(
-            state, lambda state, cycle: DebugAction.QUIT, break_on_entry=True, control=control
+        state.debug_run(paused, break_on_entry=True, control=control)
+        state.debug_run(
+            lambda stopped, cycle: DebugAction.QUIT, break_on_entry=True, control=control
         )
         assert control.last_completed_pc is None
 
@@ -2384,7 +2379,7 @@ class TestPipelineStageView:
         from ipu_debug.pipeline import stage_operations
 
         state = self.program("SET lr2 cr1; ADD lr3 lr2 cr1;;")
-        slots = dict(stage_operations(state.inst_mem[0]))
+        slots = dict(stage_operations(instruction_at(state, 0)))
         assert slots["LR0"] == "SET lr2 cr1"
         assert slots["LR1"] == "ADD lr3 lr2 cr1"
         assert slots["MULT"] == "NOP"
@@ -2396,27 +2391,27 @@ class TestPipelineStageView:
             "SET lr2 cr1; ADD lr3 lr2 cr1; "
             "MULT.RC.VV lr0 r1 0 lr0 cr15.l cr14.l; AGG.MAX.FIRST lr0 cr15.l;; NOP;;"
         )
-        occupied = dict(pipeline_occupancy(state.inst_mem[0]))
+        occupied = dict(pipeline_occupancy(instruction_at(state, 0)))
         assert [slot for slot, _ in occupied["CTRL"]] == ["LR0", "LR1"]
         assert occupied["MULT"][0][1].startswith("MULT.RC.VV ")
         assert occupied["ACC"][0][1].startswith("AGG.MAX.FIRST ")
         assert occupied["AAQ"] == []
         assert occupied["AAQ_EXACT"] == []
         assert "STORE" not in occupied  # the AaQ stage stores its own row (ADR 0007)
-        assert all(not commands for _, commands in pipeline_occupancy(state.inst_mem[1]))
+        assert all(not commands for _, commands in pipeline_occupancy(instruction_at(state, 1)))
 
     def test_stage_occupancy_follows_branch_destination(self):
         from ipu_debug.pipeline import pipeline_occupancy
-        from ipu_emu.emulator import run_with_debug
 
         state = self.program("B +2;; SET lr2 cr1;; ADD lr3 lr2 cr1;;")
         observed = []
 
-        def paused(state, cycle):
-            observed.append(dict(pipeline_occupancy(state.inst_mem[state.program_counter]))["CTRL"])
+        def paused(stopped, cycle):
+            word = instruction_at(stopped, stopped.status.pc)
+            observed.append(dict(pipeline_occupancy(word))["CTRL"])
             return DebugAction.STEP if cycle == 0 else DebugAction.QUIT
 
-        run_with_debug(state, paused, break_on_entry=True)
+        state.debug_run(paused, break_on_entry=True)
         assert observed[0] == [("COND", "BEQ cr0 cr0 2")]
         assert observed[1] == [("LR0", "ADD lr3 lr2 cr1")]
 
@@ -2466,9 +2461,9 @@ class TestPaneOrder:
 
 class TestMemoryValueEditing:
     def test_xmem_edit_resolves_symbolic_address_and_invalidates_cached_views(self):
-        state = IpuState()
-        state.regfile.set_lr(2, 16)
-        state.xmem.write_address(16, b"\x55" * 16)
+        state = ReferenceModel()
+        state.write_register("lr", 16, 2)
+        state.write_xmem(16, b"\x55" * 16)
         view, _, session = make_view(state)
         session.focus = "xmem"
         session.xmem.tabs[0] = XmemTab(XmemRequest("byte", "lr2", "0", 16, "f32"))
@@ -2480,9 +2475,7 @@ class TestMemoryValueEditing:
         assert view.prompt.mode == "value"
         view.prompt.text = "1.25"
         view.handle_key(Key.ENTER)
-        assert (
-            state.xmem.read_address(16, 16) == b"\x55" * 4 + struct.pack("<f", 1.25) + b"\x55" * 8
-        )
+        assert state.read_xmem(16, 16) == b"\x55" * 4 + struct.pack("<f", 1.25) + b"\x55" * 8
         assert view.debug.generation > generation
         resolved, error = view.panes["xmem"].resolve(view.debug, tab.request)
         assert error is None
@@ -2490,7 +2483,7 @@ class TestMemoryValueEditing:
 
     @pytest.mark.parametrize("pane", ["pipeline", "xmem"])
     def test_double_click_invalid_input_and_cancel_leave_bytes_unchanged(self, pane):
-        state = IpuState()
+        state = ReferenceModel()
         view, _, session = make_view(state)
         session.focus = pane
         view.render()
@@ -2503,8 +2496,8 @@ class TestMemoryValueEditing:
         assert view.prompt.mode == "value" and session.message_is_error
         view.handle_key(Key.ESCAPE)
         assert view.prompt.mode is None
-        assert state.regfile.view("r") == bytearray(256)
-        assert state.xmem.read_address(0, 16) == bytes(16)
+        assert state.read_register("r", 0) + state.read_register("r", 1) == bytes(256)
+        assert state.read_xmem(0, 16) == bytes(16)
 
 
 class TestPopupEscape:
@@ -2596,7 +2589,7 @@ class TestHelpScrollbar:
 class TestDefaultWorkspace:
     @pytest.mark.parametrize("mode", [ElementFormat.NX8, ElementFormat.FP32])
     def test_fresh_tabs_cover_all_registers_and_use_storage_formats(self, mode):
-        state = new_state(fmt=mode)
+        state = new_model(fmt=mode)
         session = DebugViewSession()
         view, _, _ = make_view(state, session=session)
         assert [tab.register_key for tab in session.pipeline.tabs] == [

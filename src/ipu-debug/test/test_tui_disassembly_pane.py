@@ -8,7 +8,7 @@ returns.
 from __future__ import annotations
 
 import pytest
-from emu_support import make_state
+from emu_support import make_model
 
 import ipu_debug.tui.panes.disassembly as disassembly_module
 from ipu_debug.control import DebugControl
@@ -24,8 +24,8 @@ from ipu_debug.tui.panes.disassembly import (
     DisassemblyTabs,
     active_operations,
 )
-from ipu_emu.emulator import DebugAction
-from ipu_emu.ipu_state import INST_MEM_SIZE, IpuState
+from ipu_emu.reference import DebugAction, ReferenceModel
+from ipu_isa.geometry import INST_MEM_WORDS
 
 # Wide enough for the slot column and aligned mnemonics.
 WIDE = Rect(1, 40, 14, 100)
@@ -43,11 +43,11 @@ FOUR_SLOTS = (
 def make(
     source: str | None = None, *tabs: DisassemblyTab
 ) -> tuple[DisassemblyPane, DebugSession, DisassemblyTabs]:
-    state = make_state(source) if source else IpuState()
+    model = make_model(source) if source else ReferenceModel()
     pane = DisassemblyPane(Theme(COLORS, UNICODE_GLYPHS), cycle=17)
     return (
         pane,
-        DebugSession(state, DebugControl()),
+        DebugSession(model, DebugControl()),
         DisassemblyTabs(list(tabs or [DisassemblyTab()])),
     )
 
@@ -202,13 +202,13 @@ class TestCursorAndReadout:
 
         assert [pc for _, pc in drawing.hits[:3]] == [0, 0, 1]
         first, shown, total = drawing.scroll
-        assert (first, total) == (0, INST_MEM_SIZE)
-        assert rows(drawing)[WIDE.y].endswith(f" 0000-{shown - 1:04d}/{INST_MEM_SIZE}")
+        assert (first, total) == (0, INST_MEM_WORDS)
+        assert rows(drawing)[WIDE.y].endswith(f" 0000-{shown - 1:04d}/{INST_MEM_WORDS}")
         assert "2 Instructions" in rows(drawing)[WIDE.y]
 
     def test_arrows_page_and_jump_move_the_cursor_within_memory(self):
         pane, session, tabs = make()
-        session.state.program_counter = 10
+        session.model.write_pc(10)
 
         pane.handle(Command.MOVE_DOWN, session, tabs, WIDE)
         assert tabs[0].cursor_offset == 1
@@ -217,9 +217,9 @@ class TestCursorAndReadout:
         pane.handle(Command.PAGE_DOWN, session, tabs, WIDE)
         assert tabs[0].cursor_offset == 1 + WIDE.height - 4
         pane.handle(Command.JUMP_LAST, session, tabs, WIDE)
-        assert tabs[0].cursor_offset == INST_MEM_SIZE - 1 - 10
+        assert tabs[0].cursor_offset == INST_MEM_WORDS - 1 - 10
         pane.handle(Command.MOVE_DOWN, session, tabs, WIDE)
-        assert tabs[0].cursor_offset == INST_MEM_SIZE - 1 - 10
+        assert tabs[0].cursor_offset == INST_MEM_WORDS - 1 - 10
         pane.handle(Command.JUMP_FIRST, session, tabs, WIDE)
         assert tabs[0].cursor_offset == -10
 
@@ -271,7 +271,7 @@ class TestBreakpointsAndRunToCursor:
 class TestStageView:
     def test_stages_group_the_current_commands_by_physical_stage(self):
         pane, session, tabs = make("SET lr2 cr1;; ADD lr3 lr2 cr1;;", DisassemblyTab(fmt="stages"))
-        session.state.program_counter = 1
+        session.model.write_pc(1)
 
         text = "\n".join(rows(pane.render(session, tabs, WIDE)).values())
 
@@ -329,7 +329,7 @@ class TestEditors:
     @pytest.mark.parametrize(
         ("text", "error"),
         [
-            (str(INST_MEM_SIZE), f"PC must be between 0 and {INST_MEM_SIZE - 1}"),
+            (str(INST_MEM_WORDS), f"PC must be between 0 and {INST_MEM_WORDS - 1}"),
             ("next", "expected 'current' or a numeric PC"),
         ],
     )
@@ -350,7 +350,7 @@ class TestEditors:
         assert reply is not None and reply.editor is not None
         assert reply.editor.register == "pc" and reply.editor.title == "Edit PC value"
 
-        refused = reply.editor.submit(str(INST_MEM_SIZE))
+        refused = reply.editor.submit(str(INST_MEM_WORDS))
         assert refused.error and "PC must be between" in (refused.message or "")
         assert reply.editor.submit("0x3").message == "Set PC = 0x3"
-        assert session.state.program_counter == 3
+        assert session.pc == 3

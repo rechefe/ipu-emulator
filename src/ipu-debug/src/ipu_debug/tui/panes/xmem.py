@@ -31,14 +31,14 @@ from ipu_debug.session import (
     XmemRequest,
     XmemWindow,
 )
+from ipu_debug.stores import row_size_bytes
 from ipu_debug.tui.draw import SCROLLBAR_COLUMNS, Canvas, Palette, Theme
 from ipu_debug.tui.editor import EditedValue, TabTarget, tab_editor, value_editor
 from ipu_debug.tui.keymap import Command, PaneId
 from ipu_debug.tui.pane import PaneDrawing, Rect, Reply
 from ipu_debug.tui.screen import overlay_style
 from ipu_debug.tui.tabs import TabSet
-from ipu_emu.ipu import xmem_row_size_bytes
-from ipu_emu.ipu_state import IpuState
+from ipu_emu.reference import ReferenceModel
 from ipu_isa.formats import ElementFormat
 
 # The pane's first row is a border, its second the tab bar, its last a border.
@@ -91,10 +91,10 @@ def window_key(window: XmemWindow) -> WindowKey:
 _NUMERIC_FORMAT = {ElementFormat.FP32: "f32"}
 
 
-def default_tabs(state: IpuState) -> list[XmemTab]:
+def default_tabs(model: ReferenceModel) -> list[XmemTab]:
     """The first stop's tabs: row 0 in hex and in the mode's numeric format."""
-    numeric = _NUMERIC_FORMAT.get(state.fmt, "int8")
-    row_bytes = xmem_row_size_bytes(state)
+    numeric = _NUMERIC_FORMAT.get(model.element_format(), "int8")
+    row_bytes = row_size_bytes(model)
     return [XmemTab(XmemRequest("row", "0", "0", row_bytes, fmt)) for fmt in ("hex", numeric)]
 
 
@@ -509,7 +509,7 @@ class XmemPane:
         if command is Command.EDIT_TAB and tab is not None:
             mode, text = "edit", tab.request.command()[len("xmem ") :]
         else:
-            mode, text = "add", f"row 0 0 {xmem_row_size_bytes(session.state)} hex"
+            mode, text = "add", f"row 0 0 {session.row_size} hex"
 
         def parse(command: str, existing: Any) -> tuple[XmemTab | None, str | None]:
             del existing  # A new request replaces the old one whole.

@@ -22,7 +22,7 @@ from typing import Any, Protocol
 from ipu_debug.session import DebugSession
 from ipu_debug.tui.keymap import Command, PaneId
 from ipu_debug.tui.tabs import TabSet
-from ipu_emu.emulator import DebugAction
+from ipu_emu.reference import DebugAction
 
 
 @dataclass(frozen=True)

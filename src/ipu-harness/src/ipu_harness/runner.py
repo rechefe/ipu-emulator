@@ -24,16 +24,21 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import MappingProxyType
-from typing import TYPE_CHECKING
 
 import numpy as np
 
 from ipu_as.session import AssemblyResult
-from ipu_emu.errors import ConfigurationError
-from ipu_emu.ipu_state import DEFAULT_CYCLE_LIMIT
-from ipu_emu.reference import ReferenceModel, RunState, Stats
+from ipu_emu.reference import (
+    DEFAULT_CYCLE_LIMIT,
+    EMULATOR_VERSION,
+    AliasProfile,
+    ConfigurationError,
+    ReferenceModel,
+    RunState,
+    Stats,
+    TraceWriter,
+)
 from ipu_emu.reference import RunResult as ModelRun
-from ipu_emu.trace import EMULATOR_VERSION, TraceWriter
 from ipu_harness._codec import Array
 from ipu_harness.abi import RegisterWrite, apply, check_cr_reads, register_writes
 from ipu_harness.assembly import AssemblyCache, assemble
@@ -54,9 +59,6 @@ from ipu_harness.variants import Variant, as_variant
 from ipu_isa.codec.word import word_bytes
 from ipu_isa.faults import FaultId
 from ipu_isa.trace_schema import SCHEMA_VERSION, isa_digest
-
-if TYPE_CHECKING:
-    from ipu_emu.alias_profile import AliasProfile
 
 __all__ = [
     "Executor",

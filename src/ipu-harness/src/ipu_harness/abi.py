@@ -40,11 +40,9 @@ from dataclasses import dataclass
 from types import MappingProxyType
 
 from ipu_as.session import AssemblySession
-from ipu_emu.errors import ConfigurationError
 
-# The emulator's default DS convention (CR15.L, CLAUDE.md).
-from ipu_emu.ipu_config import DEFAULT_DS_CR
-from ipu_emu.reference import ReferenceModel
+# DEFAULT_DS_CR: the emulator's default DS convention (CR15.L, CLAUDE.md).
+from ipu_emu.reference import DEFAULT_DS_CR, ConfigurationError, ReferenceModel
 from ipu_harness._codec import scalar_word
 from ipu_harness.expressions import (
     CASE_QF_NAME,

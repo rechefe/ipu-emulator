@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from ipu_emu.errors import ConfigurationError
+from ipu_emu.reference import ConfigurationError
 from ipu_harness.expressions import ExpressionError
 from ipu_harness.manifest import KernelManifest, ManifestError, load_manifest
 from ipu_harness.registry import Registry, UnsupportedLayer, default_registry, kernel_tree

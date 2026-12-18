@@ -15,10 +15,7 @@ import numpy as np
 import pytest
 from scale_kernel import write_scale
 
-from ipu_emu.emulator import DebugAction
-from ipu_emu.errors import ConfigurationError
-from ipu_emu.reference import ReferenceModel
-from ipu_emu.run_control import RunControl
+from ipu_emu.reference import ConfigurationError, DebugAction, ReferenceModel, RunControl
 from ipu_harness import cli
 from ipu_harness.cases import expand
 from ipu_harness.debug import DebugHook, DebugLaunch
@@ -82,7 +79,7 @@ def _spy(monkeypatch):
 def _callback(action):
     stops = []
 
-    def callback(state, cycle):
+    def callback(model, cycle):
         stops.append(cycle)
         return action
 
@@ -144,7 +141,7 @@ def test_a_profiled_run_equals_a_plain_one(scale, fmt):
     case = _default(scale)
     plain = run_kernel(scale, case, fmt)
     profiled = run_kernel(scale, case, fmt, RunOptions(alias_profile=True))
-    assert profiled.cycles == plain.cycles == profiled.alias_profile.cycles
+    assert profiled.cycles == plain.cycles == profiled.alias_profile.to_dict()["totals"]["cycles"]
     assert profiled.raw_outputs == plain.raw_outputs
     np.testing.assert_array_equal(profiled.outputs["y"], plain.outputs["y"])
 

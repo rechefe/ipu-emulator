@@ -1,8 +1,9 @@
 """The debugger core the TUI sits on: parse, resolve, read, mutate, disassemble.
 
 ``DebugSession`` has no curses and no stream writes. It turns user
-text into requests, reads registers and XMEM windows from an ``IpuState`` and
-disassembles instruction memory, returning values. It is also the only place a
+text into requests, reads registers and XMEM windows from a model (the
+reference-model API, ``ipu_emu.reference``, the only part of the emulator the
+debugger uses) and disassembles instruction memory, returning values. It is also the only place a
 debugger changes anything: register and memory writes, the PC, breakpoints and
 run-until all go through its methods, each of which bumps ``generation`` so
 views can tell their cached reads are stale. Every user-facing failure
@@ -14,20 +15,21 @@ helpers of ``ipu_debug.format``.
 from __future__ import annotations
 
 import struct
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
+from typing import Any
 
 from ipu_debug.control import DebugControl, validate_pc
 from ipu_debug.errors import DebugError
-from ipu_debug.stores import AaqRow, last_aaq_row, track_aaq_stores
-from ipu_emu.errors import EmulatorError
-from ipu_emu.geometry import table_row, table_row_check
-from ipu_emu.ipu import addressable_rows, xmem_row_size_bytes
-from ipu_emu.ipu_state import INST_MEM_SIZE, IpuState
-from ipu_emu.xmem import METADATA_UNIT_BYTES, XMEM_SIZE_BYTES
+from ipu_debug.stores import AaqRow, last_aaq_row, row_size_bytes, track_aaq_stores
+from ipu_emu.reference import ConfigurationError, ReferenceModel, xmem_rows
 from ipu_isa.codec.disasm import disassemble_fields
+from ipu_isa.codec.word import DecodedWord
+from ipu_isa.constants import CR_READ_ONLY_INITIAL_VALUES, LR_CR_SCALAR_VALUE_MASK
+from ipu_isa.formats import ElementFormat
+from ipu_isa.geometry import INST_MEM_WORDS, XMEM_BYTES
 from ipu_isa.registers import create_regfile_schema
-from ipu_isa.types import RegDescriptor, RegDtype
+from ipu_isa.types import RegDescriptor, RegDtype, RegKind
 
 __all__ = [
     "REGFILE_SCHEMA",
@@ -42,6 +44,7 @@ __all__ = [
     "XmemRequest",
     "XmemWindow",
     "disassemble_at",
+    "instruction_at",
     "is_scalar",
     "parse_int",
     "parse_xmem_count",
@@ -53,6 +56,7 @@ __all__ = [
 ]
 
 REGFILE_SCHEMA: list[RegDescriptor] = create_regfile_schema()
+_DESCRIPTORS = {desc.name: desc for desc in REGFILE_SCHEMA}
 
 XMEM_FORMAT_ITEM_SIZE_BYTES = {
     "hex": 1,
@@ -239,7 +243,7 @@ def parse_xmem_request(text: str) -> XmemRequest:
     return XmemRequest(mode, base_token, offset_token, parse_xmem_count(count_token), fmt)
 
 
-def xmem_range_error(byte_address: int, byte_count: int, limit: int = XMEM_SIZE_BYTES) -> None:
+def xmem_range_error(byte_address: int, byte_count: int, limit: int = XMEM_BYTES) -> None:
     """Raise when ``[byte_address, byte_address + byte_count)`` leaves ``[0, limit)``."""
     if byte_count < 1:
         raise DebugError("XMEM read size must be positive")
@@ -256,7 +260,21 @@ def xmem_range_error(byte_address: int, byte_count: int, limit: int = XMEM_SIZE_
 # ---------------------------------------------------------------------------
 
 
-def _resolve_address_term(state: IpuState, token: str) -> int:
+def _descriptor(name: str) -> RegDescriptor:
+    """The descriptor of register *name*, or of the register it is a debug alias of."""
+    found = _DESCRIPTORS.get(name)
+    if found is not None:
+        return found
+    return next(desc for desc in REGFILE_SCHEMA if name in desc.debug_aliases)
+
+
+def _read_scalar(model: ReferenceModel, name: str, index: int) -> int:
+    value = model.read_register(name, index)
+    assert isinstance(value, int)  # LR and CR read as ints
+    return value
+
+
+def _resolve_address_term(model: ReferenceModel, token: str) -> int:
     """Resolve an XMEM address term from an immediate or indexed LR/CR."""
     try:
         return parse_int(token)
@@ -277,37 +295,37 @@ def _resolve_address_term(state: IpuState, token: str) -> int:
         desc = None
     if desc is None or desc.name != prefix:
         raise DebugError(f"Unknown address register: {token}")
-    return state.regfile.get_scalar(desc.name, index)
+    return _read_scalar(model, desc.name, index)
 
 
-def _table_address(state: IpuState, mode: str, table: int, offset: int) -> int:
+def _table_address(model: ReferenceModel, mode: str, table: int, offset: int) -> int:
     """The row (row mode) or byte (byte mode) that a table ID and an offset name.
 
-    A table set is bound, so the CR holds a table ID, not a row. The emulator's
-    rule decides (:func:`ipu_emu.geometry.table_row_check`): an unbound ID, or
-    an offset outside the table, is refused as the emulator faults it F-6. In
-    byte mode the offset is in bytes and the table starts at its first row's
-    first byte.
+    A table set is bound, so the CR holds a table ID, not a row. The model's
+    rule decides (``ReferenceModel.table_row``): an unbound ID, or an offset
+    outside the table, is refused as the model faults it F-6. In byte mode the
+    offset is in bytes and the table starts at its first row's first byte.
     """
-    unit = xmem_row_size_bytes(state) if mode == "byte" else 1
-    fault = table_row_check(state, table, offset // unit)
-    if fault is not None:
-        raise DebugError(fault[1])
-    return table_row(state, table, 0) * unit + offset
+    unit = row_size_bytes(model) if mode == "byte" else 1
+    try:
+        model.table_row(table, offset // unit)
+        return model.table_row(table, 0) * unit + offset
+    except ConfigurationError as error:
+        raise DebugError(str(error)) from None
 
 
 def resolve_xmem_address(
-    state: IpuState, mode: str, base_token: str, offset_token: str
+    model: ReferenceModel, mode: str, base_token: str, offset_token: str
 ) -> tuple[int, dict[str, int | str]]:
     """Resolve row/byte operands to a physical XMEM byte address and metadata."""
     mode = mode.lower()
     if mode not in ("row", "byte"):
         raise DebugError("XMEM address mode must be 'row' or 'byte'")
 
-    base = _resolve_address_term(state, base_token)
-    offset = _resolve_address_term(state, offset_token)
-    if state.table_map is not None and base_token.lower().startswith("cr"):
-        effective = _table_address(state, mode, base, offset)
+    base = _resolve_address_term(model, base_token)
+    offset = _resolve_address_term(model, offset_token)
+    if model.tables() is not None and base_token.lower().startswith("cr"):
+        effective = _table_address(model, mode, base, offset)
     else:
         effective = base + offset
     if effective < 0:
@@ -315,8 +333,8 @@ def resolve_xmem_address(
 
     metadata: dict[str, int | str] = {"address_mode": mode}
     if mode == "row":
-        row_size = xmem_row_size_bytes(state)
-        rows = addressable_rows(state)
+        row_size = row_size_bytes(model)
+        rows = xmem_rows(model.element_format())
         if effective >= rows:
             raise DebugError(f"XMEM row {effective} out of range [0, {rows - 1}]")
         byte_address = effective * row_size
@@ -324,28 +342,35 @@ def resolve_xmem_address(
             {"row": effective, "row_size_bytes": row_size, "byte_address": byte_address}
         )
     else:
-        if effective >= XMEM_SIZE_BYTES:
-            raise DebugError(
-                f"XMEM byte address {effective} out of range [0, {XMEM_SIZE_BYTES - 1}]"
-            )
+        if effective >= XMEM_BYTES:
+            raise DebugError(f"XMEM byte address {effective} out of range [0, {XMEM_BYTES - 1}]")
         byte_address = effective
         metadata["byte_address"] = byte_address
     return byte_address, metadata
 
 
-def xmem_address_limit(state: IpuState, mode: str) -> int:
+def xmem_address_limit(model: ReferenceModel, mode: str) -> int:
     """Return the accessible byte count for an XMEM addressing mode."""
     if mode == "row":
-        return addressable_rows(state) * xmem_row_size_bytes(state)
-    return XMEM_SIZE_BYTES
+        return xmem_rows(model.element_format()) * row_size_bytes(model)
+    return XMEM_BYTES
 
 
-def disassemble_at(state: IpuState, pc: int) -> str:
+def instruction_at(model: ReferenceModel, pc: int) -> DecodedWord | None:
+    """The decoded IMEM word at *pc*, or ``None`` for an empty entry or a PC
+    outside IMEM."""
+    if not 0 <= pc < INST_MEM_WORDS:
+        return None
+    word = model.read_imem(pc)
+    return None if word is None else DecodedWord.from_word(word)
+
+
+def disassemble_at(model: ReferenceModel, pc: int) -> str:
     """Disassemble the instruction at *pc* as ``PC <pc>: <text>``."""
-    if pc < 0 or pc >= INST_MEM_SIZE:
+    if pc < 0 or pc >= INST_MEM_WORDS:
         return "PC out of bounds"
 
-    inst = state.inst_mem[pc]
+    inst = instruction_at(model, pc)
     if inst is None:
         return f"PC {pc}: <nop>"
 
@@ -358,7 +383,7 @@ def disassemble_at(state: IpuState, pc: int) -> str:
 
 
 class DebugSession:
-    """Parse, resolve, read, mutate and disassemble for one stopped ``IpuState``.
+    """Parse, resolve, read, mutate and disassemble for one stopped model.
 
     ``generation`` starts at 0 and goes up by one on every successful
     mutation. A view that caches what it read keys the cache by it.
@@ -366,16 +391,37 @@ class DebugSession:
 
     def __init__(
         self,
-        state: IpuState,
+        model: ReferenceModel,
         control: DebugControl | None = None,
         *,
         kernel_name: str | None = None,
     ) -> None:
-        self.state = state
+        self.model = model
         self.control = control if control is not None else DebugControl()
         self.kernel_name = kernel_name
         self.generation = 0
-        track_aaq_stores(state)
+        track_aaq_stores(model)
+
+    # -- the stopped model ---------------------------------------------------
+
+    @property
+    def pc(self) -> int:
+        """The PC the model stopped at."""
+        return self.model.status.pc
+
+    @property
+    def element_format(self) -> ElementFormat:
+        """The element format the model runs in."""
+        return self.model.element_format()
+
+    @property
+    def row_size(self) -> int:
+        """Bytes of one XMEM row in the model's element format."""
+        return row_size_bytes(self.model)
+
+    def instruction(self, pc: int) -> DecodedWord | None:
+        """The decoded word at *pc*; ``None`` for an empty entry or outside IMEM."""
+        return instruction_at(self.model, pc)
 
     # -- parsing ------------------------------------------------------------
 
@@ -417,31 +463,32 @@ class DebugSession:
         instruction memory or a read-only CR.
         """
         if name == "pc":
-            self.state.program_counter = validate_pc(value)
-            self._changed()
+            self._write(self.model.write_pc, validate_pc(value))
             return RegisterView("pc", 0, RegDtype.UINT32, value, 4)
         desc, index = resolve_register(name)
         if not is_scalar(desc):
             raise DebugError(f"Cannot set byte-array register '{name}' with a scalar value")
-        try:
-            self.state.regfile.set_scalar(desc.name, index, value)
-        except EmulatorError as error:
-            raise DebugError(str(error)) from None
-        self._changed()
+        if desc.kind == RegKind.CR and index in CR_READ_ONLY_INITIAL_VALUES:
+            raise DebugError(f"CR{index} is read-only")
+        self._write(self.model.write_register, desc.name, value & LR_CR_SCALAR_VALUE_MASK, index)
         return self.register(desc.name, index)
 
     def write_register_bytes(self, name: str, offset: int, data: bytes) -> None:
         """Overwrite bytes ``[offset, offset + len(data))`` of register *name*."""
-        if offset < 0 or offset + len(data) > len(self.state.regfile.view(name)):
+        desc = _descriptor(name)
+        if offset < 0 or offset + len(data) > desc.count * desc.size_bytes:
             raise DebugError("Selected value is out of range")
-        self.state.regfile.mutable(name, offset, len(data))[:] = data
-        self._changed()
+        self._write(self.model.write_register_bytes, desc.name, offset, data)
 
     def write_xmem(self, byte_address: int, data: bytes) -> None:
         """Overwrite XMEM bytes starting at *byte_address*."""
+        self._write(self.model.write_xmem, byte_address, data)
+
+    def _write(self, write: Callable[..., None], *args: Any) -> None:
+        """One write to the model; the model's refusal is the user's error."""
         try:
-            self.state.xmem.write_address(byte_address, data)
-        except (EmulatorError, ValueError) as error:
+            write(*args)
+        except ConfigurationError as error:
             raise DebugError(str(error)) from None
         self._changed()
 
@@ -469,27 +516,22 @@ class DebugSession:
 
         False means the state is already at *pc*, so nothing is armed.
         """
-        resume = self.control.run_until(validate_pc(pc), self.state.program_counter)
+        resume = self.control.run_until(validate_pc(pc), self.pc)
         self._changed()
         return resume
 
     def halt(self) -> None:
         """Move the PC past instruction memory so the run ends (QUIT)."""
-        self.state.program_counter = INST_MEM_SIZE
-        self._changed()
+        self._write(self.model.write_pc, INST_MEM_WORDS)
 
     # -- reads --------------------------------------------------------------
 
     def register(self, name: str, index: int = 0) -> RegisterView:
         """Read element *index* of the register file entry *name*."""
-        desc = self.state.regfile.descriptor(name)
+        desc = _descriptor(name)
         if not 0 <= index < desc.count:
             raise DebugError(f"{name} index {index} out of range [0, {desc.count - 1}]")
-        if is_scalar(desc):
-            value: int | bytes = self.state.regfile.get_scalar(desc.name, index)
-        else:
-            start = index * desc.size_bytes
-            value = bytes(self.state.regfile.view(desc.name)[start : start + desc.size_bytes])
+        value = self.model.read_register(desc.name, index)
         return RegisterView(desc.name, index, desc.dtype, value, desc.size_bytes)
 
     def registers(self, names: Iterable[str] | None = None) -> list[RegisterView]:
@@ -509,7 +551,7 @@ class DebugSession:
     def read_xmem(self, request: XmemRequest) -> XmemWindow:
         """Resolve *request* against the current registers and read its bytes."""
         byte_address, metadata = resolve_xmem_address(
-            self.state, request.mode, request.base_token, request.offset_token
+            self.model, request.mode, request.base_token, request.offset_token
         )
         item_size = XMEM_FORMAT_ITEM_SIZE_BYTES[request.fmt]
         if item_size > 1 and byte_address % item_size:
@@ -518,16 +560,16 @@ class DebugSession:
             )
         byte_count = request.count * item_size
         xmem_range_error(
-            byte_address, byte_count, xmem_address_limit(self.state, str(metadata["address_mode"]))
+            byte_address, byte_count, xmem_address_limit(self.model, str(metadata["address_mode"]))
         )
-        row_size = xmem_row_size_bytes(self.state)
+        row_size = self.row_size
         return XmemWindow(
             request=request,
             byte_address=byte_address,
             byte_count=byte_count,
             row_size=row_size,
             metadata=metadata,
-            data=self.state.xmem.snapshot_bytes(byte_address, byte_count),
+            data=self.model.read_xmem(byte_address, byte_count),
             row_metadata=self._row_metadata(byte_address, byte_count, row_size),
         )
 
@@ -535,17 +577,16 @@ class DebugSession:
         self, byte_address: int, byte_count: int, row_size: int
     ) -> tuple[tuple[int, int], ...]:
         """``(row, metadata word)`` per row of the range, in NX8 mode (ADR 0007)."""
-        if row_size != METADATA_UNIT_BYTES or byte_address >= XMEM_SIZE_BYTES:
+        if self.element_format is not ElementFormat.NX8 or byte_address >= XMEM_BYTES:
             return ()
         first, last = byte_address // row_size, (byte_address + max(1, byte_count) - 1) // row_size
         return tuple(
-            (row, self.state.xmem.snapshot_metadata(row * row_size))
-            for row in range(first, last + 1)
+            (row, self.model.read_xmem_metadata(row * row_size)) for row in range(first, last + 1)
         )
 
     def last_aaq_row(self) -> AaqRow:
         """The row the last AaQ store wrote, as XMEM holds it now, with its metadata."""
-        return last_aaq_row(self.state)
+        return last_aaq_row(self.model)
 
     def disassemble(self, start: int, count: int) -> list[DisasmLine]:
         """Disassemble up to *count* words from *start*, clipped to instruction memory.
@@ -554,17 +595,17 @@ class DebugSession:
         for an empty word).
         """
         first = max(0, start)
-        last = min(INST_MEM_SIZE, start + max(0, count))
+        last = min(INST_MEM_WORDS, start + max(0, count))
         breakpoints = self.control.breakpoints
         lines = []
         for pc in range(first, last):
-            text = disassemble_at(self.state, pc)
+            text = disassemble_at(self.model, pc)
             prefix = f"PC {pc}: "
             lines.append(
                 DisasmLine(
                     pc=pc,
                     text=text[len(prefix) :] if text.startswith(prefix) else text,
-                    is_current=pc == self.state.program_counter,
+                    is_current=pc == self.pc,
                     has_breakpoint=pc in breakpoints,
                 )
             )

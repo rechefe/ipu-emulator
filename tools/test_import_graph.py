@@ -9,6 +9,11 @@ or listed in the source's ``[allowed]`` row, and a module in the source's
 ``if TYPE_CHECKING:``. A name in a module's ``[private]`` row may not be
 imported, or read as an attribute, outside that module's package.
 
+The harness and the debugger reach the emulator through its reference-model
+API only: they import names in ``ipu_emu.reference.__all__`` and nothing
+``_``-prefixed, and read no ``ipu_emu.<module>`` attribute but ``reference``
+(:func:`reference_api_name_uses`).
+
 A row's key is a package or a dotted subpackage (``ipu_kernels.reference``);
 a source follows the longest key that is its module or a parent of it, in
 each table separately (E06-01).
@@ -195,6 +200,85 @@ def private_name_uses(packages: Mapping[str, Path], private: Table) -> list[str]
     return found
 
 
+#: The emulator's reference-model API: the one module of ``ipu_emu`` its
+#: clients import (#340).
+REFERENCE_API = "ipu_emu.reference"
+
+
+def public_names(module_path: Path) -> frozenset[str]:
+    """The names in the ``__all__`` list of the module at ``module_path``."""
+    for node in ast.parse(module_path.read_text(), str(module_path)).body:
+        if isinstance(node, ast.Assign) and any(
+            isinstance(t, ast.Name) and t.id == "__all__" for t in node.targets
+        ):
+            return frozenset(ast.literal_eval(node.value))
+    return frozenset()
+
+
+def _api_aliases(tree: ast.AST) -> frozenset[str]:
+    """The local names ``import ipu_emu.reference as NAME`` binds."""
+    return frozenset(
+        alias.asname
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Import)
+        for alias in node.names
+        if alias.name == REFERENCE_API and alias.asname
+    )
+
+
+def _chain(node: ast.expr) -> list[str] | None:
+    """``["a", "b", "c"]`` for the expression ``a.b.c``; ``None`` otherwise."""
+    parts = []
+    while isinstance(node, ast.Attribute):
+        parts.append(node.attr)
+        node = node.value
+    return [node.id, *reversed(parts)] if isinstance(node, ast.Name) else None
+
+
+def _api_name_uses(tree: ast.AST, public: frozenset[str]) -> Iterator[tuple[int, str]]:
+    aliases = _api_aliases(tree)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.level == 0 and node.module == REFERENCE_API:
+            for alias in node.names:
+                if alias.name == "*" or alias.name not in public:
+                    yield node.lineno, f"imports {REFERENCE_API}.{alias.name}"
+            continue
+        chain = _chain(node) if isinstance(node, ast.Attribute) else None
+        if chain is None:
+            continue
+        if chain[0] in aliases:
+            chain = [*REFERENCE_API.split("."), *chain[1:]]
+        if chain[0] != "ipu_emu":
+            continue
+        if chain[1] != "reference":
+            yield node.lineno, f"reads ipu_emu.{chain[1]}"
+        elif len(chain) > 2 and chain[2] not in public:
+            yield node.lineno, f"reads {REFERENCE_API}.{chain[2]}"
+
+
+def reference_api_name_uses(
+    packages: Mapping[str, Path], clients: Iterator[str] | tuple[str, ...], public: frozenset[str]
+) -> list[str]:
+    """One line per name a client package's sources take from the emulator
+    outside its reference-model API: ``from ipu_emu.reference import NAME``
+    with ``NAME`` not in ``public`` (its ``__all__``; a ``_``-prefixed name
+    never is), or ``*``; a read of ``ipu_emu.<x>`` with ``x`` not
+    ``reference``; or a read of ``ipu_emu.reference.NAME`` (or of an alias of
+    the module) with ``NAME`` not in ``public``."""
+    found = []
+    for client in clients:
+        directory = packages.get(client)
+        if directory is None:
+            continue
+        for path in sorted(directory.rglob("*.py")):
+            tree = ast.parse(path.read_text(), str(path))
+            uses = _api_name_uses(tree, frozenset(n for n in public if n[:1] != "_"))
+            # dict: a chain a.b.c is read as a.b too, so one use can repeat.
+            for line, use in dict.fromkeys(uses):
+                found.append(f"{path}:{line}: {module_name(path, directory)} {use}")
+    return found
+
+
 TABLE_ROWS = load_table()
 DEFERRED_ROWS = load_table(section="deferred")
 PRIVATE_ROWS = load_table(section="private")
@@ -233,6 +317,21 @@ def test_deferred_rows_are_valid():
             if "." in module or (module in PACKAGES and module not in allowed):
                 bad.setdefault(key, []).append(module)
     assert bad == {}
+
+
+def test_module_entries_name_modules():
+    """A dotted entry of a row (``ipu_emu.reference``) names a module or a
+    subpackage of its package; a typo would allow nothing."""
+    missing = []
+    for deps in TABLE_ROWS.values():
+        for dep in deps:
+            package, *rest = dep.split(".")
+            if not rest or package not in PACKAGES:
+                continue
+            path = PACKAGES[package].joinpath(*rest)
+            if not (path.is_dir() or path.with_suffix(".py").is_file()):
+                missing.append(dep)
+    assert sorted(missing) == []
 
 
 def test_subpackage_keys_name_directories():
@@ -429,7 +528,7 @@ def test_e06_01_rules_accept(tmp_path):
         {
             **_PACKAGES,
             "harness/src/ipu_harness/reference.py": (
-                "import ipu_emu\nimport ipu_isa\nimport importlib\n"
+                "import ipu_emu.reference\nimport ipu_isa\nimport importlib\n"
                 "def load(entry):\n    import torch\n"
                 "    return importlib.import_module(entry['module'])\n"
             ),
@@ -462,9 +561,124 @@ def test_the_emulator_importing_the_debugger_is_reported(tmp_path, text):
         tmp_path,
         {
             "ipu-emu/src/ipu_emu/emulator.py": text,
-            "ipu-debug/src/ipu_debug/__init__.py": "import ipu_emu\n",
+            "ipu-debug/src/ipu_debug/__init__.py": "import ipu_emu.reference\n",
         },
     )
-    table = {name: TABLE_ROWS[name] & packages.keys() for name in packages}
+    table = {
+        name: frozenset(dep for dep in TABLE_ROWS[name] if dep.split(".")[0] in packages)
+        for name in packages
+    }
     [found] = violations(packages, table)
     assert "ipu_emu.emulator imports ipu_debug" in found
+
+
+# The reference-model API is the emulator's only face to the harness and the
+# debugger (#340): a second backend behind it has one contract to honour.
+
+#: The packages that reach the emulator through its reference-model API only.
+REFERENCE_API_CLIENTS = ("ipu_harness", "ipu_debug")
+
+
+@pytest.mark.parametrize("client", REFERENCE_API_CLIENTS)
+def test_the_client_rows_allow_only_the_reference_api_of_the_emulator(client):
+    emulator = {d for d in TABLE_ROWS[client] if d.split(".")[0] == "ipu_emu"}
+    assert emulator == {"ipu_emu.reference"}
+
+
+_CLIENT_PACKAGES = {
+    "harness/src/ipu_harness/__init__.py": "",
+    "debug/src/ipu_debug/__init__.py": "",
+    "emu/src/ipu_emu/__init__.py": "",
+    "emu/src/ipu_emu/reference.py": "",
+    "isa/src/ipu_isa/__init__.py": "",
+    "as/src/ipu_as/__init__.py": "",
+}
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "from ipu_emu.ipu_state import IpuState\n",
+        "from ipu_emu.errors import ConfigurationError\n",
+        "import ipu_emu\n",
+        "from ipu_emu import reference\n",  # the package, not the module
+        "def f():\n    from ipu_emu.emulator import DebugAction\n",
+        "import ipu_emu.reference_extra\n",
+    ],
+)
+@pytest.mark.parametrize("client", ["harness/src/ipu_harness", "debug/src/ipu_debug"])
+def test_a_client_reaching_past_the_reference_api_is_reported(tmp_path, client, text):
+    packages = _plant(tmp_path, {**_CLIENT_PACKAGES, f"{client}/mod.py": text})
+    [found] = violations(packages, TABLE_ROWS, DEFERRED_ROWS)
+    assert found.startswith(str(tmp_path / client / "mod.py"))
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "from ipu_emu.reference import ConfigurationError, ReferenceModel\n",
+        "import ipu_emu.reference\nx = ipu_emu.reference.ReferenceModel()\n",
+        "import ipu_emu.reference as api\nx = api.ReferenceModel().status.pc\n",
+    ],
+)
+@pytest.mark.parametrize("client", ["harness/src/ipu_harness", "debug/src/ipu_debug"])
+def test_a_client_using_the_reference_api_passes(tmp_path, client, text):
+    packages = _plant(tmp_path, {**_PLANTED_API, f"{client}/mod.py": text})
+    assert violations(packages, TABLE_ROWS, DEFERRED_ROWS) == []
+    assert reference_api_name_uses(packages, REFERENCE_API_CLIENTS, _PLANTED_PUBLIC) == []
+
+
+_PLANTED_API = {
+    **_CLIENT_PACKAGES,
+    "emu/src/ipu_emu/reference.py": '__all__ = ["ConfigurationError", "ReferenceModel"]\n',
+}
+_PLANTED_PUBLIC = frozenset({"ConfigurationError", "ReferenceModel"})
+
+
+@pytest.mark.parametrize(
+    ("text", "message"),
+    [
+        # A name the module has but does not export, private or not.
+        ("from ipu_emu.reference import _IpuState\n", "imports ipu_emu.reference._IpuState"),
+        ("from ipu_emu.reference import Ipu\n", "imports ipu_emu.reference.Ipu"),
+        ("from ipu_emu.reference import *\n", "imports ipu_emu.reference.*"),
+        # An attribute chain past the API: importing ipu_emu.reference binds
+        # the ipu_emu package, whose other loaded modules are its attributes.
+        (
+            "import ipu_emu.reference\nx = ipu_emu.emulator.run_with_debug\n",
+            "reads ipu_emu.emulator",
+        ),
+        ("import ipu_emu.reference\nx = ipu_emu.ipu_state\n", "reads ipu_emu.ipu_state"),
+        (
+            "import ipu_emu.reference\nx = ipu_emu.reference._IpuState\n",
+            "reads ipu_emu.reference._IpuState",
+        ),
+        (
+            "import ipu_emu.reference as api\nx = api._run_with_debug(1)\n",
+            "reads ipu_emu.reference._run_with_debug",
+        ),
+    ],
+)
+@pytest.mark.parametrize("client", ["harness/src/ipu_harness", "debug/src/ipu_debug"])
+def test_a_client_taking_a_name_outside_the_reference_api_is_reported(
+    tmp_path, client, text, message
+):
+    packages = _plant(tmp_path, {**_PLANTED_API, f"{client}/mod.py": text})
+    [found] = reference_api_name_uses(packages, REFERENCE_API_CLIENTS, _PLANTED_PUBLIC)
+    assert found.startswith(str(tmp_path / client / "mod.py"))
+    assert message in found
+
+
+def test_a_private_name_is_reported_even_when_listed_in_all(tmp_path):
+    packages = _plant(
+        tmp_path,
+        {**_PLANTED_API, "harness/src/ipu_harness/mod.py": "from ipu_emu.reference import _x\n"},
+    )
+    [found] = reference_api_name_uses(packages, REFERENCE_API_CLIENTS, _PLANTED_PUBLIC | {"_x"})
+    assert "imports ipu_emu.reference._x" in found
+
+
+def test_the_clients_take_only_the_reference_api_names():
+    public = public_names(PACKAGES["ipu_emu"] / "reference.py")
+    assert "ReferenceModel" in public  # the parse found __all__
+    assert reference_api_name_uses(PACKAGES, REFERENCE_API_CLIENTS, public) == []

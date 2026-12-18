@@ -1,6 +1,6 @@
 """The pipeline-register pane on its own: session and tabs in, lines out.
 
-No screen and no view: every test builds a ``DebugSession`` on a real state,
+No screen and no view: every test builds a ``DebugSession`` on a real model,
 renders ``PipelinePane`` into a rectangle and reads the lines it returns.
 """
 
@@ -9,10 +9,10 @@ from __future__ import annotations
 import struct
 
 import pytest
-from emu_support import ElementFormat, make_state, new_state
+from emu_support import ElementFormat, make_model, new_model
 
 from ipu_debug.format import VISIBLE_ALPHABET
-from ipu_debug.session import DebugSession
+from ipu_debug.session import REGFILE_SCHEMA, DebugSession
 from ipu_debug.tui.draw import UNICODE_GLYPHS, Palette, Theme
 from ipu_debug.tui.keymap import Command
 from ipu_debug.tui.pane import Rect
@@ -28,9 +28,7 @@ from ipu_debug.tui.panes.pipeline import (
     value_grid,
 )
 from ipu_debug.tui.tabs import TabSet
-from ipu_emu.descriptors import REGFILE_SCHEMA
-from ipu_emu.emulator import run_until_complete
-from ipu_emu.ipu_state import IpuState
+from ipu_emu.reference import ReferenceModel
 
 RECT = Rect(1, 0, 12, 60)
 WIDE = Rect(1, 0, 12, 140)
@@ -38,10 +36,16 @@ COLORS = Palette()
 
 
 def make(
-    tab: PipelineTab | None = None, state: IpuState | None = None
+    tab: PipelineTab | None = None, model: ReferenceModel | None = None
 ) -> tuple[PipelinePane, DebugSession, TabSet[PipelineTab]]:
     pane = PipelinePane(Theme(COLORS, UNICODE_GLYPHS))
-    return pane, DebugSession(state or IpuState()), TabSet([tab or PipelineTab()])
+    return pane, DebugSession(model or ReferenceModel()), TabSet([tab or PipelineTab()])
+
+
+def bank(model: ReferenceModel, name: str) -> bytes:
+    """Every byte of the register bank *name*."""
+    desc = next(desc for desc in REGFILE_SCHEMA if desc.name == name)
+    return b"".join(bytes(model.read_register(name, index)) for index in range(desc.count))
 
 
 def rows(drawing, rect: Rect = RECT) -> dict[int, str]:
@@ -104,9 +108,9 @@ def test_every_register_renders_its_bytes_and_a_readout(spec):
     ],
 )
 def test_every_format_renders_its_values(fmt, data, shown):
-    state = IpuState()
-    state.regfile.mutable("r")[:4] = data
-    pane, session, tabs = make(PipelineTab("r0", fmt), state)
+    model = ReferenceModel()
+    model.write_register_bytes("r", 0, data)
+    pane, session, tabs = make(PipelineTab("r0", fmt), model)
 
     drawing = pane.render(session, tabs, WIDE)
 
@@ -144,10 +148,10 @@ def test_cycling_the_format_walks_every_format_and_resets_the_cursor():
 
 
 def test_cell16_keeps_each_cells_colours_and_groups_characters():
-    state = IpuState()
+    model = ReferenceModel()
     cells = (0 | (14 << 8) | (4 << 12), 1 | (2 << 8) | (3 << 12), 2 | (5 << 8) | (6 << 12))
-    state.regfile.mutable("r")[:6] = struct.pack("<HHH", *cells)
-    pane, session, tabs = make(PipelineTab("r0", "cell16"), state)
+    model.write_register_bytes("r", 0, struct.pack("<HHH", *cells))
+    pane, session, tabs = make(PipelineTab("r0", "cell16"), model)
     seen: list[tuple[int, int]] = []
 
     def cell(foreground: int, background: int) -> int:
@@ -166,10 +170,10 @@ def test_cell16_keeps_each_cells_colours_and_groups_characters():
 
 
 def test_fp32_reads_the_wide_storage_in_the_arithmetic_format():
-    state = new_state(fmt=ElementFormat.FP32)
-    state.regfile.mutable("r")[0] = 0xFF
-    state.regfile.mutable("r_wide_debug")[:4] = struct.pack("<f", 1.5)
-    pane, session, tabs = make(state=state)
+    model = new_model(fmt=ElementFormat.FP32)
+    model.write_register_bytes("r", 0, bytes([0xFF]))
+    model.write_register_bytes("r_wide_debug", 0, struct.pack("<f", 1.5))
+    pane, session, tabs = make(model=model)
 
     drawing = pane.render(session, tabs, WIDE)
 
@@ -179,9 +183,9 @@ def test_fp32_reads_the_wide_storage_in_the_arithmetic_format():
 
 
 def test_wide_hex_groups_every_four_bytes():
-    state = new_state(fmt=ElementFormat.FP32)
-    state.regfile.mutable("r_wide_debug")[:8] = bytes(range(8))
-    pane, session, tabs = make(PipelineTab("r0", "hex"), state)
+    model = new_model(fmt=ElementFormat.FP32)
+    model.write_register_bytes("r_wide_debug", 0, bytes(range(8)))
+    pane, session, tabs = make(PipelineTab("r0", "hex"), model)
 
     drawing = pane.render(session, tabs, WIDE)
 
@@ -191,10 +195,10 @@ def test_wide_hex_groups_every_four_bytes():
 
 
 def test_values_changed_since_the_baseline_are_marked():
-    state = IpuState()
-    pane, session, tabs = make(state=state)
+    model = ReferenceModel()
+    pane, session, tabs = make(model=model)
     commit_baselines(session, tabs)
-    state.regfile.mutable("r")[1] = 7
+    model.write_register_bytes("r", 1, bytes([7]))
 
     drawing = pane.render(session, tabs, RECT)
 
@@ -203,9 +207,9 @@ def test_values_changed_since_the_baseline_are_marked():
 
 
 def test_the_cursor_is_highlighted_more_strongly_when_focused():
-    state = IpuState()
-    state.regfile.mutable("r")[0] = 0x12
-    pane, session, tabs = make(state=state)
+    model = ReferenceModel()
+    model.write_register_bytes("r", 0, bytes([0x12]))
+    pane, session, tabs = make(model=model)
 
     focused = pane.render(session, tabs, RECT, focused=True)
     idle = pane.render(session, tabs, RECT)
@@ -295,20 +299,20 @@ def test_mask_slots_have_separators_and_keep_values_inside_one_slot(fmt, width):
 
 @pytest.mark.parametrize("wide", [False, True])
 def test_the_value_editor_writes_the_right_storage_and_keeps_its_neighbours(wide):
-    state = new_state(fmt=ElementFormat.FP32 if wide else ElementFormat.NX8)
-    pane, session, tabs = make(PipelineTab("r1", "int32", cursor=1), state)
+    model = new_model(fmt=ElementFormat.FP32 if wide else ElementFormat.NX8)
+    pane, session, tabs = make(PipelineTab("r1", "int32", cursor=1), model)
     storage = "r_wide_debug" if wide else "r"
-    buffer = state.regfile.mutable(storage)
-    buffer[:] = b"\x55" * len(buffer)
-    before = bytes(buffer)
-    offset = state.regfile.descriptor(storage).size_bytes + 4
+    desc = next(desc for desc in REGFILE_SCHEMA if desc.name == storage)
+    model.write_register_bytes(storage, 0, b"\x55" * (desc.count * desc.size_bytes))
+    before = bank(model, storage)
+    offset = desc.size_bytes + 4
 
     reply = pane.handle(Command.EDIT_VALUE, session, tabs, RECT)
     assert reply is not None and reply.editor is not None
     assert reply.editor.title == "Edit R1[1]"
     assert reply.editor.submit("-123").message == "Updated R1[1]"
 
-    assert bytes(buffer) == before[:offset] + struct.pack("<i", -123) + before[offset + 4 :]
+    assert bank(model, storage) == before[:offset] + struct.pack("<i", -123) + before[offset + 4 :]
 
 
 def test_the_value_editor_refuses_a_value_out_of_range():
@@ -319,7 +323,7 @@ def test_the_value_editor_refuses_a_value_out_of_range():
     refused = reply.editor.submit("256")
 
     assert refused.error
-    assert session.state.regfile.view("r") == bytearray(256)
+    assert bank(session.model, "r") == bytes(256)
 
 
 def test_the_tab_editor_takes_a_register_label_or_key():
@@ -344,26 +348,26 @@ def test_the_tab_editor_takes_a_register_label_or_key():
     ],
 )
 def test_fresh_tabs_cover_every_register_in_its_storage_format(mode, r0, aaq_row, r_acc):
-    state = new_state(fmt=mode)
+    model = new_model(fmt=mode)
 
-    formats = {tab.register_key: tab.fmt for tab in default_tabs(state, True)}
+    formats = {tab.register_key: tab.fmt for tab in default_tabs(model, True)}
 
     assert list(formats) == [spec.key for spec in PIPELINE_REGISTERS]
     assert (formats["r0"], formats[AAQ_ROW], formats["r_acc"]) == (r0, aaq_row, r_acc)
     assert formats["r_mask"] == "bits"
     assert formats["mem_bypass"] == "hex"
-    assert [tab.register_key for tab in default_tabs(state, False)] == ["r0"]
+    assert [tab.register_key for tab in default_tabs(model, False)] == ["r0"]
 
 
 def test_aaq_row_shows_the_last_stored_row_and_its_metadata():
     # ACTIVATE.QUANTIZE identity stores R_ACC as one NX8 e4 row (CR14.L) at row CR2 = 3.
-    state = make_state("ACTIVATE.QUANTIZE identity cr15.l cr14.l cr2 lr0;; HALT;;", cr={2: 3})
-    pane, session, tabs = make(PipelineTab(AAQ_ROW, "hex"), state)
+    model = make_model("ACTIVATE.QUANTIZE identity cr15.l cr14.l cr2 lr0;; HALT;;", cr={2: 3})
+    pane, session, tabs = make(PipelineTab(AAQ_ROW, "hex"), model)
     wide = Rect(1, 0, 12, 100)
     assert "no store yet" in rows(pane.render(session, tabs, wide), wide)[wide.y]
-    state.regfile.mutable("r_acc")[:] = struct.pack("<128f", 2.0, *[1.0] * 127)
+    model.write_register_bytes("r_acc", 0, struct.pack("<128f", 2.0, *[1.0] * 127))
 
-    run_until_complete(state)
+    model.run()
 
     # By hand (ARCH-stage-aaq-str §4.3.2): the largest magnitude 2.0 sets scale
     # 2^1; 2.0 is exponent 0 below it (code 0x00) and 1.0 exponent 1 (0x08).

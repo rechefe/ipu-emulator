@@ -1,11 +1,11 @@
-"""Tests for ``ipu_debug.session.DebugSession`` on real states: no curses, no patching."""
+"""Tests for ``ipu_debug.session.DebugSession`` on real models: no curses, no patching."""
 
 from __future__ import annotations
 
 import struct
 
 import pytest
-from emu_support import make_state, new_state
+from emu_support import make_model, new_model
 
 from ipu_debug.control import DebugControl
 from ipu_debug.session import (
@@ -14,9 +14,9 @@ from ipu_debug.session import (
     DebugSession,
     XmemRequest,
 )
-from ipu_emu.ipu import xmem_row_size_bytes
-from ipu_emu.ipu_state import INST_MEM_SIZE
+from ipu_debug.stores import row_size_bytes
 from ipu_isa.errors import IpuError
+from ipu_isa.geometry import INST_MEM_WORDS
 from ipu_isa.types import RegDtype
 
 PROGRAM = "SET lr0 cr8;;\nHALT;;"
@@ -24,7 +24,7 @@ PROGRAM = "SET lr0 cr8;;\nHALT;;"
 
 @pytest.fixture
 def session() -> DebugSession:
-    return DebugSession(make_state(PROGRAM, cr={8: 100}), DebugControl())
+    return DebugSession(make_model(PROGRAM, cr={8: 100}), DebugControl())
 
 
 # ---------------------------------------------------------------------------
@@ -99,7 +99,7 @@ class TestResolveRegister:
 
 class TestRegisters:
     def test_scalar_view_is_an_integer(self, session):
-        session.state.regfile.set_lr(3, 0xDEAD)
+        session.model.write_register("lr", 0xDEAD, 3)
         (view,) = session.registers(["lr3"])
         assert view.name == "lr"
         assert view.index == 3
@@ -108,9 +108,9 @@ class TestRegisters:
         assert view.width == 4
 
     def test_vector_view_is_the_element_bytes(self, session):
-        desc = session.state.regfile.descriptor("r")
+        desc = session.resolve_register("r1")[0]
         data = bytes(range(desc.size_bytes))
-        session.state.regfile.mutable("r", desc.size_bytes, desc.size_bytes)[:] = data
+        session.model.write_register("r", data, 1)
         (view,) = session.registers(["r1"])
         assert isinstance(view.value, bytes)
         assert view.value == data
@@ -122,8 +122,8 @@ class TestRegisters:
         assert {(view.name, view.index) for view in views} >= {("lr", 0), ("cr", 15), ("r", 1)}
 
     def test_reflects_the_program_state(self):
-        state = make_state(PROGRAM, cr={8: 100})
-        assert DebugSession(state).registers(["cr8"])[0].value == 100
+        model = make_model(PROGRAM, cr={8: 100})
+        assert DebugSession(model).registers(["cr8"])[0].value == 100
 
     def test_unknown_name_raises(self, session):
         with pytest.raises(DebugError):
@@ -132,9 +132,9 @@ class TestRegisters:
 
 class TestReadXmem:
     def test_byte_window_decodes_cells(self):
-        state = new_state()
-        state.xmem.write_address(16, struct.pack("<II", 7, 0xFFFFFFFF))
-        window = DebugSession(state).read_xmem(XmemRequest("byte", "16", "0", 2, "u32"))
+        model = new_model()
+        model.write_xmem(16, struct.pack("<II", 7, 0xFFFFFFFF))
+        window = DebugSession(model).read_xmem(XmemRequest("byte", "16", "0", 2, "u32"))
         assert window.byte_address == 16
         assert window.byte_count == 8
         assert [cell.value for cell in window.cells] == [7, 0xFFFFFFFF]
@@ -142,42 +142,42 @@ class TestReadXmem:
         assert window.cells[0].raw == struct.pack("<I", 7)
 
     def test_signed_and_float_cells(self):
-        state = new_state()
-        state.xmem.write_address(0, struct.pack("<bb", -1, 2))
-        state.xmem.write_address(4, struct.pack("<f", 1.5))
-        debug = DebugSession(state)
+        model = new_model()
+        model.write_xmem(0, struct.pack("<bb", -1, 2))
+        model.write_xmem(4, struct.pack("<f", 1.5))
+        debug = DebugSession(model)
         int8 = debug.read_xmem(XmemRequest("byte", "0", "0", 2, "int8"))
         assert [cell.value for cell in int8.cells] == [-1, 2]
         f32 = debug.read_xmem(XmemRequest("byte", "4", "0", 1, "f32"))
         assert [cell.value for cell in f32.cells] == [1.5]
 
     def test_row_window_follows_the_registers(self):
-        state = new_state()
-        debug = DebugSession(state)
+        model = new_model()
+        debug = DebugSession(model)
         request = XmemRequest("row", "lr0", "1", 1, "hex")
         assert debug.read_xmem(request).metadata["row"] == 1
-        state.regfile.set_lr(0, 2)
+        model.write_register("lr", 2, 0)
         window = debug.read_xmem(request)
         assert window.metadata["row"] == 3
-        assert window.byte_address == 3 * xmem_row_size_bytes(state)
+        assert window.byte_address == 3 * row_size_bytes(model)
         assert window.byte_count == 1
 
     def test_a_cr_names_a_table_when_a_table_set_is_bound(self):
-        state = new_state()
-        state.table_map = {2: (40, 8)}
-        state.regfile.set_cr(5, 2)  # table ID 2
-        debug = DebugSession(state)
+        model = new_model()
+        model.bind_tables({2: (40, 8)})
+        model.write_register("cr", 2, 5)  # table ID 2
+        debug = DebugSession(model)
         window = debug.read_xmem(XmemRequest("row", "cr5", "3", 1, "hex"))
         assert window.metadata["row"] == 43  # table 2 starts at row 40
         flat = debug.read_xmem(XmemRequest("row", "5", "3", 1, "hex"))  # an immediate is a row
         assert flat.metadata["row"] == 8
 
     def test_a_table_address_in_byte_mode_starts_at_the_tables_first_byte(self):
-        state = new_state()
-        state.table_map = {2: (40, 8)}
-        state.regfile.set_cr(5, 2)
-        window = DebugSession(state).read_xmem(XmemRequest("byte", "cr5", "4", 1, "hex"))
-        assert window.byte_address == 40 * xmem_row_size_bytes(state) + 4
+        model = new_model()
+        model.bind_tables({2: (40, 8)})
+        model.write_register("cr", 2, 5)
+        window = DebugSession(model).read_xmem(XmemRequest("byte", "cr5", "4", 1, "hex"))
+        assert window.byte_address == 40 * row_size_bytes(model) + 4
 
     @pytest.mark.parametrize(
         ("cr", "offset", "message"),
@@ -187,11 +187,11 @@ class TestReadXmem:
         ],
     )
     def test_a_table_access_the_emulator_faults_is_refused(self, cr, offset, message):
-        state = new_state()
-        state.table_map = {2: (40, 8)}
-        state.regfile.set_cr(5, cr)
+        model = new_model()
+        model.bind_tables({2: (40, 8)})
+        model.write_register("cr", cr, 5)
         with pytest.raises(DebugError, match=message):
-            DebugSession(state).read_xmem(XmemRequest("row", "cr5", offset, 1, "hex"))
+            DebugSession(model).read_xmem(XmemRequest("row", "cr5", offset, 1, "hex"))
 
     @pytest.mark.parametrize(
         ("request_", "message"),
@@ -206,15 +206,15 @@ class TestReadXmem:
     )
     def test_invalid_requests_raise(self, request_, message):
         with pytest.raises(DebugError, match=message):
-            DebugSession(new_state()).read_xmem(request_)
+            DebugSession(new_model()).read_xmem(request_)
 
 
 class TestDisassemble:
     def test_lines_carry_text_current_pc_and_breakpoints(self):
-        state = make_state(PROGRAM, cr={8: 100})
+        model = make_model(PROGRAM, cr={8: 100})
         control = DebugControl()
         control.add_breakpoint(1)
-        lines = DebugSession(state, control).disassemble(0, 3)
+        lines = DebugSession(model, control).disassemble(0, 3)
         assert [line.pc for line in lines] == [0, 1, 2]
         assert "set" in lines[0].text.lower()
         assert "cr8" in lines[0].text.lower()
@@ -223,15 +223,15 @@ class TestDisassemble:
         assert [line.has_breakpoint for line in lines] == [False, True, False]
 
     def test_empty_words_read_as_nop(self, session):
-        (line,) = session.disassemble(INST_MEM_SIZE - 1, 1)
+        (line,) = session.disassemble(INST_MEM_WORDS - 1, 1)
         assert line.text == "<nop>"
 
     def test_the_range_is_clipped_to_instruction_memory(self, session):
         assert [line.pc for line in session.disassemble(-2, 3)] == [0]
-        assert [line.pc for line in session.disassemble(INST_MEM_SIZE - 1, 5)] == [
-            INST_MEM_SIZE - 1
+        assert [line.pc for line in session.disassemble(INST_MEM_WORDS - 1, 5)] == [
+            INST_MEM_WORDS - 1
         ]
-        assert session.disassemble(INST_MEM_SIZE, 4) == []
+        assert session.disassemble(INST_MEM_WORDS, 4) == []
 
 
 # ---------------------------------------------------------------------------
@@ -246,19 +246,19 @@ class TestSetRegister:
         view = session.set_register("cr2", -1)
         assert view.name == "cr" and view.index == 2
         assert view.value == LR_CR_SCALAR_VALUE_MASK
-        assert session.state.regfile.get_cr(2) == LR_CR_SCALAR_VALUE_MASK
+        assert session.model.read_register("cr", 2) == LR_CR_SCALAR_VALUE_MASK
         assert session.generation == 1
 
     def test_pc_is_a_settable_register(self, session):
         view = session.set_register("pc", 1)
-        assert session.state.program_counter == 1
+        assert session.pc == 1
         assert view.name == "pc" and view.value == 1
 
     @pytest.mark.parametrize(
         ("name", "value", "message"),
         [
-            ("pc", INST_MEM_SIZE, f"PC must be between 0 and {INST_MEM_SIZE - 1}"),
-            ("pc", -1, f"PC must be between 0 and {INST_MEM_SIZE - 1}"),
+            ("pc", INST_MEM_WORDS, f"PC must be between 0 and {INST_MEM_WORDS - 1}"),
+            ("pc", -1, f"PC must be between 0 and {INST_MEM_WORDS - 1}"),
             ("bogus", 1, "Unknown register: bogus"),
             ("r0", 1, "Cannot set byte-array register 'r0' with a scalar value"),
             ("cr0", 1, "CR0 is read-only"),
@@ -268,12 +268,12 @@ class TestSetRegister:
     def test_rejects_with_the_frontend_text_and_changes_nothing(
         self, session, name, value, message
     ):
-        pc = session.state.program_counter
+        pc = session.pc
         with pytest.raises(DebugError, match=message.replace("(", r"\(")):
             session.set_register(name, value)
-        assert session.state.program_counter == pc
-        assert session.state.regfile.get_cr(0) == 0
-        assert session.state.regfile.get_cr(1) == 1
+        assert session.pc == pc
+        assert session.model.read_register("cr", 0) == 0
+        assert session.model.read_register("cr", 1) == 1
         assert session.generation == 0
 
 
@@ -302,7 +302,7 @@ class TestBreakpointsAndRunUntil:
     )
     def test_out_of_range_pc_is_a_debug_error(self, session, method):
         with pytest.raises(DebugError, match="PC must be between"):
-            getattr(session, method)(INST_MEM_SIZE)
+            getattr(session, method)(INST_MEM_WORDS)
         assert session.generation == 0
 
     def test_run_until_resumes_only_away_from_the_current_pc(self, session):
@@ -322,13 +322,14 @@ class TestBreakpointsAndRunUntil:
 class TestMemoryWrites:
     def test_xmem_and_register_byte_writes_bump_generation(self, session):
         session.write_xmem(8, b"\x01\x02")
-        assert session.state.xmem.read_address(8, 2) == b"\x01\x02"
+        assert session.model.read_xmem(8, 2) == b"\x01\x02"
         session.write_register_bytes("r", 3, b"\x07")
-        assert session.state.regfile.view("r")[3] == 7
+        assert session.model.read_register("r", 0)[3] == 7
         assert session.generation == 2
 
     def test_out_of_range_writes_raise_debug_error(self, session):
-        size = len(session.state.regfile.view("r"))
+        desc = session.resolve_register("r0")[0]
+        size = desc.count * desc.size_bytes
         with pytest.raises(DebugError, match="out of range"):
             session.write_register_bytes("r", size, b"\x00")
         with pytest.raises(DebugError):
@@ -337,5 +338,5 @@ class TestMemoryWrites:
 
     def test_halt_moves_the_pc_past_instruction_memory(self, session):
         session.halt()
-        assert session.state.program_counter == INST_MEM_SIZE
+        assert session.pc == INST_MEM_WORDS
         assert session.generation == 1

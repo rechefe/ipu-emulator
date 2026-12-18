@@ -11,9 +11,7 @@ import numpy as np
 import pytest
 
 from ipu_as.errors import TemplateError
-from ipu_emu.emulator import DebugAction
-from ipu_emu.errors import ConfigurationError
-from ipu_emu.reference import ReferenceModel
+from ipu_emu.reference import ConfigurationError, DebugAction, ReferenceModel
 from ipu_harness.abi import register_writes
 from ipu_harness.cases import expand
 from ipu_harness.debug import DebugHook, DebugLaunch
@@ -196,8 +194,8 @@ def test_run_stages_stops_at_every_stage_entry_under_a_debugger(kernel):
     placement = place(plan, {n: stored_rows(t, plan) for n, t in kernel.tensors.items()})
     stops = []
 
-    def debugger(state, cycles):
-        stops.append(state.program_counter)
+    def debugger(model, cycles):
+        stops.append(model.status.pc)
         return DebugAction.CONTINUE
 
     staged = run_stages(
@@ -328,8 +326,8 @@ def _debug(callback):
 def test_a_debug_run_stops_in_every_stage(kernel):
     stops = []
 
-    def debugger(state, cycles):
-        stops.append(state.program_counter)
+    def debugger(model, cycles):
+        stops.append(model.status.pc)
         return DebugAction.CONTINUE
 
     result = run_kernel(kernel, _default(kernel), E4, RunOptions(debug=_debug(debugger)))
@@ -341,7 +339,7 @@ def test_a_quit_in_a_stage_ends_the_run_without_the_rest(kernel):
         kernel,
         _default(kernel),
         E4,
-        RunOptions(debug=_debug(lambda state, cycles: DebugAction.QUIT)),
+        RunOptions(debug=_debug(lambda model, cycles: DebugAction.QUIT)),
     )
     assert result.quit and not result.passed
     assert [program for program, _ in result.stages] == ["copy.asm"]
@@ -350,7 +348,7 @@ def test_a_quit_in_a_stage_ends_the_run_without_the_rest(kernel):
 def test_one_alias_profile_covers_every_stage(kernel):
     result = run_kernel(kernel, _default(kernel), E4, RunOptions(alias_profile=True))
     assert result.passed and result.alias_profile is not None
-    assert result.alias_profile.cycles == result.cycles
+    assert result.alias_profile.to_dict()["totals"]["cycles"] == result.cycles
 
 
 def test_a_multi_stage_kernel_has_no_one_program_to_stage_or_execute(kernel):

@@ -376,7 +376,7 @@ most one immediate constraint and one constraint on another slot;
 `hardware_only` stands alone. The table rejects two entries with the same
 match signature.
 
-**The full profile, on request.** `ipu_emu.alias_profile.AliasProfile` runs a
+**The full profile, on request.** `AliasProfile` (`ipu_emu.reference`) runs a
 detector per idiom (A1–A15) and records instruction sites, examples,
 participating instruction words and cycles, active lanes and XMEM bytes. It
 does not change the effective-MAC accounting. The debug how-to shows how to
@@ -400,6 +400,7 @@ so a new detector needs no change to emulator dispatch or report formatting,
 unless it needs an execution fact nothing collects yet.
 
 For an experiment, copy `default_registry()`, register the detector on the
-copy, and pass it to `AliasProfile(registry)`. Each profile gets its own
+copy, and pass it to `AliasProfile.with_registry(registry)` (emulator-only,
+outside the reference API). Each profile gets its own
 detector state from the factories. A registry rejects a duplicate ID and a
 match a detector emits under another detector's ID.

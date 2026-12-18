@@ -32,9 +32,13 @@ from pathlib import Path
 from types import ModuleType
 from typing import Any
 
+import ipu_emu.alias_profile
 import ipu_emu.commit
+import ipu_emu.emulator
 import ipu_emu.errors
 import ipu_emu.reference
+import ipu_emu.run_control
+import ipu_emu.run_status
 import ipu_emu.trace
 import ipu_emu.xmem_access
 import ipu_isa.faults
@@ -42,9 +46,28 @@ import ipu_isa.formats
 import ipu_isa.trace_schema
 from ipu_isa.faults import FAULTS, ArithmeticEvent, FaultId
 
-#: Names in a listed module's ``__all__`` that are not part of the reference
-#: contract: they take or return emulator internals (``IpuState``).
-INTERNAL = frozenset({"ipu_emu.commit.CommitCollector", "ipu_emu.trace.trace_header"})
+#: Names in a listed module's ``__all__``, and members of a listed class, that
+#: are not part of the reference contract: they take or return emulator
+#: internals (``IpuState``), or are a re-exported class's own plumbing.
+INTERNAL = frozenset(
+    {
+        "ipu_emu.commit.CommitCollector",
+        "ipu_emu.trace.trace_header",
+        *(
+            f"ipu_emu.alias_profile.AliasProfile.{member}"
+            for member in (
+                "observer",
+                "bind",
+                "detach",
+                "emit",
+                "observe",
+                "record",
+                "filled",
+                "with_registry",
+            )
+        ),
+    }
+)
 
 #: The schema files, by schema name (``ipu_isa.trace_schema``).
 SCHEMA_FILES = {"commit_record": "commit_record.v1.json", "trace": "trace.v1.json"}
@@ -92,6 +115,11 @@ def groups() -> tuple[Group, ...]:
     return (
         Group("The model", _model_intro(), _public(ipu_emu.reference)),
         Group(
+            "Run status and statistics",
+            "`ipu_emu.run_status`: what `status`, `run()`, `debug_run()` and `stats()` report.",
+            _public(ipu_emu.run_status),
+        ),
+        Group(
             "Commit records",
             "`ipu_emu.commit`: what `step()` returns. `to_json()` gives the "
             "[schema document](#commit-record-schema).",
@@ -100,12 +128,21 @@ def groups() -> tuple[Group, ...]:
         Group(
             "Traces",
             "`ipu_emu.trace`: the writer `run()` takes, and its reader.",
-            _public(ipu_emu.trace),
+            # `EMULATOR_VERSION` is listed once, under `ipu_emu.reference`, which re-exports it.
+            tuple(s for s in _public(ipu_emu.trace) if s[1] != "EMULATOR_VERSION"),
         ),
         Group(
             "XMEM accesses",
             "`ipu_emu.xmem_access`: what `observe_xmem_accesses()` hands its callback.",
             _public(ipu_emu.xmem_access, "XmemAccess"),
+        ),
+        Group(
+            "Debugging and profiling",
+            "What `debug_run()` and `attach_alias_profile()` take, which "
+            "`ipu_emu.reference` re-exports.",
+            _public(ipu_emu.emulator, "DebugAction")
+            + _public(ipu_emu.run_control, "RunControl")
+            + _public(ipu_emu.alias_profile, "AliasProfile"),
         ),
         Group(
             "Schema helpers",
@@ -114,7 +151,8 @@ def groups() -> tuple[Group, ...]:
         ),
         Group(
             "Argument and error types",
-            "The types the methods take from `ipu_isa`, and the error they raise.",
+            "The types the methods take from `ipu_isa`, and the error they raise "
+            "(which `ipu_emu.reference` re-exports).",
             _public(ipu_isa.formats, "ElementFormat")
             + _public(ipu_isa.faults, "FaultId")
             + _public(ipu_emu.errors, "ConfigurationError"),
@@ -242,6 +280,8 @@ def _members(cls: type) -> list[str]:
     out = []
     for name, member in vars(cls).items():
         if name.startswith("_") and name != "__init__":
+            continue
+        if f"{cls.__module__}.{cls.__qualname__}.{name}" in INTERNAL:
             continue
         if isinstance(member, (property, classmethod, staticmethod)) or inspect.isfunction(member):
             if name == "__init__":
@@ -497,7 +537,7 @@ FIELD_MEANINGS: Mapping[str, Mapping[str, str]] = {
     },
     "trace": {
         "emulator_version": "The version of the model that wrote the trace "
-        "(`ipu_emu.trace.EMULATOR_VERSION` for this emulator).",
+        "(`ipu_emu.reference.EMULATOR_VERSION` for this emulator).",
     },
 }
 

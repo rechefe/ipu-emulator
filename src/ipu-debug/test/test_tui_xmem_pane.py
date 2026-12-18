@@ -1,6 +1,6 @@
 """The XMEM pane on its own: session and tabs in, lines out.
 
-No screen and no view: every test builds a ``DebugSession`` on a real state,
+No screen and no view: every test builds a ``DebugSession`` on a real model,
 renders ``XmemPane`` into a rectangle and reads the lines it returns.
 """
 
@@ -12,13 +12,13 @@ import pytest
 
 from ipu_debug.format import VISIBLE_ALPHABET
 from ipu_debug.session import XMEM_FORMATS, DebugSession, XmemRequest
+from ipu_debug.stores import row_size_bytes
 from ipu_debug.tui.draw import UNICODE_GLYPHS, Palette, Theme
 from ipu_debug.tui.keymap import Command
 from ipu_debug.tui.pane import Rect
 from ipu_debug.tui.panes.xmem import XMEM_NON_CONTENT_ROWS, XmemPane, XmemTab
 from ipu_debug.tui.tabs import TabSet
-from ipu_emu.ipu import xmem_row_size_bytes
-from ipu_emu.ipu_state import IpuState
+from ipu_emu.reference import ReferenceModel
 
 RECT = Rect(10, 0, 12, 80)
 
@@ -26,10 +26,10 @@ RECT = Rect(10, 0, 12, 80)
 def make(
     request: XmemRequest, data: bytes = b"", address: int = 0
 ) -> tuple[XmemPane, DebugSession, TabSet[XmemTab]]:
-    state = IpuState()
-    session = DebugSession(state)
+    model = ReferenceModel()
+    session = DebugSession(model)
     if data:
-        state.xmem.write_address(address, data)
+        model.write_xmem(address, data)
     pane = XmemPane(Theme(Palette(), UNICODE_GLYPHS))
     return pane, session, TabSet([XmemTab(request)])
 
@@ -85,7 +85,7 @@ def test_a_cell16_title_summarises_its_colours():
 
 
 def test_a_window_crossing_a_row_boundary_marks_the_new_row():
-    row_bytes = xmem_row_size_bytes(IpuState())
+    row_bytes = row_size_bytes(ReferenceModel())
     request = XmemRequest("byte", str(row_bytes - 8), "0", 16, "hex")
     pane, session, tabs = make(request, bytes(range(1, 17)), row_bytes - 8)
 
@@ -121,7 +121,7 @@ def test_a_stale_generation_reads_memory_again():
     pane, session, tabs = make(XmemRequest("row", "0", "0", 4, "hex"), b"\x11")
     assert "11 00" in text(pane.render(session, tabs, RECT))
 
-    session.state.xmem.write_address(0, b"\x22")  # Behind the session's back.
+    session.model.write_xmem(0, b"\x22")  # Behind the session's back.
     assert "11 00" in text(pane.render(session, tabs, RECT))
 
     session.write_xmem(1, b"\x33")  # Through the session: the generation moves.
@@ -172,7 +172,7 @@ def test_the_tab_editor_validates_before_adding():
 
     reply = pane.handle(Command.ADD_TAB, session, tabs, RECT)
     assert reply is not None and reply.editor is not None
-    assert reply.editor.text == f"row 0 0 {xmem_row_size_bytes(session.state)} hex"
+    assert reply.editor.text == f"row 0 0 {session.row_size} hex"
 
     rejected = reply.editor.submit("byte 1 0 1 f32")
     assert rejected.error and "aligned" in (rejected.message or "")
