@@ -105,7 +105,11 @@ flowchart LR
    to `HALT`, reads the output regions back from XMEM, unpacks them, and
    compares each with its golden at the kernel's tolerance tier
    (`ipu_harness.compare`). A faulting run returns its fault instead of a
-   comparison.
+   comparison. Under `bazel test` the golden comes from the kernel's golden
+   archive (`ipu_harness.goldens`), which a Bazel action builds by running the
+   PyTorch reference once per distinct input; the test itself imports no
+   PyTorch, and Bazel's cache reruns the reference only when what it is given
+   changes.
 
 ## Faithful and prototyping execution
 

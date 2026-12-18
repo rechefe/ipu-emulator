@@ -51,7 +51,7 @@ num_channels = [96, 128, 160]
 generator = "gen.py:seeded_uniform"
 
 # The MobileViT-S residual channel counts (the old benchmark CONFIGS):
-# `bazel run //kernels/elementwise/residual_add -- --benchmark`.
+# `bazel run //kernels/elementwise/residual_add:run -- --benchmark`.
 [benchmark]
 points = [{ num_channels = 64 }, { num_channels = 96 }, { num_channels = 128 }, { num_channels = 160 }]
 per = "num_channels"

@@ -20,6 +20,10 @@ test --test_summary=detailed
 # Test tiers (README "Test tiers").
 # Default tier: everything but the heavy (enormous) tests.
 test --test_size_filters=-enormous
+# ...and builds none of them either: a kernel's :<name>_nightly carries its
+# nightly golden archive, PyTorch over every nightly case (#341). Every
+# nightly-tagged test is enormous; --config=full (below) builds and runs them.
+test --build_tag_filters=-nightly
 
 # CI: default tier, no docs targets.
 build:ci --build_tag_filters=-docs

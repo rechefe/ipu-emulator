@@ -7,7 +7,8 @@ bazel test //...                                          # run the default test
 bazel test --config=full //...                            # include the heavy (nightly) tier
 bazel test //src/ipu-emu:test_execute                     # emulator tests only
 bazel test //src/ipu-as:test_assemble                     # assembler tests only
-bazel test //kernels/linear/fully_connected               # one kernel's tests
+bazel test //kernels/linear/fully_connected:all           # one kernel's tests: its cases (no torch) and its folder's test_*.py
+bazel run //kernels/linear/fully_connected:run -- --case default --input x="$PWD/x.npy"  # the reference in-process (torch)
 bazel run //src/ipu-as:ipu-as -- assemble --input "$PWD/prog.asm" --output "$PWD/prog.bin"  # format from the suffix; --define KEY=VALUE, -I DIR
 bazel test --config=proto //...                           # prototyping mode (= --define=ipu_proto=1); CI runs both modes
 bazel build --config=docs //docs:build_docs               # docs site, offline (bazel-bin/docs/site.tar)

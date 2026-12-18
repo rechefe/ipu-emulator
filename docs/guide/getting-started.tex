@@ -1297,10 +1297,13 @@ $ bazel run //kernels/elementwise/residual_add -- --alias-report aliases.json
 
 A kernel whose \texttt{kernel.toml} has a \texttt{[benchmark]} table runs its
 benchmark sizes with \texttt{--benchmark} and prints the statistics per size
-(\texttt{--markdown FILE} writes the table too):
+(\texttt{--markdown FILE} writes the table too). The benchmark sizes are
+no declared cases, so their goldens come from PyTorch in-process: run them
+through the kernel's \texttt{:run} target (\texttt{<entry>\_run} for a registry
+entry):
 
 \begin{termcmdtop}
-$ bazel run //kernels/convolutions:depthwise_conv_universal -- --benchmark
+$ bazel run //kernels/convolutions:depthwise_conv_universal_run -- --benchmark
 \end{termcmdtop}
 \begin{termout}
 | point | format | result | cycles | cyc/in_channels | mult% | acc% | lanes% | ident% | effMAC% |

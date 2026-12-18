@@ -287,8 +287,10 @@ code --install-extension ipu-asm.vsix
   kernel is already formatted. A checkout's assembler formats the document or
   selection (`ipu-as format`) where it can. Typing indents after a label, splits code after
   a typed `;;` and moves a label to column 0 on `:`.
-- **Buttons** on a kernel's `.asm`: Run (`bazel run <target> -- --case default`),
-  Debug (the same with `--config=debug`), Test (`bazel test <target>`) and
+- **Buttons** on a kernel's `.asm`: Run (`bazel run <kernel>:run -- --case default`,
+  or `<family>:<entry>_run`: the target that runs the PyTorch reference in-process,
+  so a case with other values runs too), Debug (the same with `--config=debug`),
+  Test (`bazel test <kernel>`, the cases against the golden archive) and
   Benchmark if it has one. They run in a terminal named after the kernel,
   reused only when its shell is idle.
 - **Cases**, in the sidebar (a case's pencil, a kernel's +): a form with a

@@ -15,7 +15,7 @@ const { test, main } = require('./harness');
 const kernel = {
   op: 'identity', variant: '', family: 'reshape',
   asm: 'kernels/reshape/identity/identity.asm',
-  targets: { run: '//kernels/reshape/identity:identity', test: '//kernels/reshape/identity:identity' },
+  targets: { run: '//kernels/reshape/identity:run', test: '//kernels/reshape/identity:identity' },
   cases: {
     // A case listing options (//kernels:manifest lists none: a case's values are fixed by its name).
     default: { options: {
@@ -35,10 +35,10 @@ test('kernel commands: default options as flags, case and options after --, benc
   assert.strictEqual(runs.optionArgs(kernel.cases.default), "--rows 4 --label 'it'\\''s' --no-wide");
   const bench = { ...kernel, targets: { ...kernel.targets, benchmark: '//x:benchmark_identity' } };
   for (const [k, mode, options, command] of [
-    [kernel, 'run', { caseName: 'default', options: '--rows 8' }, 'bazel run //kernels/reshape/identity:identity -- --case default --rows 8'],
+    [kernel, 'run', { caseName: 'default', options: '--rows 8' }, 'bazel run //kernels/reshape/identity:run -- --case default --rows 8'],
     [kernel, 'debug', { caseName: 'default', flags: ['--define=ipu_proto=1'] },
-      'bazel run --config=debug --define=ipu_proto=1 //kernels/reshape/identity:identity -- --case default'],
-    [kernel, 'run', { caseName: 'a b' }, "bazel run //kernels/reshape/identity:identity -- --case 'a b'"], // shell characters quoted
+      'bazel run --config=debug --define=ipu_proto=1 //kernels/reshape/identity:run -- --case default'],
+    [kernel, 'run', { caseName: 'a b' }, "bazel run //kernels/reshape/identity:run -- --case 'a b'"], // shell characters quoted
     [kernel, 'test', undefined, 'bazel test //kernels/reshape/identity:identity'],
     [kernel, 'benchmark', undefined, null],
     [bench, 'benchmark', undefined, 'bazel run //x:benchmark_identity'],
@@ -128,6 +128,10 @@ if (manifestPath) {
       assert.strictEqual(shared ? found.kernel.asm : found.name, shared ? k.asm : name);
       for (const [caseName, c] of Object.entries(k.cases)) assert(runs.kernelCommand(k, 'run', { caseName, options: runs.optionArgs(c) }));
       assert(runs.kernelCommand(k, 'test'));
+      // Run and Debug go to the torch-enabled CLI (:run, :<entry>_run), not the test
+      // target, whose golden archive holds no run with edited options (#341).
+      assert.match(k.targets.run, /(:run|_run)$/, `${name}: run target ${k.targets.run}`);
+      assert.notStrictEqual(k.targets.run, k.targets.test, name);
     }
     assert(runs.kernelsRoot(real));
   });

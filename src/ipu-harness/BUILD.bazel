@@ -361,6 +361,33 @@ py_pytest_test(
     ],
 )
 
+# What every golden action runs (kernels/defs.bzl, #341): a kernel's reference on
+# its request. Its own small closure (no rest of the harness, no family code;
+# the shared references alone), so editing the harness reruns no PyTorch.
+py_library(
+    name = "golden_evaluate_lib",
+    srcs = [
+        "src/ipu_harness/__init__.py",
+        "src/ipu_harness/_golden_files.py",
+        "src/ipu_harness/_plugins.py",
+        "src/ipu_harness/_reference_call.py",
+        "src/ipu_harness/golden_evaluate.py",
+    ],
+    imports = ["src"],
+    deps = [requirement("numpy")],
+)
+
+py_binary(
+    name = "golden_evaluate",
+    srcs = ["src/ipu_harness/golden_evaluate.py"],
+    main = "src/ipu_harness/golden_evaluate.py",
+    deps = [
+        ":golden_evaluate_lib",
+        "//src/ipu-kernels:reference_ops",
+        requirement("torch"),
+    ],
+)
+
 # What every :assemble_<name> runs (kernels/defs.bzl): the default case's .bin.
 py_binary(
     name = "kernel_bin",
@@ -372,6 +399,7 @@ py_binary(
 # What every ipu_kernel() target runs (E06-13, kernels/defs.bzl): the entry, the
 # generated case x format tests and their fixtures (pytest, so not in the library).
 exports_files([
+    "src/ipu_harness/goldens.py",
     "src/ipu_harness/kernel_test.py",
     "src/ipu_harness/manifest_json.py",
     "src/ipu_harness/registry_bzl.py",
@@ -474,6 +502,42 @@ py_pytest_test(
         requirement("pytest"),
         requirement("torch"),
     ],
+)
+
+# Golden archives (#341): the request, the archive, a run held to it, bit for
+# bit the in-process golden; torch builds the scale kernel's archives here.
+py_pytest_test(
+    name = "test_goldens",
+    srcs = ["test/test_goldens.py"],
+    deps = [
+        ":ipu_harness_lib",
+        ":scale_kernel",
+        requirement("numpy"),
+        requirement("pytest"),
+        requirement("torch"),
+    ],
+)
+
+# The real //kernels/elementwise/scale target passes with torch not importable
+# in its interpreter (#341): no torch here either, only the target's archive.
+py_pytest_test(
+    name = "test_kernel_target_no_torch",
+    srcs = ["test/test_kernel_target_no_torch.py"],
+    data = [
+        "test/torch_probe.py",
+        "//kernels/elementwise/scale",
+        "//kernels/elementwise/scale:scale_files",
+        "//kernels/elementwise/scale:scale_goldens",
+        "@rules_python_pytest//python_pytest:pytest_shim.py",
+    ],
+    env = {
+        "PYTEST_SHIM": "$(rootpath @rules_python_pytest//python_pytest:pytest_shim.py)",
+        "SCALE_GOLDENS": "$(rootpath //kernels/elementwise/scale:scale_goldens)",
+        "SCALE_TARGET": "$(rootpath //kernels/elementwise/scale)",
+        "SCALE_TOML": "kernels/elementwise/scale/kernel.toml",
+        "TORCH_PROBE": "$(rootpath test/torch_probe.py)",
+    },
+    deps = [requirement("pytest")],
 )
 
 # Table IDs: the binder, the IDs a run writes and binds, a chain's keep, retag

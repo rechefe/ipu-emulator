@@ -157,7 +157,7 @@ Elementwise `y = a + b` over `[channels, height, width]` FP32, one channel per
 
 ```bash
 bazel run //kernels:query -- residual_add num_channels=64
-bazel run //kernels/elementwise/residual_add -- --benchmark
+bazel run //kernels/elementwise/residual_add:run -- --benchmark
 ```
 
 ## Data layout

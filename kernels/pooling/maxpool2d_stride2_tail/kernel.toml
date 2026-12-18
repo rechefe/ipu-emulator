@@ -83,7 +83,7 @@ padding = 0
 generator = "../gen.py:seeded_normal"
 
 # The benchmark points and cycle limit (bazel run
-# :maxpool2d_stride2_tail -- --benchmark).
+# :run -- --benchmark).
 [benchmark]
 points = [
     { channels = 1, height = 2, width = 260 },

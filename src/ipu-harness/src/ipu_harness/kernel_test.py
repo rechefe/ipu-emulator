@@ -1,22 +1,28 @@
-"""The entry of every ``ipu_kernel()`` target (E06-13).
+"""The entry of every ``ipu_kernel()`` test target and ``:run`` (E06-13).
 
-    bazel test //kernels/<family>/<name>          # every case x format
-    bazel run  //kernels/<family>/<name> -- ...   # one case: the CLI (E06-11)
+    bazel test //kernels/<family>/<name>            # every case x format, no PyTorch
+    bazel test //kernels/<family>/<name>:<name>_tests  # the folder's own test_*.py
+    bazel run  //kernels/<family>/<name> -- ...     # one declared case: the CLI
+    bazel run  //kernels/<family>/<name>:run -- ...  # any run, the reference in-process
 
 Bazel sets ``BUILD_WORKING_DIRECTORY`` for ``bazel run``, test rules included,
 and not for ``bazel test``; ``BAZEL_TEST`` alone cannot tell them apart (both
 run test-setup.sh). Under ``bazel test`` the pytest shim of the
 rules_python_pytest module runs, so its filtering, XML report and sharding
-apply, over the generated tests (:mod:`ipu_harness.kernel_cases`) and, in
-the default tier, the kernel folder's own ``test_*.py``. Their fixtures, and
-the sharding the shim asks for, come from :mod:`ipu_harness.kernel_fixtures`.
-A folder's tests may import modules beside them: the folder is on the path.
+apply, over the generated tests (:mod:`ipu_harness.kernel_cases`) or the
+kernel folder's own ``test_*.py``. Their fixtures, and the sharding the shim
+asks for, come from :mod:`ipu_harness.kernel_fixtures`. A folder's tests may
+import modules beside them: the folder is on the path.
 
-Arguments (the macro passes the first three): the kernel, the shim, the case
-tier (``default`` or ``nightly``), then the user's. The kernel is its
-``kernel.toml``, or ``<registry.toml>::<name>`` for a family entry (E06-17,
-``ipu_kernel_family()``). An entry runs the generated tests only: its
-template's own ``test_*.py`` run under the template's target.
+Arguments (the macro passes the first four): the kernel, the shim, the suite,
+the golden archive, then the user's. The kernel is its ``kernel.toml``, or
+``<registry.toml>::<name>`` for a family entry (E06-17,
+``ipu_kernel_family()``). The suite is a case tier (``default`` or
+``nightly``: the generated tests of its cases) or ``own`` (the folder's
+``test_*.py``). The archive (:mod:`ipu_harness.goldens`, built by Bazel) holds
+the tier's goldens, so the generated tests and the CLI need no PyTorch; ``-``
+for none, where the reference runs in-process (``own`` and ``:run``, which
+have PyTorch).
 """
 
 from __future__ import annotations
@@ -27,10 +33,14 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
-#: Where the generated tests find the kernel (a folder, or ``<registry.toml>::<name>``)
-#: and the tier they run.
+#: Where the generated tests find the kernel (a folder, or ``<registry.toml>::<name>``),
+#: the tier they run and its golden archive.
 KERNEL_ENV = "IPU_KERNEL"
 TIER_ENV = "IPU_KERNEL_TIER"
+GOLDENS_ENV = "IPU_KERNEL_GOLDENS"
+#: The suite of a folder's own tests, and the archive argument for none.
+OWN = "own"
+NO_GOLDENS = "-"
 PLUGINS_ENV = "PYTEST_PLUGINS"
 
 
@@ -71,21 +81,34 @@ def kernel_ref(arg: str) -> tuple[str, Path | None]:
     return str(directory), directory
 
 
+def _test_files(suite: str, directory: Path | None) -> list[str]:
+    """What pytest runs: the generated tests, or the folder's own (none for an entry)."""
+    if suite != OWN:
+        from ipu_harness import kernel_cases
+
+        return [str(Path(kernel_cases.__file__))]
+    return [str(p) for p in sorted(directory.glob("test_*.py"))] if directory is not None else []
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Run the kernel's tests, or (under ``bazel run``) the CLI. Returns the exit code."""
-    kernel, shim, tier, *args = sys.argv[1:] if argv is None else argv
+    kernel, shim, suite, goldens, *args = sys.argv[1:] if argv is None else argv
     ref, directory = kernel_ref(kernel)
+    archive = None if goldens == NO_GOLDENS else os.path.abspath(goldens)
     if _bazel_run():
         from ipu_harness import cli
 
-        return cli.main([ref, *args])
-    from ipu_harness import kernel_cases
-
-    own = directory if tier == "default" else None
-    extra = [str(p) for p in sorted(own.glob("test_*.py"))] if own is not None else []
-    saved = {name: os.environ.get(name) for name in (KERNEL_ENV, TIER_ENV, PLUGINS_ENV)}
+        return cli.main([ref, *args], goldens=None if archive is None else Path(archive))
+    files = _test_files(suite, directory)
+    saved = {
+        name: os.environ.get(name) for name in (KERNEL_ENV, TIER_ENV, GOLDENS_ENV, PLUGINS_ENV)
+    }
     os.environ[KERNEL_ENV] = ref
-    os.environ[TIER_ENV] = tier
+    os.environ[TIER_ENV] = "default" if suite == OWN else suite
+    if archive is None:
+        os.environ.pop(GOLDENS_ENV, None)
+    else:
+        os.environ[GOLDENS_ENV] = archive
     # The fixtures and sharding plugin, by environment: the shim rewrites
     # arguments that do not start with "--" under an upper-case --test_filter.
     os.environ[PLUGINS_ENV] = "ipu_harness.kernel_fixtures"
@@ -97,8 +120,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         sys.argv = [
             shim,
             "--import-mode=importlib",
-            str(Path(kernel_cases.__file__)),
-            *extra,
+            *files,
             *args,
         ]
         runpy.run_path(shim, run_name="__main__")

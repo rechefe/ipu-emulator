@@ -2,20 +2,26 @@
 
 Loaded by :mod:`ipu_harness.kernel_test` as a plugin, so the generated tests and
 a kernel folder's own ``test_*.py`` share them, and one assembly cache: a
-program renders and assembles once per distinct case values.
+program renders and assembles once per distinct case values. Under a target
+with a golden archive (the generated tests), ``run_case`` holds each run to
+the archive's goldens unless the options name their own; without one (a
+folder's own tests), the reference runs in-process.
 """
 
 from __future__ import annotations
 
+import dataclasses
 import os
 from collections.abc import Callable
+from pathlib import Path
 
 import pytest
 
 from ipu_harness.assembly import AssemblyCache
 from ipu_harness.cases import Case, expand
 from ipu_harness.family import load_kernel
-from ipu_harness.kernel_test import KERNEL_ENV, TIER_ENV
+from ipu_harness.goldens import GoldenArchive
+from ipu_harness.kernel_test import GOLDENS_ENV, KERNEL_ENV, TIER_ENV
 from ipu_harness.manifest import KernelManifest
 from ipu_harness.runner import RunOptions, RunResult, run_kernel
 from ipu_harness.variants import Variant
@@ -45,11 +51,22 @@ def cases(kernel: KernelManifest) -> tuple[Case, ...]:
 
 
 @pytest.fixture(scope="session")
-def run_case(kernel: KernelManifest) -> RunCase:
-    """``run_case(case, fmt, options=None)``: :func:`run_kernel` with the shared cache."""
+def goldens() -> GoldenArchive | None:
+    """The target's golden archive, if it has one."""
+    path = os.environ.get(GOLDENS_ENV)
+    return None if path is None else GoldenArchive(Path(path))
+
+
+@pytest.fixture(scope="session")
+def run_case(kernel: KernelManifest, goldens: GoldenArchive | None) -> RunCase:
+    """``run_case(case, fmt, options=None)``: :func:`run_kernel` with the shared
+    cache, held to the target's golden archive when it has one."""
     cache = AssemblyCache()
 
     def run(case: Case, fmt: Variant, options: RunOptions | None = None) -> RunResult:
+        options = options or RunOptions()
+        if options.goldens is None and goldens is not None:
+            options = dataclasses.replace(options, goldens=goldens)
         return run_kernel(kernel, case, fmt, options, cache=cache)
 
     return run

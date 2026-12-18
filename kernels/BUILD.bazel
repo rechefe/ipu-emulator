@@ -107,3 +107,23 @@ py_binary(
         "//src/ipu-harness:ipu_harness_lib",
     ],
 )
+
+# An edit to one kernel's files reruns that kernel's golden (PyTorch) action and
+# no other's (#341): every golden and request action's inputs, as Bazel analyses
+# them (:golden_actions), against each kernel's folder (:kernel_targets).
+py_pytest_test(
+    name = "test_golden_actions",
+    size = "small",
+    srcs = ["test_golden_actions.py"],
+    data = [
+        ":golden_actions",
+        ":kernel_targets",
+        "//:.bazelrc",
+    ],
+    env = {
+        "BAZELRC": "$(rootpath //:.bazelrc)",
+        "GOLDEN_ACTIONS": "$(rootpath :golden_actions)",
+        "KERNEL_TARGETS": "$(rootpath :kernel_targets)",
+    },
+    deps = [requirement("pytest")],
+)

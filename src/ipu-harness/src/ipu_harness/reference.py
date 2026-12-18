@@ -13,29 +13,17 @@ so loading a kernel, or running one against ``expected`` files, needs no torch.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
-from typing import Any
-
-import numpy as np
-
-from ipu_harness._codec import Array
-from ipu_harness._plugins import import_named, load_file
+from ipu_harness._reference_call import (
+    SHARED,
+    ReferenceFn,
+    ReferenceLoadError,
+    evaluate,
+    load_function,
+)
 from ipu_harness.manifest import KernelManifest
-from ipu_harness.params import PlanError, Value
+from ipu_harness.params import PlanError
 
 __all__ = ["ReferenceFn", "evaluate", "load_reference"]
-
-#: ``fn(**inputs, **params) -> {output name: tensor}``.
-ReferenceFn = Callable[..., Mapping[str, Any]]
-
-#: Where the shared references live, by operation name.
-SHARED = "ipu_kernels.reference.ops"
-
-
-def _callable(found: object, what: str, manifest: KernelManifest, key: str) -> ReferenceFn:
-    if not callable(found):
-        raise PlanError(manifest, key, f"{what} is not a function")
-    return found
 
 
 def load_reference(manifest: KernelManifest, *, shared: str = SHARED) -> ReferenceFn | None:
@@ -53,65 +41,7 @@ def load_reference(manifest: KernelManifest, *, shared: str = SHARED) -> Referen
             located at ``golden.reference`` or ``golden.op``.
     """
     golden = manifest.golden
-    if golden.reference is not None:
-        file, _, name = golden.reference.partition(":")
-        path = manifest.directory / file
-        try:
-            module = load_file(path)
-        except Exception as error:
-            raise PlanError(
-                manifest, "golden.reference", f"cannot load {file}: {type(error).__name__}: {error}"
-            ) from error
-        return _callable(
-            getattr(module, name, None), golden.reference, manifest, "golden.reference"
-        )
-    if golden.op is not None:
-        try:
-            ops = import_named(shared)
-        except Exception as error:
-            raise PlanError(
-                manifest, "golden.op", f"cannot import {shared}: {type(error).__name__}: {error}"
-            ) from error
-        if ops is None:
-            raise PlanError(manifest, "golden.op", f"{shared} is not installed")
-        return _callable(
-            getattr(ops, golden.op, None), f"{shared}.{golden.op}", manifest, "golden.op"
-        )
-    return None
-
-
-def evaluate(
-    fn: ReferenceFn, inputs: Mapping[str, Array], params: Mapping[str, Value]
-) -> dict[str, Array]:
-    """``fn``'s outputs for one case.
-
-    Args:
-        fn: From :func:`load_reference`.
-        inputs: Each input as the format holds it (``inputs_for``); passed as
-            float64 torch tensors.
-        params: The case's parameters, passed as keywords.
-
-    Returns:
-        Each output, by name, as a float64 array.
-
-    Raises:
-        TypeError: ``fn`` returned something other than a mapping of tensors
-            or arrays by name.
-    """
-    import torch  # test-only (Q74b): only a comparison against a reference needs it
-
-    # Copies: a reference that works in place must not change the case's inputs.
-    tensors = {
-        name: torch.from_numpy(np.array(a, dtype=np.float64, copy=True))
-        for name, a in inputs.items()
-    }
-    made = fn(**tensors, **params)
-    if not isinstance(made, Mapping):
-        raise TypeError(f"the reference returned {type(made).__name__}, not outputs by name")
-    out = {}
-    for name, value in made.items():
-        if isinstance(value, torch.Tensor):
-            # float64 first: NumPy has no bfloat16.
-            value = value.detach().to(torch.float64).cpu().numpy()
-        out[name] = np.asarray(value, dtype=np.float64)
-    return out
+    try:
+        return load_function(manifest.directory, golden.reference, golden.op, shared)
+    except ReferenceLoadError as error:
+        raise PlanError(manifest, error.key, error.message) from error.__cause__

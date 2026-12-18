@@ -1,20 +1,27 @@
 """The entry of every ipu_kernel() target (E06-13), run as Bazel runs it.
 
-``main(toml, shim, tier, *args)`` with ``BAZEL_TEST`` set runs the generated
-tests through the real rules_python_pytest shim; with
-``BUILD_WORKING_DIRECTORY`` set it runs the CLI. Each test works on a copy of
-//kernels/elementwise/scale, so it can plant files.
+``main(toml, shim, suite, goldens, *args)`` with ``BAZEL_TEST`` set runs the
+generated tests (or the folder's own) through the real rules_python_pytest
+shim; with ``BUILD_WORKING_DIRECTORY`` set it runs the CLI. Each test works on
+a copy of //kernels/elementwise/scale, so it can plant files, and builds its
+golden archive as the Bazel actions do (``ipu_harness.goldens``).
 """
 
 from __future__ import annotations
 
 import os
 import shutil
+import sys
+import tempfile
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 from ipu_harness import kernel_test
+from ipu_harness.family import load_kernel
+from ipu_harness.golden_evaluate import write_archive
+from ipu_harness.goldens import write_request
 from ipu_harness.kernel_bin import default_bin
 
 #: Bazel runs the test from the runfiles root of the main repository.
@@ -37,8 +44,21 @@ def scale(tmp_path, monkeypatch):
     return directory
 
 
+RUN = "//kernels/elementwise/scale:run"
+
+
+def _goldens(kernel: str, tier: str = "default") -> str:
+    """The kernel's golden archive of ``tier``, built as its Bazel actions build it."""
+    out = Path(tempfile.mkdtemp(dir=os.environ.get("TEST_TMPDIR")))
+    write_request(out / "request.zip", load_kernel(kernel), tier, RUN)
+    write_archive(out / "request.zip", out / "goldens.zip")
+    return str(out / "goldens.zip")
+
+
 def _test(directory: Path, tier: str = "default", *args: str) -> int:
-    return kernel_test.main([str(directory / "kernel.toml"), SHIM, tier, "-v", *args])
+    toml = str(directory / "kernel.toml")
+    goldens = kernel_test.NO_GOLDENS if tier == "own" else _goldens(str(directory), tier)
+    return kernel_test.main([toml, SHIM, tier, goldens, "-v", *args])
 
 
 def test_every_case_in_every_format(scale, capsys):
@@ -62,7 +82,7 @@ def test_a_wrong_program_names_the_case_format_index_and_tier(scale, capsys):
     assert "worst at [" in out
 
 
-def test_the_folders_own_tests_run_in_the_default_target(scale, capsys):
+def test_the_folders_own_tests_run_in_their_own_target(scale, capsys):
     (scale / "helpers.py").write_text("WANT = ['default', 'one_row']\n")
     (scale / "test_extra.py").write_text(
         "from helpers import WANT\n\n\n"
@@ -71,10 +91,20 @@ def test_the_folders_own_tests_run_in_the_default_target(scale, capsys):
         "    assert [c.name for c in cases][:2] == WANT\n"
         "    assert run_case(cases[1], cases[1].formats[0]).passed\n"
     )
-    assert _test(scale) == 0
-    assert "test_extra.py::test_extra PASSED" in capsys.readouterr().out
-    assert _test(scale, "nightly") == 0  # not in the nightly target
-    assert "test_extra" not in capsys.readouterr().out
+    assert _test(scale, "own") == 0
+    out = capsys.readouterr().out
+    assert "test_extra.py::test_extra PASSED" in out and "test_case[" not in out
+    for tier in ("default", "nightly"):  # not in the case targets
+        assert _test(scale, tier) == 0
+        assert "test_extra" not in capsys.readouterr().out
+
+
+def test_the_generated_tests_run_without_torch(scale, capsys, monkeypatch):
+    goldens = _goldens(str(scale))
+    monkeypatch.setitem(sys.modules, "torch", None)  # import torch raises ImportError
+    toml = str(scale / "kernel.toml")
+    assert kernel_test.main([toml, SHIM, "default", goldens, "-v"]) == 0
+    assert capsys.readouterr().out.count(" PASSED") == 7
 
 
 def test_nightly_cases_run_only_in_the_nightly_target(scale, capsys):
@@ -105,12 +135,29 @@ def test_a_test_filter_selects_runs(scale, capsys, monkeypatch):
     assert out.count(" PASSED") == 1 and "test_case[default-" not in out
 
 
-def test_bazel_run_runs_the_cli(scale, capsys, monkeypatch, tmp_path):
+def test_bazel_run_runs_the_cli_on_the_archive(scale, capsys, monkeypatch, tmp_path):
+    goldens = _goldens(str(scale))
     monkeypatch.setenv("BUILD_WORKING_DIRECTORY", str(tmp_path))
+    monkeypatch.setitem(sys.modules, "torch", None)
     toml = str(scale / "kernel.toml")
-    assert kernel_test.main([toml, SHIM, "default", "--case", "one_row", "--format", "fp32"]) == 0
+    case = ["--case", "one_row", "--format", "fp32"]
+    assert kernel_test.main([toml, SHIM, "default", goldens, *case]) == 0
     [line] = capsys.readouterr().out.splitlines()
     assert line.startswith("scale/one_row/fp32: PASS  cycles=") and "MAC util=" in line
+    # Another input: no golden in the archive, so the error names :run.
+    np.save(tmp_path / "x.npy", np.ones((1, 128)))
+    assert kernel_test.main([toml, SHIM, "default", goldens, *case, "--input", "x=x.npy"]) == 1
+    assert f"bazel run {RUN} -- " in capsys.readouterr().err
+
+
+def test_bazel_run_of_run_calls_the_reference(scale, capsys, monkeypatch, tmp_path):
+    # :run passes no archive: the reference runs in-process, any input.
+    monkeypatch.setenv("BUILD_WORKING_DIRECTORY", str(tmp_path))
+    np.save(tmp_path / "x.npy", np.ones((1, 128)))
+    toml = str(scale / "kernel.toml")
+    case = ["--case", "one_row", "--format", "fp32", "--input", "x=x.npy"]
+    assert kernel_test.main([toml, "-", "default", kernel_test.NO_GOLDENS, *case]) == 0
+    assert capsys.readouterr().out.startswith("scale/one_row/fp32: PASS")
 
 
 # --- a registry.toml entry (E06-17), on the fixture family test/scales ---------------
@@ -120,14 +167,16 @@ SCALES = Path.cwd() / "src" / "ipu-harness" / "test" / "scales" / "registry.toml
 
 def test_an_entry_runs_the_template_cases_with_its_values(scale, capsys):
     # scale_r8_fp32: rows = 8, formats ["fp32"], cases ["default"].
-    assert kernel_test.main([f"{SCALES}::scale_r8_fp32", SHIM, "default", "-v"]) == 0
+    entry = f"{SCALES}::scale_r8_fp32"
+    assert kernel_test.main([entry, SHIM, "default", _goldens(entry), "-v"]) == 0
     out = capsys.readouterr().out
     assert "test_case[default-fp32] PASSED" in out and out.count(" PASSED") == 1
 
 
 def test_bazel_run_of_an_entry_runs_the_cli(scale, capsys, monkeypatch, tmp_path):
     monkeypatch.setenv("BUILD_WORKING_DIRECTORY", str(tmp_path))
-    assert kernel_test.main([f"{SCALES}::scale_r2", SHIM, "default", "--case", "negative"]) == 0
+    entry = f"{SCALES}::scale_r2"
+    assert kernel_test.main([entry, SHIM, "default", _goldens(entry), "--case", "negative"]) == 0
     [line] = capsys.readouterr().out.splitlines()
     assert line.startswith("scale_r2/negative/fp32: PASS")
 

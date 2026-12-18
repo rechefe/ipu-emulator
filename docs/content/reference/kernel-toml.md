@@ -31,7 +31,9 @@ another value refuses it. Without one the entry's value stands in, and a query
 that leaves out a parameter its entries fix differently is refused for it. The
 entry runs the template's cases with those values, in the template's formats
 unless it narrows them. Its Bazel targets are `//kernels/<family>:<name>`,
-`:<name>_nightly` and `:assemble_<name>`.
+`:<name>_nightly`, their golden archives `:<name>_goldens` and
+`:<name>_nightly_goldens`, `:<name>_run` (the reference in-process) and
+`:assemble_<name>`.
 
 --8<-- "generated/kernel-toml/registry.md"
 

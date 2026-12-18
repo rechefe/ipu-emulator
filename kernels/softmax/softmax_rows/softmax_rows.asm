@@ -31,7 +31,7 @@
       runs exactly 7 rows; a 130-row input runs 128 then 2. The four passes all
       branch against lr_bound (this group's size), not a fixed constant. The
       loop ends when rows_done reaches total_rows. Groups of 128 run at about
-      18 cycles per row (bazel run //kernels/softmax/softmax_rows -- --benchmark).
+      18 cycles per row (bazel run //kernels/softmax/softmax_rows:run -- --benchmark).
 
       lr_gbase = rows_done is the group's first row in the x / num / y regions;
       each pass starts its working row offset there, so row r (0..bound-1) of the

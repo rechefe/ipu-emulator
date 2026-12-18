@@ -53,7 +53,7 @@ def test_the_manifest_has_the_keys_tools_read():
     scale = manifest["kernels"]["scale"]
     assert KERNEL_KEYS <= set(scale)
     assert scale["targets"] == {
-        "run": "//kernels/elementwise/scale:scale",
+        "run": "//kernels/elementwise/scale:run",
         "test": "//kernels/elementwise/scale:scale",
         "nightly": "//kernels/elementwise/scale:scale_nightly",
     }
@@ -65,7 +65,7 @@ def test_the_manifest_has_the_keys_tools_read():
     assert manifest["families"]["elementwise"] == {"suite": "//kernels/elementwise:all"}
     # A registry entry (E07-02's projections) is a kernel of its family's package.
     entry = manifest["kernels"]["proj_qkv_144_p4"]
-    assert entry["targets"]["run"] == "//kernels/projections:proj_qkv_144_p4"
+    assert entry["targets"]["run"] == "//kernels/projections:proj_qkv_144_p4_run"
     assert manifest["families"]["projections"] == {"suite": "//kernels/projections:all"}
 
 

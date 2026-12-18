@@ -165,6 +165,9 @@ _Avoid_: golden model, oracle
 **Golden**:
 The expected output a case is compared against: the reference result or a user-supplied file.
 
+**Golden archive**:
+The reference's outputs for every case of one kernel target's tier, built by a Bazel action and never checked in. The kernel's test reads it instead of running PyTorch.
+
 **Tolerance tier**:
 A named, shared accuracy bound for comparing a kernel output with its golden in a given element format.
 

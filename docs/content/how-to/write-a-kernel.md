@@ -236,20 +236,39 @@ scale/mine/fp32: FAIL  cycles=12  MAC util=16.7%  y: FAIL at EXACT (max|err|=2 m
 Row 1, lane 5 of `y` is 14 where `2 * x` is 12. A run that faults instead
 names the fault, the PC and the source line of the word.
 
+The target does not run PyTorch. Each case's golden comes from the kernel's
+golden archive, `:scale_goldens`, which a Bazel action builds by running
+`reference.py` on every case's inputs and parameters. A cheaper action in
+front of it writes those inputs and parameters, so Bazel reruns the reference
+only when they or the folder's Python change, not when you edit the program.
+The archive is a build output; nothing is checked in.
+
 A case with `tier = "nightly"` runs in
 `//kernels/elementwise/scale:scale_nightly` instead, which only the nightly run
 (`--config=full`) runs.
+
+A folder's own `test_*.py` run in `:scale_tests`, with PyTorch, when there
+are any; `bazel test //kernels/elementwise/scale:all` runs both.
 
 ## 6. Run one case
 
 `bazel run` on the same target runs one case through the kernel runner and
 prints one report per variant: the result, the cycle count and each output's
-comparison.
+comparison. It holds the outputs to the golden archive, so it runs a case as
+`kernel.toml` declares it.
 
 ```bash
 bazel run //kernels/elementwise/scale -- --case one_row --format fp32
 bazel run //kernels/elementwise/scale -- --list-cases
 bazel run //kernels/elementwise/scale -- --case default --format all
+```
+
+A run the archive does not hold (your own `--input`, `--benchmark`, or a
+nightly case) goes through `:run` instead, which runs the reference in
+PyTorch; the target says so if you forget:
+
+```bash
+bazel run //kernels/elementwise/scale:run -- --case default --input x=x.npy
 ```
 
 Options to look inside a run:
@@ -328,7 +347,7 @@ NX8. Adding the variants is its own change. The worked examples are
 | The kernel needs | Use |
 |---|---|
 | An input or output in a layout other than row-major, such as channel-major data or packed weights | A pack transform: `pack = "<name>"` on the tensor, defined in the kernel folder's `pack.py` (one kernel's), the family folder's `kernels/<family>/pack.py` (shared by the family's kernels), or the shared `ipu_kernels.pack` (every family's). A family's transforms go in `kernels/<family>/pack.py`. Only when other Python imports names from them does the family put them in `ipu_kernels.<family>.pack` instead: the harness loads a folder's `.py` files by path, so one cannot import another (softmax's `scratch.py` imports `partition_size`). |
-| A test the generated cases cannot express, such as a property over many runs | A `test_*.py` in the folder. `bazel test` runs it too, with the fixtures `kernel`, `cases` and `run_case`. |
+| A test the generated cases cannot express, such as a property over many runs | A `test_*.py` in the folder. `:<name>_tests` runs it, with PyTorch, the fixtures `kernel`, `cases` and `run_case`, and `bazel test //kernels/<family>/<name>:all`. |
 | Several programs that run one after another on the same XMEM | A stages hook: `[kernel] stages = "stages.py:run"`. |
 | The same program at other shapes | A variant: a [`registry.toml` entry](../reference/kernel-toml.md#registrytoml) of four lines, not a new folder. |
 | A region only some cases have, or a region placed before another | `when = "<bool param>"` on the tensor (or `"not <bool param>"`, or terms joined by `and` and `or`, `and` binding tighter), or `after = "<tensor>"`. |

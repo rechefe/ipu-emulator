@@ -9,10 +9,25 @@ kernel.toml and the files they name (reference.py, data/, test_*.py). It
 declares:
 
 * :<name>: `bazel test` runs every default-tier case in every format it runs in
-  (`test_case[<case>-<format>]`) and the folder's test_*.py; `bazel run` runs
-  one case through the CLI (`-- --case NAME --format FMT ...`).
+  (`test_case[<case>-<format>]`), held to the golden archive below, without
+  PyTorch; `bazel run` runs one declared case through the CLI
+  (`-- --case NAME --format FMT ...`), held to the same archive.
 * :<name>_nightly: the cases with `tier = "nightly"` (Q73): size enormous,
   so the default tier skips it and `--config=full` (the nightly run) runs it.
+* :<name>_goldens, :<name>_nightly_goldens: each tier's golden archive
+  (ipu_harness.goldens, #341): the PyTorch reference's outputs for every case
+  in every format. A torch-free :<name>[_nightly]_request action in front of
+  each writes what the reference is given (each case's inputs as XMEM holds
+  them, and its parameters); Bazel reruns PyTorch only when those bytes, the
+  folder's Python (reference.py), the shared references or PyTorch change.
+  Build outputs, never checked in. Tagged manual: `bazel test //...` builds an
+  archive only for a test it builds (.bazelrc builds no nightly test outside
+  --config=full).
+* :<name>_tests: the folder's own test_*.py, with PyTorch (they may call it,
+  or chain kernels whose goldens run in-process), when it has any.
+* :run: `bazel run :run -- ...`: any run, the reference in-process
+  (PyTorch): `--input` files, and cases the archive does not hold.
+* :all: :<name> and :<name>_tests, which the family's :all lists.
 * :assemble_<name>: <name>.bin, the default case's program in its first
   format (ipu_harness.kernel_bin), which E07 compares with the E02 asm digest.
 * :<name>_files: the folder's files, which //kernels:tree joins.
@@ -25,68 +40,131 @@ template folder, an ordinary ipu_kernel() folder (E06-17):
 
     ipu_kernel_family(entries = ENTRIES)
 
-declares :<entry>, :<entry>_nightly and :assemble_<entry> for each entry, as
-ipu_kernel() does for a folder, and :registry_bzl_test, which fails when
-registry.bzl (written by `bazel run //kernels:update_registry_bzl`) is stale.
+declares :<entry>, :<entry>_nightly, their golden archives, :<entry>_run and
+:assemble_<entry> for each entry, as ipu_kernel() does for a folder, and
+:registry_bzl_test, which fails when registry.bzl (written by
+`bazel run //kernels:update_registry_bzl`) is stale.
 
 A family folder's own test_*.py (cross-kernel conformance, datapath and
 routing tests) run as :tests.
 """
 
 load("@ipu_deps//:requirements.bzl", "requirement")
-load("@rules_python//python:defs.bzl", "py_library", "py_test")
+load("@rules_python//python:defs.bzl", "py_binary", "py_library", "py_test")
 load("@rules_python_pytest//python_pytest:defs.bzl", "py_pytest_test")
 load("//tools:lint.bzl", "ruff_test")
 load(":families.bzl", "FAMILY_DEPS", "KERNELS")
+load(":golden_graph.bzl", "golden_action_graph")
 
 _ENTRY = "//src/ipu-harness:src/ipu_harness/kernel_test.py"
 _PYTEST_SHIM = "@rules_python_pytest//python_pytest:pytest_shim.py"
 _REGISTRY_BZL = "//src/ipu-harness:src/ipu_harness/registry_bzl.py"
 _KERNEL_BIN = "//src/ipu-harness:kernel_bin"
+_GOLDENS = "//src/ipu-harness:src/ipu_harness/goldens.py"
+_GOLDEN_EVALUATE = "//src/ipu-harness:golden_evaluate"
 
-def _kernel_targets(name, kernel, data, deps, size, shard_count):
-    """:<name> (the default tier), :<name>_nightly and :assemble_<name>.
+def _execpath(kernel):
+    return kernel.replace("$(rootpath ", "$(execpath ")
+
+def _golden_targets(target, tier, kernel, data, reference, family, run):
+    """:<target>_request and :<target>_goldens: the golden archive of one tier.
+
+    Args:
+        target: :<name> or :<name>_nightly, whose archive this is.
+        tier: the case tier.
+        kernel: the kernel, as _kernel_targets takes it.
+        data: the files the kernel reads (the request's inputs).
+        reference: the kernel folder's Python: the reference the archive's
+            action loads (the only kernel files it reads).
+        family: the family package, whose :golden_request the request
+            action runs (the golden action runs _GOLDEN_EVALUATE, which
+            carries the shared references and nothing of the family).
+        run: the label of the kernel's :run, for the message of a run the
+            archive does not hold.
+    """
+    request_tool = "//%s:golden_request" % family
+    native.genrule(
+        name = target + "_request",
+        srcs = data,
+        outs = [target + ".request.zip"],
+        tools = [request_tool],
+        cmd = "$(execpath %s) %s %s %s $@" % (request_tool, _execpath(kernel), tier, run),
+        tags = ["manual"],
+        visibility = ["//visibility:public"],
+    )
+    native.genrule(
+        name = target + "_goldens",
+        srcs = [":" + target + "_request"] + reference,
+        outs = [target + ".goldens.zip"],
+        tools = [_GOLDEN_EVALUATE],
+        cmd = "$(execpath %s) $(execpath :%s_request) $@" % (_GOLDEN_EVALUATE, target),
+        tags = ["manual"],
+        visibility = ["//visibility:public"],
+    )
+
+def _kernel_targets(name, kernel, data, deps, size, shard_count, reference, family, run, run_deps = []):
+    """:<name> (the default tier), :<name>_nightly, their golden archives,
+    :assemble_<name> and the torch-enabled `run`.
 
     Args:
         name: the kernel's name.
         kernel: the kernel, by its files' $(rootpath): kernel.toml, or
             <registry.toml>::<entry> (kernel_test.py's first argument).
         data: the files the kernel reads.
-        deps: the tests' libraries.
+        deps: the tests' libraries, without PyTorch.
         size: the test size of :<name>.
         shard_count: shards of :<name> and :<name>_nightly.
+        reference: the kernel folder's Python, which the golden actions load.
+        family: the family package.
+        run: the name of the torch-enabled target that runs the CLI.
+        run_deps: more libraries of `run` only (a family's extra_deps): the
+            torch-free :<name> and :<name>_nightly never get them, so a
+            library that brings PyTorch cannot reach the tests that must run
+            without it.
     """
     native.genrule(
         name = "assemble_" + name,
         srcs = data,
         outs = [name + ".bin"],
         tools = [_KERNEL_BIN],
-        cmd = "$(execpath %s) %s $@" % (_KERNEL_BIN, kernel.replace("$(rootpath ", "$(execpath ")),
+        cmd = "$(execpath %s) %s $@" % (_KERNEL_BIN, _execpath(kernel)),
         visibility = ["//visibility:public"],
     )
+    run_label = "//%s:%s" % (native.package_name(), run)
     for target, tier, target_size, tags in [
         (name, "default", size, []),
         (name + "_nightly", "nightly", "enormous", ["nightly"]),
     ]:
+        _golden_targets(target, tier, kernel, data, reference, family, run_label)
         py_test(
             name = target,
             srcs = [_ENTRY, _PYTEST_SHIM],
             main = _ENTRY,
-            args = [kernel, "$(location " + _PYTEST_SHIM + ")", tier],
-            data = data,
+            args = [kernel, "$(location " + _PYTEST_SHIM + ")", tier, "$(rootpath :%s_goldens)" % target],
+            data = data + [":%s_goldens" % target],
             deps = deps,
             legacy_create_init = False,
             size = target_size,
             shard_count = shard_count,
             tags = tags,
+            visibility = ["//visibility:public"],
         )
+    py_binary(
+        name = run,
+        srcs = [_ENTRY],
+        main = _ENTRY,
+        args = [kernel, "-", "default", "-"],
+        data = data,
+        deps = deps + [requirement("torch")] + run_deps,
+        legacy_create_init = False,
+    )
 
 def _test_deps(family_package):
+    """The libraries of a kernel's torch-free targets."""
     return [
         "//" + family_package + ":lib",
         "//src/ipu-harness:kernel_test_lib",
         requirement("pytest"),
-        requirement("torch"),
     ]
 
 def ipu_kernel(name = None, extra_deps = [], size = "large", shard_count = None, uses = []):
@@ -94,11 +172,13 @@ def ipu_kernel(name = None, extra_deps = [], size = "large", shard_count = None,
 
     Args:
         name: the kernel's name; default the folder's (the last path component).
-        extra_deps: libraries the folder's test_*.py import.
-        size: the test size of :<name> (kernels run in the emulator).
-        shard_count: shards of :<name> and :<name>_nightly; set it for a kernel
-            with more than about 60 case x format runs, so a shard keeps inside
-            the CI budget (Starlark cannot read kernel.toml to count them).
+        extra_deps: libraries the folder's test_*.py import (:<name>_tests only).
+        size: the test size of :<name> and :<name>_tests (kernels run in the
+            emulator).
+        shard_count: shards of :<name>, :<name>_nightly and :<name>_tests; set
+            it for a kernel with more than about 60 case x format runs, so a
+            shard keeps inside the CI budget (Starlark cannot read kernel.toml
+            to count them).
         uses: kernels of the same family whose files this one reads, by
             folder name: a stages hook that runs their programs (E06-14:
             `ctx.run_stage("../<kernel>/<any>.asm")`), or a pack or test module
@@ -115,6 +195,14 @@ def ipu_kernel(name = None, extra_deps = [], size = "large", shard_count = None,
         srcs = files,
         visibility = ["//visibility:public"],
     )
+    # The folder's Python but its tests: the reference a golden action loads
+    # (with gen.py and pack.py, which it does not read but cannot tell apart).
+    own_tests = native.glob(["test_*.py"], allow_empty = True)
+    native.filegroup(
+        name = name + "_py",
+        srcs = native.glob(["**/*.py"], exclude = ["**/test_*.py"], allow_empty = True),
+        visibility = ["//visibility:public"],
+    )
     # The family is the parent package. Its library and files only (E06-18):
     # editing another family's kernel reruns none of these tests. `uses` adds a
     # same-family kernel's files (E06-14 stages).
@@ -126,7 +214,26 @@ def ipu_kernel(name = None, extra_deps = [], size = "large", shard_count = None,
     # The folder's Python (reference.py, test_*.py), in //kernels:lint; a
     # template whose reference is a shared op may have none (E07-02).
     ruff_test(name = "ruff", srcs = native.glob(["**/*.py"], allow_empty = True))
-    _kernel_targets(name, "$(rootpath kernel.toml)", data, _test_deps(family) + extra_deps, size, shard_count)
+    kernel = "$(rootpath kernel.toml)"
+    deps = _test_deps(family)
+    _kernel_targets(name, kernel, data, deps, size, shard_count, [":" + name + "_py"], family, "run")
+    if own_tests:
+        py_test(
+            name = name + "_tests",
+            srcs = [_ENTRY, _PYTEST_SHIM],
+            main = _ENTRY,
+            args = [kernel, "$(location " + _PYTEST_SHIM + ")", "own", "-"],
+            data = data,
+            deps = deps + [requirement("torch")] + extra_deps,
+            legacy_create_init = False,
+            size = size,
+            shard_count = shard_count,
+        )
+    native.test_suite(
+        name = "all",
+        tests = [":" + name] + ([":" + name + "_tests"] if own_tests else []),
+        visibility = ["//visibility:public"],
+    )
 
 def ipu_kernel_family(
         entries = [],
@@ -147,8 +254,11 @@ def ipu_kernel_family(
     * :files: its shared files (*.asm, *.asm.j2 macros, registry.toml, *.npy,
       and any *.py the harness loads by path), with the :files of each family
       it uses.
-    * :all: every kernel test of the family (the manifest's family suite),
-      its entries' and :tests included.
+    * :all: every kernel test of the family (the manifest's family suite):
+      each kernel's :all (its cases and its folder's tests), its entries'
+      and :tests.
+    * :golden_request: the tool of its kernels' request actions
+      (ipu_harness.goldens), on :lib: the family's packs and generators.
     * :tests: the family folder's own test_*.py (conformance, datapath and
       routing tests across its kernels), when it has any: pytest, with the
       family's :lib and :files and every kernel's and template's files, so
@@ -169,8 +279,9 @@ def ipu_kernel_family(
         kernels_lib: the family's ipu_kernels library; default
             //src/ipu-kernels:ipu_kernels_<family>. A fixture family
             outside kernels/ names the shared one.
-        extra_deps: libraries the template folders' Python imports, for the
-            entries' tests (as ipu_kernel()'s), and the family's :tests.
+        extra_deps: libraries the family's :tests import, and the entries'
+            torch-enabled :<entry>_run (never the torch-free :<entry> and
+            :<entry>_nightly, which hold the runs to the golden archive).
         size: the test size of each :<entry>, as ipu_kernel()'s.
         shard_count: shards of :<entry> and :<entry>_nightly, by entry name,
             for an entry with more than about 60 case x format runs.
@@ -189,6 +300,16 @@ def ipu_kernel_family(
             "//src/ipu-harness:ipu_harness_lib",
             kernels_lib or "//src/ipu-kernels:ipu_kernels_" + family,
         ] + ["//kernels/" + other + ":lib" for other in uses],
+        visibility = ["//visibility:public"],
+    )
+    # The request actions' tool (ipu_kernel()): the family's own code only, so
+    # editing another family's reruns none of its requests.
+    py_binary(
+        name = "golden_request",
+        srcs = [_GOLDENS],
+        main = _GOLDENS,
+        deps = [":lib"],
+        legacy_create_init = False,
         visibility = ["//visibility:public"],
     )
     # The family's own tests are linted, not data: editing one reruns only :tests.
@@ -215,7 +336,7 @@ def ipu_kernel_family(
             name = target,
             srcs = srcs,
             data = [":files"] + ["//%s/%s:%s_files" % (package, k, k) for k in sorted(folders.keys())] + tests_data,
-            deps = _test_deps(package) + (["//kernels:all_kernels"] if tests_tree else []) + extra_deps +
+            deps = _test_deps(package) + [requirement("torch")] + (["//kernels:all_kernels"] if tests_tree else []) + extra_deps +
                    (["//tools:pytest_shard_plugin"] if shards else []),
             args = ["-p", "pytest_shard_plugin"] if shards else [],
             size = test_size,
@@ -225,7 +346,7 @@ def ipu_kernel_family(
         )
     native.test_suite(
         name = "all",
-        tests = ["//%s/%s:%s" % (package, kernel, kernel) for kernel in KERNELS.get(family, [])] +
+        tests = ["//%s/%s:all" % (package, kernel) for kernel in KERNELS.get(family, [])] +
                 [":" + entry["name"] for entry in entries] + ([":tests"] if family_tests else []),
         visibility = ["//visibility:public"],
     )
@@ -248,13 +369,18 @@ def ipu_kernel_family(
     template_files = ["//%s/%s:%s_files" % (package, t, t) for t in templates]
     for entry in entries:
         name = entry["name"]
+        template = entry["template"]
         _kernel_targets(
             name,
             "$(rootpath registry.toml)::" + name,
             ["registry.toml", ":files"] + template_files,
-            _test_deps(package) + extra_deps,
+            _test_deps(package),
             size,
             shard_count.get(name),
+            ["//%s/%s:%s_py" % (package, template, template)],
+            package,
+            name + "_run",
+            run_deps = extra_deps,
         )
 
 def _label(kernel, target):
@@ -267,8 +393,10 @@ def _add(targets, name, target):
 
 def ipu_kernel_tree(registries = {}):
     """Declare //kernels' :tree (every family's and kernel's files), :all_kernels
-    (the tree, with every family library), :kernel_targets (JSON) and :lint,
-    from KERNELS (kernels/families.bzl) and the families' registry entries.
+    (the tree, with every family library), :kernel_targets (JSON), :lint and
+    :golden_actions (every golden and request action's inputs, as JSON:
+    kernels/golden_graph.bzl), from KERNELS (kernels/families.bzl) and the
+    families' registry entries.
 
     Args:
         registries: ENTRIES of each family's registry.bzl, by family name
@@ -298,7 +426,9 @@ def ipu_kernel_tree(registries = {}):
         _add(targets, name, {
             "dir": "kernels/" + kernel,
             "family": kernel.rpartition("/")[0],
-            "run": label,
+            # The torch-enabled CLI (#341): what the editor's Run and Debug
+            # run with `-- --case NAME ...`, which may change the inputs.
+            "run": _label(kernel, "run"),
             "test": label,
             "nightly": label + "_nightly",
         })
@@ -311,10 +441,22 @@ def ipu_kernel_tree(registries = {}):
                 "family": family,
                 "registry": "kernels/%s/registry.toml" % family,
                 "template": entry["template"],
-                "run": label,
+                "run": label + "_run",
                 "test": label,
                 "nightly": label + "_nightly",
             })
+    golden_action_graph(
+        name = "golden_actions",
+        targets = [
+            target["test"] + suffix
+            for target in targets.values()
+            for suffix in ["_request", "_goldens", "_nightly_request", "_nightly_goldens"]
+        ],
+        tools = [_GOLDEN_EVALUATE],
+        torch_free = [target[tier] for target in targets.values() for tier in ["test", "nightly"]],
+        testonly = True,  # torch_free names the kernel tests
+        visibility = ["//visibility:public"],
+    )
     # :lint: every kernel's and family's ruff_test and //kernels' own, listed in //tools:lint.
     native.test_suite(
         name = "lint",

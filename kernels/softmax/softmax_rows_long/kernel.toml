@@ -228,7 +228,7 @@ scale = [5.0]
 seed = [15]
 generator = "../gen.py:seeded_normal"
 
-# The old benchmark configs (bazel run //kernels/softmax/softmax_rows_long -- --benchmark).
+# The old benchmark configs (bazel run //kernels/softmax/softmax_rows_long:run -- --benchmark).
 [benchmark]
 points = [{ rows = 8, n = 200 }, { rows = 8, n = 300 }, { rows = 16, n = 500 }, { rows = 4, n = 1000 }, { rows = 200, n = 200 }, { rows = 300, n = 129 }]
 per = "rows"

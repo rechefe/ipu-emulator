@@ -36,7 +36,7 @@ def test_an_oversize_input_is_refused_with_both_shapes(kernel, tmp_path, tensor,
 
 
 def test_the_command_line_refuses_it_too(tmp_path, capsys):
-    """``bazel run //kernels/matmul:matmul_144x288_x128 -- --input b=...``."""
+    """``bazel run //kernels/matmul:matmul_144x288_x128_run -- --input b=...``."""
     path = tmp_path / "b.npy"
     np.save(path, np.zeros((2, 289, 128), dtype=np.float32))
     entry = f"{kernel_tree() / 'matmul' / 'registry.toml'}::{NAME}"
