@@ -13,6 +13,7 @@ import pytest
 
 from ipu_gen import rust_tables
 from ipu_gen.rust_tables import HandlerError
+from ipu_isa.cr_halves import MaskType
 from ipu_isa.operand_types import OPERAND_TYPES
 from ipu_isa.slots import Slot
 from ipu_isa.timing import View
@@ -61,7 +62,8 @@ def test_a_handler_for_no_instruction_fails():
 
 def test_each_fault_predicate_is_dispatched_by_the_check_phase():
     text = rust_tables.render_dispatch(None, _handlers())
-    assert "pub fn check(ipu: &Ipu, op: &DecodedOp) -> Option<u8>" in text
+    assert "pub fn check(ipu: &Ipu, op: &DecodedOp) -> Option<Found>" in text
+    assert "slots::mult::check_mult_rc_ve(ipu, op.operands[0]" in text
     assert "slots::load::check_ld_mult_cyclic(ipu" in text
     assert "check_halt" not in text
 
@@ -126,6 +128,17 @@ def test_the_lr_write_rule_comes_from_the_write_operands_banks():
     text = rust_tables.render_isa_tables(None)
     assert "lr_write: LrWrite::Pair(" in text
     assert "lr_write: LrWrite::Lr(" in text
+
+
+def test_the_cr_contents_and_cycle_start_banks_come_from_the_isa():
+    text = rust_tables.render_isa_tables(None)
+    for mask in MaskType:
+        assert f'"{mask.name}")' in text
+    banks = text.split("CYCLE_START_VECTOR_READS", 1)[1].split("\n", 1)[0]
+    # MULT's operands (ADR 0002, rule 2), and no register only written.
+    for name in ("r", "r_cyclic", "r_mask", "r_meta", "r_cyclic_meta"):
+        assert f'"{name}"' in banks
+    assert '"mult_res"' not in banks
 
 
 def test_an_lr_write_to_another_bank_fails_generation():

@@ -222,7 +222,8 @@ impl Model {
                 }
             };
             match outcome {
-                Cycle::Faulted => return DebugProgress::Ended,
+                // A refused word raises (`Model::take_refusal`): the run ends.
+                Cycle::Faulted | Cycle::Refused => return DebugProgress::Ended,
                 Cycle::Break => reasons.add(StopReasons::BREAK_INSTRUCTION),
                 Cycle::Retired if reasons.is_empty() => {
                     run.last_pc = Some(pc);

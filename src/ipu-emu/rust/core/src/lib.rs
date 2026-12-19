@@ -8,6 +8,8 @@
 //! handler in `slots`). An instruction without a handler is not yet ported:
 //! [`Model::load_program`] refuses a program that uses one.
 
+pub mod check;
+pub mod cr_contents;
 pub mod isa;
 pub mod machine;
 pub mod model;

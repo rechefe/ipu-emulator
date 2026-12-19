@@ -425,11 +425,15 @@ pub fn decode_element(code: u8, format: &Nx8Format, scale: u32, dynamic_exponent
 /// Every code's value in `format` for one row's metadata word, rounded to FP32
 /// as MULT expands an element (`nx8_table`).
 pub fn nx8_table(format: &Nx8Format, metadata: u32) -> [f64; 256] {
+    std::array::from_fn(|code| mult_element(code as u8, format, metadata))
+}
+
+/// One code's value in `format` for its row's metadata word, rounded to FP32
+/// as MULT expands an element: one entry of [`nx8_table`].
+pub fn mult_element(code: u8, format: &Nx8Format, metadata: u32) -> f64 {
     let (scale, dynamic_exponent) = split_metadata(metadata);
-    std::array::from_fn(|code| {
-        let value = decode_element(code as u8, format, scale, dynamic_exponent);
-        f64::from(value as f32)
-    })
+    let value = decode_element(code, format, scale, dynamic_exponent);
+    f64::from(value as f32)
 }
 
 #[cfg(test)]

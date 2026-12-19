@@ -16,8 +16,9 @@ truth and no opcode is ever written by hand in Rust.
   instruction with no handler is not yet ported; the Rust model refuses a
   program that uses one. An instruction that can fault on register values
   has a predicate beside its handler, ``check_<name>(ipu, <operands>)``
-  returning the fault's ID or ``None`` (``ipu_emu.cycle``'s check phase),
-  under the same naming rule.
+  returning the fault's ID, or a ``check::Found`` (a fault or invalid CR
+  content), or ``None`` (``ipu_emu.cycle``'s check phase), under the same
+  naming rule.
 """
 
 from __future__ import annotations
@@ -29,8 +30,21 @@ from pathlib import Path
 
 from ipu_isa.activations import AAQ_ACTIVATION_FN_NAMES, ACTIVATION_FN_NAMES
 from ipu_isa.codec.word import FieldSpec, word_bytes, word_layout
-from ipu_isa.constants import CR_READ_ONLY_INITIAL_VALUES
-from ipu_isa.cr_halves import DEFAULT_DS, lcr_half_code
+from ipu_isa.constants import (
+    CR_ONE_REG_INDEX,
+    CR_READ_ONLY_INITIAL_VALUES,
+    CR_ZERO_REG_INDEX,
+    LR_CR_SCALAR_BITS,
+)
+from ipu_isa.cr_halves import (
+    CONSTANT_LAYOUT,
+    DEFAULT_DS,
+    DS_LAYOUT,
+    PARTITIONS,
+    QF_LAYOUT,
+    MaskType,
+    lcr_half_code,
+)
 from ipu_isa.faults import ArithmeticEvent, FaultId, reserved_operand_codes
 from ipu_isa.formats import NX8_METADATA_BITS
 from ipu_isa.geometry import INST_MEM_WORDS, LANES, XMEM_BYTES
@@ -394,6 +408,66 @@ def _machine() -> str:
     )
 
 
+def _cr_contents() -> str:
+    """The layouts of the CR contents MULT reads: the QF and DS halves and the
+    constant (``ipu_isa.cr_halves``), and the CR scalars' facts."""
+    layouts = (
+        ("qf_field", "a QF half (`QF_LAYOUT`)", QF_LAYOUT),
+        ("ds_field", "a DS half (`DS_LAYOUT`)", DS_LAYOUT),
+        ("constant_field", "a MULT constant CR (`CONSTANT_LAYOUT`)", CONSTANT_LAYOUT),
+    )
+    modules = "".join(
+        f"/// The fields of {what}.\npub mod {module} {{\n    use super::Field;\n"
+        + "".join(
+            f"    pub const {name.upper()}: Field = Field {{ shift: {f.lsb}, bits: {f.width} }};\n"
+            for name, f in layout.items()
+        )
+        + "}\n\n"
+        for module, what, layout in layouts
+    )
+    partitions = ", ".join(str(p) for p in PARTITIONS)
+    variants = {m.name: "".join(w.capitalize() for w in m.name.split("_")) for m in MaskType}
+    enum = "".join(f"    {variants[m.name]} = {m.value},\n" for m in MaskType)
+    masks = ", ".join(f'(MaskType::{variants[m.name]}, "{m.name}")' for m in MaskType)
+    if [m.value for m in MaskType] != list(range(len(MaskType))):
+        raise ValueError("MaskType values are not 0..n-1: MASK_TYPES is indexed by value")
+    return (
+        modules + "/// `num_partitions` by its DS code (`ipu_isa.cr_halves.PARTITIONS`).\n"
+        f"pub static DS_PARTITIONS: [u32; {len(PARTITIONS)}] = [{partitions}];\n"
+        "/// A DS `mask_type` (`ipu_isa.cr_halves.MaskType`): a new type is a new\n"
+        "/// variant, which every exhaustive `match` on it must then handle.\n"
+        "#[derive(Clone, Copy, Debug, PartialEq, Eq)]\n"
+        f"pub enum MaskType {{\n{enum}}}\n"
+        "/// Each `MaskType` and its Python name, by value.\n"
+        f"pub static MASK_TYPES: [(MaskType, &str); {len(MaskType)}] = [{masks}];\n"
+        "/// The CRs that read 0.0 and 1.0 as MULT constants (`ipu_isa.constants`).\n"
+        f"pub const CR_ZERO: usize = {CR_ZERO_REG_INDEX};\n"
+        f"pub const CR_ONE: usize = {CR_ONE_REG_INDEX};\n"
+        "/// Bits of an LR value (`ipu_isa.constants.LR_CR_SCALAR_BITS`).\n"
+        f"pub const LR_CR_SCALAR_BITS: u32 = {LR_CR_SCALAR_BITS};\n"
+    )
+
+
+def _cycle_start_vector_reads(view: Isa) -> str:
+    """The vector registers some instruction reads at cycle start
+    (``ipu_isa.timing``): the banks whose cycle-start bytes the model keeps
+    when a word writes them."""
+    names = sorted(
+        {
+            access.register
+            for slot in view.spec_slot_order
+            for instruction in view.instructions(slot)
+            for access in instruction.reads()
+            if access.view is View.CYCLE_START and REGISTER_DEFINITIONS[access.register]["vector"]
+        }
+    )
+    listed = ", ".join(f'"{name}"' for name in names)
+    return (
+        "/// The vector registers some instruction reads at cycle start (`ipu_isa.timing`).\n"
+        f"pub static CYCLE_START_VECTOR_READS: [&str; {len(names)}] = [{listed}];\n"
+    )
+
+
 def render_isa_tables(view: Isa | None = None) -> str:
     """The text of ``isa.rs``: the ISA's word layout, slots and instructions.
 
@@ -422,9 +496,10 @@ def render_isa_tables(view: Isa | None = None) -> str:
         "/// Fault IDs (`ipu_isa.faults.FaultId`): F-n is `n`.\n"
         f"pub mod fault {{\n{faults}}}\n\n"
         f"{_slot_enum(view)}\n"
+        f"{_cycle_start_vector_reads(view)}\n"
         f"{_activation_enum('ActivationFn', 'ACTIVATE.EXACT', ACTIVATION_FN_NAMES)}\n"
         f"{_activation_enum('AaqActivationFn', 'ACTIVATE.QUANTIZE', AAQ_ACTIVATION_FN_NAMES)}\n"
-        f"{_TYPES}\n{_machine()}\n{_issue_positions(view)}\n{statics}"
+        f"{_TYPES}\n{_machine()}\n{_cr_contents()}\n{_issue_positions(view)}\n{statics}"
     )
 
 
@@ -547,7 +622,7 @@ def render_dispatch(view: Isa | None, handlers: Mapping[str, str]) -> str:
         arms.append(f"        {key} => slots::{module}::{instruction.execute_fn}(ipu{args}),\n")
         if has_check:
             check_arms.append(
-                f"        {key} => slots::{module}::{check_fn(instruction)}(ipu{args}),\n"
+                f"        {key} => slots::{module}::{check_fn(instruction)}(ipu{args}).found(),\n"
             )
     pattern = " | ".join(f"(Slot::{_pascal(i.slot.value)}, {i.opcode})" for i, _, _ in ported)
     checked = " | ".join(
@@ -556,6 +631,7 @@ def render_dispatch(view: Isa | None, handlers: Mapping[str, str]) -> str:
     return (
         f"{_HEADER}\n"
         "//! Which instructions the Rust emulator runs, and the call of each handler.\n\n"
+        "use crate::check::{Found, IntoFound};\n"
         "use crate::isa::{InstructionSpec, Slot};\n"
         "use crate::machine::Ipu;\n"
         "use crate::slots;\n"
@@ -576,9 +652,9 @@ def render_dispatch(view: Isa | None, handlers: Mapping[str, str]) -> str:
         "pub fn has_check(instruction: &InstructionSpec) -> bool {\n"
         f"    matches!((instruction.slot, instruction.opcode), {checked or '(_, _) if false'})\n"
         "}\n\n"
-        "/// The fault (F-n's n) `op`'s predicate finds, if it has one\n"
-        "/// (`ipu_emu.cycle`'s check phase); `None` for an op without one.\n"
-        "pub fn check(ipu: &Ipu, op: &DecodedOp) -> Option<u8> {\n"
+        "/// What `op`'s predicate finds, if it has one (`ipu_emu.cycle`'s check\n"
+        "/// phase): a fault or invalid CR content; `None` for an op without one.\n"
+        "pub fn check(ipu: &Ipu, op: &DecodedOp) -> Option<Found> {\n"
         "    match (op.instruction.slot, op.instruction.opcode) {\n"
         f"{''.join(check_arms)}"
         "        _ => None,\n"

@@ -57,7 +57,7 @@ from ipu_emu.activations import ActivationParams
 from ipu_emu.alias_profile import AliasProfile
 from ipu_emu.commit import CommitRecord, FaultInfo, Outcome, RegWrite, SlotOp
 from ipu_emu.emulator import DebugAction
-from ipu_emu.errors import ConfigurationError, EmulatorFault, NotYetPortedError
+from ipu_emu.errors import ConfigurationError, CrContentError, EmulatorFault, NotYetPortedError
 from ipu_emu.geometry import table_row_fault
 from ipu_emu.host_access import (
     check_pc,
@@ -199,6 +199,8 @@ def _native_errors() -> Iterator[None]:
         slot, mnemonic, pc = error.args
         raise NotYetPortedError(f"{slot} {mnemonic}", slot=slot, mnemonic=mnemonic, pc=pc) from None
     except ValueError as error:
+        if error.args[1:] == ("CrContentError",):  # a word's check phase refused it
+            raise CrContentError(error.args[0]) from None
         raise ConfigurationError(str(error)) from None
 
 

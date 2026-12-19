@@ -7,8 +7,10 @@
 //!
 //! Errors are built-in exceptions, so the generated stub needs no class of
 //! its own (abi3 cannot subclass an exception): `ValueError(message)` is a
-//! configuration error, `NotImplementedError(slot, mnemonic, pc)` a program
-//! that uses an instruction not ported yet (the first word that uses it).
+//! configuration error, `ValueError(message, "CrContentError")` a word whose
+//! check phase found invalid CR content (`ipu_emu.errors.CrContentError`),
+//! `NotImplementedError(slot, mnemonic, pc)` a program that uses an
+//! instruction not ported yet (the first word that uses it).
 
 use std::borrow::Cow;
 
@@ -25,6 +27,14 @@ use pyo3::types::{PyBytes, PyDict};
 /// A configuration error, as `ValueError(message)`.
 fn config_error(message: String) -> PyErr {
     PyValueError::new_err(message)
+}
+
+/// The `CrContentError` of the word the model just refused, if it refused one.
+fn refusal(model: &mut Model) -> PyResult<()> {
+    match model.take_refusal() {
+        Some(message) => Err(PyValueError::new_err((message, "CrContentError"))),
+        None => Ok(()),
+    }
 }
 
 /// An op of a record: (slot, mnemonic, ((operand, value), ...), emulator_only).
@@ -227,6 +237,7 @@ impl NativeModel {
             let progress = py
                 .detach(|| model.debug_next_stop(&breakpoints, run_target, budget))
                 .map_err(config_error)?;
+            refusal(&mut self.model)?;
             self.peak = self.peak.max(self.model.debug_kept());
             let reasons = match progress {
                 DebugProgress::Ended => return Ok(None),
@@ -250,7 +261,9 @@ impl NativeModel {
     /// Carry on after a stop's callback: quit, or run the paused word (and
     /// stop after it when `step`). Returns whether the run ended.
     fn debug_resume(&mut self, quit: bool, step: bool) -> PyResult<bool> {
-        self.model.debug_resume(quit, step).map_err(config_error)
+        let ended = self.model.debug_resume(quit, step).map_err(config_error)?;
+        refusal(&mut self.model)?;
+        Ok(ended)
     }
 
     /// The PC of the last word the debug run in progress retired, or None.
@@ -415,7 +428,9 @@ impl NativeModel {
 
     /// Run one word; its record.
     fn step(&mut self) -> PyResult<RecordTuple> {
-        let record = self.model.step().map_err(config_error)?;
+        let record = self.model.step();
+        refusal(&mut self.model)?;
+        let record = record.map_err(config_error)?;
         Ok(record_tuple(record))
     }
 
@@ -460,6 +475,7 @@ impl NativeModel {
             });
             self.peak = self.peak.max(self.kept.len());
             if done {
+                refusal(&mut self.model)?;
                 return Ok(Some(cursor.cycles()));
             }
             py.check_signals()?;
