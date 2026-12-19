@@ -8,6 +8,13 @@ emulated run (``model.run``) is timed.
 from __future__ import annotations
 
 import time
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:  # annotations only: the imports stay lazy, for fresh interpreters
+    from ipu_harness.assembly import AssemblyCache
+    from ipu_harness.cases import Case
+    from ipu_harness.manifest import KernelManifest
+    from ipu_harness.variants import Variant
 
 
 def run_timed(kernel: str, case_name: str, fmt: str | None = None, repeats: int = 1) -> dict:
@@ -44,7 +51,9 @@ def run_timed(kernel: str, case_name: str, fmt: str | None = None, repeats: int 
     return {"cycles": cycles, "seconds": min(samples), "samples": samples}
 
 
-def timed_run(manifest, case, fmt, cache) -> tuple[int, float]:
+def timed_run(
+    manifest: KernelManifest, case: Case, fmt: Variant, cache: AssemblyCache
+) -> tuple[int, float]:
     """Run ``case`` in ``fmt`` once, checked; its cycles and the emulated time.
 
     Only ``model.run`` is timed (a multi-stage kernel's stages, summed), on a

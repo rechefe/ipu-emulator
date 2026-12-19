@@ -32,7 +32,14 @@ from importlib import metadata
 from pathlib import Path
 
 from ipu_bench.backend_runs import Timing, default_runs, measure_run
-from ipu_bench.backends import MODES, PYTHON_FAITHFUL, PYTHON_PROTOTYPING, RUST_FAITHFUL, available
+from ipu_bench.backends import (
+    MODES,
+    PYTHON_FAITHFUL,
+    PYTHON_PROTOTYPING,
+    RUST_FAITHFUL,
+    Mode,
+    available,
+)
 from ipu_bench.benchmarks import emulator, kernels
 
 #: Where the report goes under ``bazel run``, in the workspace.
@@ -181,34 +188,14 @@ def _table(header: Sequence[str], rows: Sequence[Sequence[str]], right: int = 1)
     return [f"| {' | '.join(row)} |" for row in (header, align, *rows)]
 
 
-def render(
-    timings: Sequence[Timing],
-    info: Sequence[tuple[str, str]],
-    *,
-    repeats: int,
-    budget_s: float,
-    jobs: int,
-    elapsed_s: float,
-) -> str:
-    """The report, as Markdown."""
-    modes = [m for m in MODES if any(t.mode == m.name for t in timings)]
-    by_run: dict[tuple[str, str], dict[str, Timing]] = {}
-    for t in timings:
-        by_run.setdefault((t.kernel, t.format), {})[t.mode] = t
-    pairs = [(a, b, c) for a, b, c in SPEEDUPS if a in modes and b in modes]
-    command = "bazel run --local_resources=memory=HOST_RAM*.4 //tools/bench:backend_report"
-    lines = [
-        "# Backend report: Rust against Python",
-        "",
-        f"Written by `{command}`",
-        "(`tools/bench/README.md`, Backend report); do not edit it by hand. Wall times",
-        "differ from run to run and from machine to machine: compare numbers from",
-        "one report, not across reports.",
-        "",
-        "## Machine and tools",
-        "",
-        *_table(("Item", "Value"), info, right=2),
-        "",
+_Runs = dict[tuple[str, str], dict[str, Timing]]
+_Pair = tuple[Mode, Mode, str]
+
+
+def _method(
+    by_run: _Runs, modes: Sequence[Mode], repeats: int, budget_s: float, jobs: int, elapsed_s: float
+) -> list[str]:
+    return [
         "## Method",
         "",
         f"Every kernel's default case, in each format it runs in ({len(by_run)} runs of",
@@ -223,10 +210,10 @@ def render(
         f"The whole report took {elapsed_s / 60:.1f} min. Cycles/s is the case's cycles",
         "over its median time. A speedup is the slower mode's median time over the",
         "faster one's.",
-        "",
-        "## Speedups",
-        "",
     ]
+
+
+def _speedups(by_run: _Runs, modes: Sequence[Mode], pairs: Sequence[_Pair]) -> list[str]:
     rows = []
     for fast, slow, _ in pairs:
         ratios = [
@@ -246,8 +233,10 @@ def render(
                 _x(max(ratios)),
             )
         )
-    lines += _table(("", "All runs' time", "Geometric mean", "Median", "Min", "Max"), rows)
-    lines += [
+    lines = [
+        "## Speedups",
+        "",
+        *_table(("", "All runs' time", "Geometric mean", "Median", "Min", "Max"), rows),
         "",
         "*All runs' time*: the sum of the slower mode's medians over the faster one's.",
         "The rest are over the runs' speedups.",
@@ -259,6 +248,10 @@ def render(
     for mode in modes:
         seconds = sum(r[mode.name].median_s for r in by_run.values() if mode.name in r)
         lines.append(f"| {mode.label} | {seconds:,.1f} | {_rate(total_cycles / seconds)} |")
+    return lines
+
+
+def _run_tables(by_run: _Runs, modes: Sequence[Mode], pairs: Sequence[_Pair]) -> list[str]:
     header = ["Kernel", "Format", "Cycles"]
     for mode in modes:
         header += [f"{mode.label} (ms)", "runs", "cycles/s"]
@@ -279,8 +272,7 @@ def render(
         chosen = formats[0] if fmt is None and formats else fmt
         if (kernel, chosen) in by_run:
             bench_rows.append(row(kernel, chosen))
-    lines += [
-        "",
+    return [
         "## The `//tools/bench` cases",
         "",
         "The cases the nightly benchmarks time (`kernels` and `emulator` modules).",
@@ -290,6 +282,42 @@ def render(
         "## Every run",
         "",
         *_table(header, [row(kernel, fmt) for kernel, fmt in by_run], right=2),
+    ]
+
+
+def render(
+    timings: Sequence[Timing],
+    info: Sequence[tuple[str, str]],
+    *,
+    repeats: int,
+    budget_s: float,
+    jobs: int,
+    elapsed_s: float,
+) -> str:
+    """The report, as Markdown."""
+    modes = [m for m in MODES if any(t.mode == m.name for t in timings)]
+    by_run: _Runs = {}
+    for t in timings:
+        by_run.setdefault((t.kernel, t.format), {})[t.mode] = t
+    pairs = [(a, b, c) for a, b, c in SPEEDUPS if a in modes and b in modes]
+    command = "bazel run --local_resources=memory=HOST_RAM*.4 //tools/bench:backend_report"
+    lines = [
+        "# Backend report: Rust against Python",
+        "",
+        f"Written by `{command}`",
+        "(`tools/bench/README.md`, Backend report); do not edit it by hand. Wall times",
+        "differ from run to run and from machine to machine: compare numbers from",
+        "one report, not across reports.",
+        "",
+        "## Machine and tools",
+        "",
+        *_table(("Item", "Value"), info, right=2),
+        "",
+        *_method(by_run, modes, repeats, budget_s, jobs, elapsed_s),
+        "",
+        *_speedups(by_run, modes, pairs),
+        "",
+        *_run_tables(by_run, modes, pairs),
         "",
     ]
     return "\n".join(lines)
