@@ -79,6 +79,19 @@ def test_pack_round_trips(kernel, cases):
         np.testing.assert_array_equal(PACK.cm_plane.from_rows(rows, plan, x.shape), x)
 
 
+def test_the_reference_unpacks_x_as_pack_does(kernel, cases):
+    """reference.py's own unpack (it loads no pack code: the golden action
+    carries the shared references only) equals pack.py's from_sub."""
+    pytest.importorskip("torch")
+    from ipu_harness.cases import inputs_for
+
+    ref = _load(HERE / "reference.py", "maxpool2d_cm_cps_reference")
+    for case in cases:
+        plan = plan_case(kernel, case.values, FP32, case=case.decl)
+        x = np.asarray(inputs_for(case, plan).tensors["x"], dtype=np.float64)
+        np.testing.assert_array_equal(ref._from_sub(x, plan.params), PACK.from_sub(x, plan.params))
+
+
 def test_the_ring_holds_a_pixel_of_the_window_it_pads():
     """Row -1 and column -1 of the sub-images (the only ring elements a
     pixel's taps read) hold the pixel of the clamped row and column."""

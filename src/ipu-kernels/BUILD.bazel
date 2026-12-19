@@ -60,22 +60,6 @@ py_library(
     deps = [requirement("numpy")],
 )
 
-# The shared pack transforms (ipu_kernels.pack): a reference may load its
-# folder's pack.py to unpack the inputs it is given (maxpool2d_cm_cps), so the
-# golden actions' tool carries these too. Not the rest of ipu_kernels_lib: an
-# edit there reruns no golden action.
-py_library(
-    name = "pack",
-    srcs = glob(["src/ipu_kernels/pack/*.py"]),
-    imports = ["src"],
-    deps = [
-        ":reference_ops",
-        "//src/ipu-harness:ipu_harness_lib",
-        "//src/ipu-isa:ipu_isa_lib",
-        requirement("numpy"),
-    ],
-)
-
 # ipu_kernels.<family>: one library per family (packs, stages, layer adapters),
 # which //kernels/<family>:lib depends on.
 [

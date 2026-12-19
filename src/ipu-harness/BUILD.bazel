@@ -383,7 +383,6 @@ py_binary(
     main = "src/ipu_harness/golden_evaluate.py",
     deps = [
         ":golden_evaluate_lib",
-        "//src/ipu-kernels:pack",
         "//src/ipu-kernels:reference_ops",
         requirement("torch"),
     ],
