@@ -85,6 +85,18 @@ pub enum XmemEvent {
     },
     /// `size` bytes read from `address`.
     Read { address: u64, size: u64 },
+    /// `size` bytes written at `address`.
+    Write { address: u64, size: u64 },
+}
+
+/// An XMEM read or write an op made, with its bytes (the data a Python
+/// memory observer hears: `ipu_emu.xmem.MemoryObserver`), kept for the alias
+/// profile.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Traffic {
+    pub write: bool,
+    pub address: u64,
+    pub data: Vec<u8>,
 }
 
 /// An error a word meets that is no fault (Python raises it out of the
@@ -101,6 +113,10 @@ pub enum WordError {
     /// `ipu_emu.errors.RegisterIndexError`: an operand names a register
     /// past its bank (an ACC.RESHAPE mask code past the LRs). Its message.
     RegisterIndex(String),
+    /// Python's `OverflowError`, which no model error wraps: `ACTIVATE.EXACT`
+    /// met `math.exp`'s range error, or a result too large to store as FP32.
+    /// Its message.
+    Overflow(String),
 }
 
 /// Why the program stopped.
@@ -273,6 +289,13 @@ pub struct Ipu {
     pub arith: u32,
     /// The error a handler of this word met; the word stops after it.
     pub error: Option<WordError>,
+    /// The XMEM byte ranges this word wrote, `[start, end)`, and the units
+    /// whose metadata word it wrote (by address), for its commit record.
+    pub xmem_written: Vec<(u64, u64)>,
+    pub metadata_written: Vec<u64>,
+    /// This word's XMEM reads and writes with their bytes, in order, while
+    /// the alias profile asks for them; `None` otherwise.
+    pub traffic: Option<Vec<Traffic>>,
 }
 
 impl Default for Ipu {
@@ -296,6 +319,9 @@ impl Default for Ipu {
             mult_lanes: (0, 0),
             arith: 0,
             error: None,
+            xmem_written: Vec::new(),
+            metadata_written: Vec::new(),
+            traffic: None,
         }
     }
 }
@@ -311,6 +337,11 @@ impl Ipu {
         self.saved.fill(false);
         self.arith = 0;
         self.error = None;
+        self.xmem_written.clear();
+        self.metadata_written.clear();
+        if let Some(traffic) = &mut self.traffic {
+            traffic.clear();
+        }
     }
 
     /// Save vector bank `bank`'s cycle-start bytes before this word's first
@@ -404,20 +435,72 @@ impl Ipu {
         (!self.row_faults(row)).then_some(row)
     }
 
+    /// The first XMEM byte of row `row` in the active format.
+    pub fn row_address(&self, row: u64) -> u64 {
+        row * self.row_bytes() as u64
+    }
+
+    /// Report a program's XMEM read or write of `data` at `address` to the
+    /// host's observers and the alias profile, as they hear it.
+    fn observe(&mut self, write: bool, address: u64, data: &[u8]) {
+        if let Some(events) = &mut self.events {
+            let size = data.len() as u64;
+            events.push(if write {
+                XmemEvent::Write { address, size }
+            } else {
+                XmemEvent::Read { address, size }
+            });
+        }
+        if let Some(traffic) = &mut self.traffic {
+            traffic.push(Traffic {
+                write,
+                address,
+                data: data.to_vec(),
+            });
+        }
+    }
+
     /// Read `size` bytes of XMEM row `row` into bank `bank` from byte
     /// `start`, as a program reads (an observed read).
     pub fn load_row(&mut self, row: u64, size: usize, bank: usize, start: usize) {
-        let address = row * self.row_bytes() as u64;
+        let address = self.row_address(row);
         self.save_cycle_start(bank);
         let dest = &mut self.regs.vector_mut(bank)[start..start + size];
         self.xmem.read_into(address as usize, dest);
         self.vector_writes.push((bank, start, start + size));
-        if let Some(events) = &mut self.events {
-            events.push(XmemEvent::Read {
-                address,
-                size: size as u64,
-            });
+        if self.events.is_some() || self.traffic.is_some() {
+            let data = self.regs.vector(bank)[start..start + size].to_vec();
+            self.observe(false, address, &data);
         }
+    }
+
+    /// The first `size` bytes of XMEM row `row`, as a program reads them
+    /// (an observed read).
+    pub fn read_row(&mut self, row: u64, size: usize) -> Vec<u8> {
+        let address = self.row_address(row);
+        let mut data = vec![0; size];
+        self.xmem.read_into(address as usize, &mut data);
+        self.observe(false, address, &data);
+        data
+    }
+
+    /// Write `data` from the start of XMEM row `row`, as a program writes (an
+    /// observed write, in the word's commit record).
+    pub fn store_row(&mut self, row: u64, data: &[u8]) {
+        let address = self.row_address(row);
+        self.xmem.write(address as usize, data);
+        self.xmem_written
+            .push((address, address + data.len() as u64));
+        self.observe(true, address, data);
+    }
+
+    /// Set the metadata word of XMEM row `row` (an NX8 row: one metadata
+    /// unit), in the word's commit record. Python reports no write of it to
+    /// the host's write observers.
+    pub fn store_row_metadata(&mut self, row: u64, word: u16) {
+        let address = self.row_address(row);
+        self.xmem.set_metadata(address as usize, word);
+        self.metadata_written.push(address);
     }
 
     /// The metadata word a load copies beside row `row`: the side store's in

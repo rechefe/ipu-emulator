@@ -142,11 +142,7 @@ class Issuer:
         if plan.stat is not None:
             stats = ipu.state.stats
             setattr(stats, plan.stat, getattr(stats, plan.stat) + 1)
-        if plan.is_mult or plan.alias_checks:
-            return self._probe(ipu, op, inst, operands)
-        return _new_facts(
-            _IssueFacts, (op.slot, plan, op.operands, operands, None, None, op.lr_writes, None)
-        )
+        return issue_facts(ipu, op, inst, operands)
 
     @staticmethod
     def _probe(
@@ -216,14 +212,9 @@ class Issuer:
         if stat is not None:
             stats = ipu.state.stats
             setattr(stats, stat, getattr(stats, stat) + 1)
-        if plan.is_mult or plan.alias_checks:
-            # The identity probe and alias attribution are written once, in
-            # _probe, for both paths.
-            facts = self._probe(ipu, op, inst, operands)
-        else:
-            facts = _new_facts(
-                _IssueFacts, (op.slot, plan, encoded, operands, None, None, op.lr_writes, None)
-            )
+        # The identity probe and alias attribution are decided once, in
+        # issue_facts, for every path.
+        facts = issue_facts(ipu, op, inst, operands)
         self.current = facts
         observers = self.observers
         if observers:
@@ -256,19 +247,15 @@ class Issuer:
         issued = []
         for op in ops:
             plan = op.plan
-            if plan.stat is not None or plan.is_mult or plan.alias_checks:
+            if plan.stat is not None:
                 issued.append(self.issue(op, inst))
                 continue
-            # The LR sub-slots' hot path: just the reads (as issue() does).
+            # The LR sub-slots' hot path: the reads, then issue_facts (as
+            # issue() does, with no counter to bump).
             view.plan = plan
             encoded = op.operands
             operands = resolve(plan, encoded, ipu.snapshot_buffer) if plan.reads else dict(encoded)
-            issued.append(
-                _new_facts(
-                    _IssueFacts,
-                    (op.slot, plan, encoded, operands, None, None, op.lr_writes, None),
-                )
-            )
+            issued.append(issue_facts(ipu, op, inst, operands))
         observers = self.observers
         for facts in issued:
             self.current = facts
@@ -293,6 +280,23 @@ class Issuer:
         if self.observers:
             return self._observed(ipu, facts, self.observers)
         return facts.plan.fn(ipu, **facts.operands)
+
+
+def issue_facts(
+    ipu: Ipu, op: IssuedOp, inst: Mapping[str, int], operands: dict[str, Any]
+) -> IssueFacts:
+    """The record :meth:`Issuer.issue` gives for *op*, whose reads are
+    resolved to *operands*, with no slot counter bumped: the identity probe
+    and the alias attribution read *ipu* as issuing does (and count in its
+    statistics). The Rust backend's alias profile (``ipu_emu.rust_alias``)
+    replays its words' ops through this.
+    """
+    plan = op.plan
+    if plan.is_mult or plan.alias_checks:
+        return Issuer._probe(ipu, op, inst, operands)
+    return _new_facts(
+        _IssueFacts, (op.slot, plan, op.operands, operands, None, None, op.lr_writes, None)
+    )
 
 
 def _record_alias(

@@ -9,7 +9,8 @@
 //! its own (abi3 cannot subclass an exception): `ValueError(message)` is a
 //! configuration error, `RuntimeError(class, message)` the error a word
 //! raised (`CrContentError`, `EmulatorError` or `RegisterIndexError` of
-//! `ipu_emu.errors`), `NotImplementedError(slot, mnemonic, pc)` a program that uses an
+//! `ipu_emu.errors`, or Python's own `OverflowError`),
+//! `NotImplementedError(slot, mnemonic, pc)` a program that uses an
 //! instruction not ported yet (the first word that uses it).
 
 use std::borrow::Cow;
@@ -18,7 +19,7 @@ use ipu_emu_core::isa::ARITH_EVENTS;
 use ipu_emu_core::machine::{self, RegValue, WordError, XmemEvent};
 use ipu_emu_core::numerics::activations::{self, AaqError, ActivationParams};
 use ipu_emu_core::numerics::{lanes, nx8};
-use ipu_emu_core::record::RegWrite;
+use ipu_emu_core::record::{OpTrace, RegWrite};
 use ipu_emu_core::{CommitRecord, DebugProgress, Discard, LoadError, Model, RunCursor};
 use ipu_emu_core::{model, xmem};
 use pyo3::exceptions::{PyNotImplementedError, PyRuntimeError, PyValueError};
@@ -51,12 +52,14 @@ type AccessTuple = (
     Option<u32>,
 );
 
-/// An XMEM event: (address, size, None) of a read, (0, 0, access) of an access.
-type EventTuple = (u64, u64, Option<AccessTuple>);
+/// An XMEM event: (address, size, write, None) of a program's read or
+/// write, (0, 0, False, access) of an access.
+type EventTuple = (u64, u64, bool, Option<AccessTuple>);
 
 fn event_tuple(event: XmemEvent) -> EventTuple {
     match event {
-        XmemEvent::Read { address, size } => (address, size, None),
+        XmemEvent::Read { address, size } => (address, size, false, None),
+        XmemEvent::Write { address, size } => (address, size, true, None),
         XmemEvent::Access {
             word,
             pc,
@@ -70,6 +73,7 @@ fn event_tuple(event: XmemEvent) -> EventTuple {
         } => (
             0,
             0,
+            false,
             Some((word, pc, mnemonic, write, cr, base, lr, offset, storage_row)),
         ),
     }
@@ -82,9 +86,32 @@ fn reg_write_tuple(write: RegWrite) -> RegWriteTuple {
     }
 }
 
+/// An XMEM read or write of an op, with its bytes: (write, address, data).
+type TrafficTuple = (bool, u64, Cow<'static, [u8]>);
+
+/// What an op did, for the alias profile: (slot, its vector register
+/// writes as (bank, start, end), its XMEM traffic).
+type OpTraceTuple = (
+    &'static str,
+    Vec<(&'static str, usize, usize)>,
+    Vec<TrafficTuple>,
+);
+
+fn op_trace_tuple(op: OpTrace) -> OpTraceTuple {
+    let traffic = op
+        .traffic
+        .into_iter()
+        .map(|t| (t.write, t.address, Cow::Owned(t.data)))
+        .collect();
+    (op.slot.name(), op.vector_writes, traffic)
+}
+
 /// A record: (cycle, pc_before, pc_after, slots, reg_writes, outcome, fault,
-/// arith_events), the fault being (F-n's n, pc) or None and the arithmetic
-/// events the word raised being their names, sorted.
+/// arith_events, xmem_writes, xmem_meta_writes, ops), the fault being (F-n's
+/// n, pc) or None, the arithmetic events the word raised being their names,
+/// sorted, an XMEM write (address, data), a metadata write (address, value),
+/// and the ops each op's trace while the alias profile asks for them, else
+/// None.
 type RecordTuple = (
     u64,
     u32,
@@ -94,6 +121,9 @@ type RecordTuple = (
     &'static str,
     Option<(u8, u32)>,
     Vec<&'static str>,
+    Vec<(u64, Cow<'static, [u8]>)>,
+    Vec<(u64, u16)>,
+    Option<Vec<OpTraceTuple>>,
 );
 
 fn record_tuple(record: CommitRecord) -> RecordTuple {
@@ -117,6 +147,12 @@ fn record_tuple(record: CommitRecord) -> RecordTuple {
         .map(|(_, name)| *name)
         .collect();
     arith_events.sort_unstable();
+    let xmem_writes = (record.xmem_writes.into_iter())
+        .map(|(address, data)| (address, Cow::Owned(data)))
+        .collect();
+    let ops = record
+        .ops
+        .map(|ops| ops.into_iter().map(op_trace_tuple).collect());
     (
         record.cycle,
         record.pc_before,
@@ -126,6 +162,9 @@ fn record_tuple(record: CommitRecord) -> RecordTuple {
         record.outcome.name(),
         fault,
         arith_events,
+        xmem_writes,
+        record.meta_writes,
+        ops,
     )
 }
 
@@ -137,6 +176,7 @@ fn word_error(error: WordError) -> PyErr {
         WordError::CrContent(message) => ("CrContentError", message),
         WordError::Emulator(message) => ("EmulatorError", message),
         WordError::RegisterIndex(message) => ("RegisterIndexError", message),
+        WordError::Overflow(message) => ("OverflowError", message),
     };
     PyRuntimeError::new_err((class, message))
 }
@@ -349,6 +389,23 @@ impl NativeModel {
     /// Start or stop keeping XMEM events for `take_events`.
     fn keep_events(&mut self, keep: bool) {
         self.model.keep_events(keep);
+    }
+
+    /// Start or stop tracing each word's ops for the alias profile: each
+    /// record's ops, and the last word error's (`take_error_trace`).
+    fn set_profiling(&mut self, on: bool) {
+        self.model.set_profiling(on);
+    }
+
+    /// The last word error's (pc, ops that ran, whether in its check phase),
+    /// taken; None once taken or when not profiling. In the check phase the
+    /// ops are the LR sub-slots, which retired; otherwise the last op is the
+    /// one that raised.
+    fn take_error_trace(&mut self) -> Option<(u32, Vec<OpTraceTuple>, bool)> {
+        self.model.take_error_trace().map(|trace| {
+            let ops = trace.ops.into_iter().map(op_trace_tuple).collect();
+            (trace.pc, ops, trace.in_check)
+        })
     }
 
     /// The XMEM events kept since the last take, oldest first.

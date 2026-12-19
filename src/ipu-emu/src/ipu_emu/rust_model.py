@@ -4,15 +4,15 @@
 :class:`RustModel` drives ``ipu_emu._native``, the extension built from
 ``src/ipu-emu/rust``. It does what each ``ReferenceModel`` method's docstring
 says, with the same results as the Python backend, bit for bit (D2, D11), for
-what it has ported: loading, stepping and running programs whose every
-instruction has a Rust handler, their status, statistics and flags, reset, the
-fault enables, IMEM reads, the registers and the PC, XMEM and its metadata,
-the table set, the XMEM observers, ``debug_run`` with its ``RunControl``, and
-the alias profile (:mod:`ipu_emu.rust_alias`). Like the Python backend, a
-model with no program loaded runs IMEM's empty words as idle words up to its
-end, then faults F-2. ``load_program`` of a program that uses an instruction
-with no handler raises :class:`~ipu_emu.errors.NotYetPortedError` and changes
-nothing. The host's arguments are checked by the same functions as on the
+what it has ported: loading, stepping and running programs (every
+instruction has a Rust handler, #350), their status, statistics and flags,
+reset, the fault enables, IMEM reads, the registers and the PC, XMEM and its
+metadata, the table set, the XMEM observers, ``debug_run`` with its
+``RunControl``, and the alias profile (:mod:`ipu_emu.rust_alias`). Like the
+Python backend, a model with no program loaded runs IMEM's empty words as
+idle words up to its end, then faults F-2. ``load_program`` of a program
+that uses an instruction with no handler would raise
+:class:`~ipu_emu.errors.NotYetPortedError` and change nothing. The host's arguments are checked by the same functions as on the
 Python backend (:mod:`ipu_emu.host_access`, :mod:`ipu_emu.xmem`,
 :mod:`ipu_emu.geometry`), so a refusal reads the same.
 
@@ -68,9 +68,10 @@ from ipu_emu.host_access import (
 )
 from ipu_emu.ipu_state import DEFAULT_CYCLE_LIMIT, check_format
 from ipu_emu.program_file import program_words
+from ipu_emu.program_mode import check_program_mode
 from ipu_emu.run_control import RunControl
 from ipu_emu.run_status import RunResult, RunState, Stats, Status
-from ipu_emu.rust_alias import RustAliasProfiler, check_profilable
+from ipu_emu.rust_alias import RustAliasProfiler
 from ipu_emu.rust_records import native_errors, record
 from ipu_emu.rust_xmem import RustXmemObservers
 from ipu_emu.stats import RunStats
@@ -176,6 +177,8 @@ class RustModel:
         self._enables: dict[FaultId, Any] = {}
         # The attached alias profile's recorder (None: no profile, no record kept).
         self._profiler: RustAliasProfiler | None = None
+        # The loaded program's words, decoded: what reset checks (ADR 0007).
+        self._program_fields: list[dict[str, int]] = []
 
     def load_program(self, words: bytes | Sequence[int]) -> None:
         """See ``ReferenceModel.load_program``."""
@@ -183,11 +186,13 @@ class RustModel:
             self._native.check_not_at_stop()
             self._native.check_writable()
         decoded = program_words(words)
-        if self._profiler is not None:  # before anything changes
-            check_profilable(DecodedWord.from_word(word) for word in decoded)
+        fields: list[dict[str, int]] = [DecodedWord.from_word(word) for word in decoded]
+        if len(fields) <= INST_MEM_WORDS:  # else the extension refuses its size first
+            check_program_mode(self._fmt, fields)
         program = pack_program(decoded)
         with native_errors():
             self._native.load_program(program)
+        self._program_fields = fields
         if self._profiler is not None:
             self._profiler.forget_program()
 
@@ -198,14 +203,18 @@ class RustModel:
     def step(self) -> CommitRecord:
         """See ``ReferenceModel.step``."""
         profiler = self._profiler
-        if profiler is not None:
-            profiler.sync()
-        with self._xmem.then_deliver(), native_errors():
-            native = self._native.step()
-        if profiler is not None:
-            profiler.feed((native,))
-            profiler.fill()
-        return record(native)
+        if profiler is None:
+            with self._xmem.then_deliver(), native_errors():
+                native = self._native.step()
+            return record(native)
+        profiler.sync()
+        records = []
+        try:
+            with self._xmem.then_deliver(), native_errors():
+                records.append(self._native.step())
+        finally:
+            self._profile(records)
+        return record(records[0])
 
     def run(self, max_cycles: int | None, trace: TraceWriter | None) -> RunResult:
         """See ``ReferenceModel.run``. The run goes a chunk at a time in
@@ -239,8 +248,17 @@ class RustModel:
         finally:
             self._drain(trace, numbering)
             if profiler is not None:
-                profiler.fill()
+                self._profile(())
         return RunResult(self.status, cycles)
+
+    def _profile(self, records: Iterable[Any]) -> None:
+        """Show the profiler *records*, then the word that raised, if one
+        did, and fill the profile: the call into the model returned."""
+        profiler = self._profiler
+        if profiler is not None:
+            profiler.feed(records)
+            profiler.feed_error()
+            profiler.fill()
 
     def _drain(self, trace: TraceWriter | None, numbering: Iterator[int]) -> None:
         """Hand the records the run kept to the profiler and the trace."""
@@ -279,16 +297,19 @@ class RustModel:
         )
 
     def reset(self, fmt: ElementFormat) -> None:
-        """See ``ReferenceModel.reset``. (A loaded program has no
-        ``ACTIVATE.EXACT``, the one FP32-only instruction: Rust has not ported it.)"""
+        """See ``ReferenceModel.reset``: an NX8 reset refuses a loaded
+        program that uses ``ACTIVATE.EXACT`` (ADR 0007), as ``IpuState.reset``."""
         with native_errors():
             self._native.check_not_at_stop()
         checked = check_format(fmt)
+        check_program_mode(checked, self._program_fields)
         with native_errors():
             self._native.reset(_element_bytes(checked))
         self._enables.clear()
         self._fmt = checked
         self._tables = None
+        if self._profiler is not None:
+            self._profiler.reset(checked)
 
     def set_fault_enable(self, fault: FaultId, enabled: bool) -> None:
         """See ``ReferenceModel.set_fault_enable``."""
@@ -338,6 +359,8 @@ class RustModel:
         offset, data = register_write(name, value, index)
         with native_errors():
             self._native.write_register_bytes(name, offset, data)
+        if self._profiler is not None:
+            self._profiler.register_written(name, offset, len(data))
 
     def write_register_bytes(self, name: str, offset: int, data: bytes) -> None:
         """See ``ReferenceModel.write_register_bytes``."""
@@ -346,6 +369,8 @@ class RustModel:
         vector_bank_write(name, offset, data)
         with native_errors():
             self._native.write_register_bytes(name, offset, bytes(data))
+        if self._profiler is not None:
+            self._profiler.register_written(name, offset, len(data))
 
     def write_pc(self, pc: int) -> None:
         """See ``ReferenceModel.write_pc``."""
@@ -358,8 +383,7 @@ class RustModel:
         return self._xmem.observe_reads(callback)
 
     def observe_xmem_writes(self, callback: Callable[[int, int], None]) -> Callable[[], None]:
-        """See ``ReferenceModel.observe_xmem_writes``. No instruction Rust runs
-        writes XMEM yet: only the host's writes are reported."""
+        """See ``ReferenceModel.observe_xmem_writes``."""
         return self._xmem.observe_writes(callback)
 
     def observe_xmem_accesses(self, callback: Callable[[XmemAccess], None]) -> Callable[[], None]:
@@ -385,6 +409,8 @@ class RustModel:
         check_xmem_range("write", address, size)
         with native_errors():
             self._native.write_xmem(address, data)
+        if self._profiler is not None:
+            self._profiler.xmem_written(address, bytes(data))
         self._xmem.host_wrote(address, size)
 
     def read_xmem_metadata(self, address: int) -> int:
@@ -493,8 +519,7 @@ class RustModel:
                 records = self._native.debug_take_records()
                 cycles, _, quit = self._native.debug_finish(interrupted)
             if profiler is not None:
-                profiler.feed(records)
-                profiler.fill()
+                self._profile(records)
         return RunResult(self.status, cycles, quit)
 
     def _profile_records(self) -> None:
@@ -559,12 +584,12 @@ class RustModel:
             raise ConfigurationError("an AliasProfile belongs to a single model")
         if profile.filled:
             raise ConfigurationError("a filled AliasProfile is a result: attach a new one")
-        check_profilable(self._imem_fields(pc) for pc in range(INST_MEM_WORDS))
         if bridge is not None:
             profile.detach()  # its model is gone (collected): the profile is free again
         if current is not None:
             current.detach()  # the replaced profile keeps its report
         self._profiler = RustAliasProfiler(profile, self._native, self._fmt, self)
+        self._native.set_profiling(True)
 
     def kept_peak(self) -> int:
         """Test hook, not part of ``ReferenceModel``: the most records the

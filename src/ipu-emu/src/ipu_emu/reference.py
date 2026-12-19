@@ -93,7 +93,7 @@ __all__ = [
 ]
 
 #: The version of this API (Q11).
-API_VERSION = "2.5.0"
+API_VERSION = "2.6.0"
 
 #: The cycle limit of a run given none; a run that reaches it faults F-9 (2.3.0).
 DEFAULT_CYCLE_LIMIT: Final[int] = _DEFAULT_CYCLE_LIMIT
@@ -461,6 +461,8 @@ class ReferenceModel:
                 itself, not a subclass (2.5.0).
             RegisterIndexError: An operand of the word names no register (an
                 ``ACC.RESHAPE`` mask code past the LRs; 2.5.0).
+            OverflowError: An ``ACTIVATE.EXACT`` result is outside the FP32
+                range; the word leaves XMEM untouched (2.6.0).
         """
         return self._model.step()
 
@@ -481,6 +483,7 @@ class ReferenceModel:
             ConfigurationError: As :meth:`step`.
             EmulatorError: As :meth:`step`.
             RegisterIndexError: As :meth:`step`.
+            OverflowError: As :meth:`step`.
         """
         return self._model.run(max_cycles, trace)
 
@@ -546,6 +549,7 @@ class ReferenceModel:
 
         Raises:
             ConfigurationError: As :meth:`step`.
+            OverflowError: As :meth:`step`.
         """
         return self._model.debug_run(
             lambda cycles: callback(self, cycles), break_on_entry, max_cycles, control

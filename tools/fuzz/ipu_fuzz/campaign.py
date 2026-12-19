@@ -134,6 +134,8 @@ class Report:
         capabilities: What it compared beyond running programs.
         failure: The first failing case, shrunk; ``None`` when all agreed.
         endings: How many cases ended each way (``compare.ENDINGS``).
+        retired: How many times each pool instruction was in a retired word.
+        retired_cases: How many cases retired each pool instruction at least once.
     """
 
     seed: int
@@ -144,6 +146,11 @@ class Report:
     capabilities: Capabilities
     failure: Failure | None
     endings: Mapping[str, int] = field(default_factory=dict)
+    retired: Mapping[str, int] = field(default_factory=dict)
+    retired_cases: Mapping[str, int] = field(default_factory=dict)
+
+    def _retired(self, name: str) -> str:
+        return f"{name} {self.retired.get(name, 0)}/{self.retired_cases.get(name, 0)}"
 
     def summary(self) -> str:
         """A few lines for the test log: what ran, and progress to the gate."""
@@ -157,6 +164,8 @@ class Report:
             f"this run's cycles toward the {GATE_CYCLES:,}-cycle gate (D14): "
             f"{self.cycles:,} ({share:.2f}%)\n"
             f"pool ({len(self.pool)} instructions besides NOP): {', '.join(self.pool) or '-'}\n"
+            "retired (times/cases): "
+            f"{', '.join(self._retired(n) for n in self.pool) or '-'}\n"
             f"compared: {self.capabilities.compared()}"
         )
 
@@ -221,6 +230,8 @@ class Campaign:
         """
         cases = cycles = idle = 0
         endings: Counter[str] = Counter()
+        retired: Counter[str] = Counter()
+        retired_cases: Counter[str] = Counter()
         failure = None
         while not budget.spent(cycles, cases):
             case = draw_case(self.pool, seed, first + cases)
@@ -228,6 +239,8 @@ class Campaign:
             cases += 1
             cycles += result.cycles
             endings[result.ending] += 1
+            retired.update(result.retired)
+            retired_cases.update(result.retired.keys())
             if result.divergence is not None:
                 self.log(
                     f"FUZZ MISMATCH (seed {seed}, case {first + cases - 1}), before shrinking: "
@@ -243,7 +256,18 @@ class Campaign:
                     "is refused, so the cycle budget is never spent"
                 )
         names = self.pool.names()
-        return Report(seed, first, cases, cycles, names, self.capabilities, failure, dict(endings))
+        return Report(
+            seed,
+            first,
+            cases,
+            cycles,
+            names,
+            self.capabilities,
+            failure,
+            dict(endings),
+            dict(retired),
+            dict(retired_cases),
+        )
 
 
 def failure_dir() -> Path:

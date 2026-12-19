@@ -8,7 +8,9 @@ use crate::isa::{
     WORD_BYTES, XMEM_BYTES, fault,
 };
 use crate::machine::{Halt, Ipu, RegFile, RegValue, WordError, XmemEvent};
-use crate::record::{CommitRecord, Discard, FaultInfo, Outcome, RecordSink, RegWrite};
+use crate::record::{
+    CommitRecord, Discard, ErrorTrace, FaultInfo, OpTrace, Outcome, RecordSink, RegWrite,
+};
 use crate::word::{DecodedOp, DecodedWord, decode_word, idle_word};
 use crate::xmem::METADATA_UNIT_BYTES;
 
@@ -55,6 +57,7 @@ fn bounds_error(kind: &str, address: u64, size: u64) -> String {
 }
 
 mod debug;
+mod trace;
 
 pub use debug::{DebugEnd, DebugProgress, StopReasons};
 
@@ -169,6 +172,11 @@ pub struct Model {
     debug: Option<debug::DebugRun>,
     /// Words begun since the model was made (an observer's word count).
     words_begun: u64,
+    /// While the alias profile asks for them (`set_profiling`): what each op
+    /// of the word in progress did, for its record ([`OpTrace`]).
+    word_ops: Vec<OpTrace>,
+    /// The last word error's ops, for the alias profile ([`ErrorTrace`]).
+    error_trace: Option<ErrorTrace>,
 }
 
 /// What a step, run or debug run in progress does with a BREAK slot.
@@ -263,6 +271,8 @@ impl Model {
             quit: false,
             debug: None,
             words_begun: 0,
+            word_ops: Vec::new(),
+            error_trace: None,
         }
     }
 
@@ -287,9 +297,11 @@ impl Model {
     pub fn reset(&mut self, element_bytes: usize) -> Result<(), String> {
         self.check_not_at_stop()?;
         let events = self.ipu.events.take();
+        let profiling = self.profiling();
         self.ipu = Ipu::default();
         self.ipu.element_bytes = element_bytes;
         self.ipu.events = events;
+        self.set_profiling(profiling);
         self.started = false;
         self.next_record = 0;
         self.stats = Stats::default();
@@ -715,6 +727,7 @@ impl Model {
         }
         self.quit = false;
         self.ipu.error = None;
+        self.error_trace = None;
     }
 
     /// Run the word at the PC; whether it retired, faulted or (with
@@ -763,6 +776,7 @@ impl Model {
                                 self.ipu.undo_lr_writes();
                             }
                             self.ipu.error = Some(error);
+                            self.keep_error_trace(pc, true);
                             return Cycle::Error;
                         }
                     }
@@ -772,12 +786,24 @@ impl Model {
             if !op.is_nop() {
                 Self::issue(&mut self.stats, &mut self.ipu, self.words_begun, op, pc);
             }
+            let traced = self
+                .ipu
+                .traffic
+                .as_ref()
+                .map(|traffic| (traffic.len(), self.ipu.vector_writes.len()));
             dispatch::execute(&mut self.ipu, op);
+            if let Some((traffic, writes)) = traced
+                && !op.is_nop()
+            {
+                self.word_ops
+                    .push(trace::op_trace(&self.ipu, op, traffic, writes));
+            }
             let (lanes, identity) = std::mem::take(&mut self.ipu.mult_lanes);
             self.stats.mult_lane_ops += lanes;
             self.stats.mult_identity_lane_ops += identity;
             self.arith |= self.ipu.arith;
             if self.ipu.error.is_some() {
+                self.keep_error_trace(pc, false);
                 return Cycle::Error;
             }
         }
@@ -818,6 +844,7 @@ impl Model {
             self.faults.sticky |= 1 << fault::F1;
         }
         self.ipu.begin_word();
+        self.word_ops.clear();
         Some(index)
     }
 
@@ -843,7 +870,8 @@ impl Model {
             Some(
                 WordError::CrContent(message)
                 | WordError::Emulator(message)
-                | WordError::RegisterIndex(message),
+                | WordError::RegisterIndex(message)
+                | WordError::Overflow(message),
             ) => message.clone(),
             None => String::new(),
         }
@@ -951,7 +979,16 @@ impl Model {
         fault: Option<FaultInfo>,
     ) {
         // A fault record's word ran nothing; the word state may be stale.
-        let arith_events = if fault.is_some() { 0 } else { self.ipu.arith };
+        let (arith_events, xmem_writes, meta_writes, ops) = if fault.is_some() {
+            (0, Vec::new(), Vec::new(), None)
+        } else {
+            (
+                self.ipu.arith,
+                trace::xmem_writes(&self.ipu),
+                trace::meta_writes(&self.ipu),
+                self.profiling().then(|| std::mem::take(&mut self.word_ops)),
+            )
+        };
         sink.push(CommitRecord {
             cycle: self.next_record,
             pc_before,
@@ -961,6 +998,9 @@ impl Model {
             outcome,
             fault,
             arith_events,
+            xmem_writes,
+            meta_writes,
+            ops,
         });
         self.next_record += 1;
     }

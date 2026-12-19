@@ -13,8 +13,9 @@ from __future__ import annotations
 import dataclasses
 import enum
 import functools
+from collections import Counter
 from collections.abc import Callable, Iterator, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from operator import methodcaller
 from typing import Any, Protocol
 
@@ -151,11 +152,14 @@ class CaseResult:
             fault, the same ``ConfigurationError`` from both (``raised``: a
             load or a step the API refused), the case's word limit, or the
             first difference.
+        retired: How many times each instruction (``slot MNEMONIC``) was in
+            a word that retired.
     """
 
     cycles: int
     divergence: Divergence | None
     ending: str
+    retired: Mapping[str, int] = field(default_factory=dict, compare=False)
 
 
 def plain(value: Any) -> Any:
@@ -180,7 +184,7 @@ def plain(value: Any) -> Any:
     return value
 
 
-def _call(use: Callable[[], Any]) -> dict[str, Any]:
+def _call(use: Callable[[], Any], running: bool = False) -> dict[str, Any]:
     """What a reference-API call gave: its value, or the error it raised.
 
     Only the API's documented errors are compared behaviour:
@@ -188,7 +192,10 @@ def _call(use: Callable[[], Any]) -> dict[str, Any]:
     content), ``EmulatorError`` itself (a word the ISA leaves undefined, an
     ``ACC.STRIDE`` past the end of R_ACC) and ``RegisterIndexError`` (an
     operand that names no register, an ``ACC.RESHAPE`` mask code past the
-    LRs), as the reference API's ``step()`` and ``run()`` document them.
+    LRs), as the reference API's ``step()`` and ``run()`` document them, and,
+    when ``running`` (a ``step()``), ``OverflowError`` (an ``ACTIVATE.EXACT``
+    result outside FP32's range, documented since 2.6.0). An
+    ``OverflowError`` from the host's setup or ``load_program`` propagates.
     Anything else, any other ``EmulatorError`` subclass included
     (``NotYetPortedError``: the pool or the capability probe let an unported
     call through; ``EmulatorFault``, ``UndeclaredRead``), is a bug in a
@@ -198,6 +205,10 @@ def _call(use: Callable[[], Any]) -> dict[str, Any]:
     try:
         return {"value": plain(use())}
     except ConfigurationError as error:
+        return {"raised": type(error).__name__, "message": str(error)}
+    except OverflowError as error:
+        if not running:
+            raise
         return {"raised": type(error).__name__, "message": str(error)}
     except EmulatorError as error:
         if type(error) not in (EmulatorError, RegisterIndexError):
@@ -235,7 +246,8 @@ class _Pair:
     def same(
         self, phase: str, cycle: int | None, name: str, use: Callable[[FuzzModel], Any]
     ) -> tuple[dict[str, Any], Divergence | None]:
-        a, b = (_call(functools.partial(use, model)) for model in self.models)
+        running = phase == "step"
+        a, b = (_call(functools.partial(use, model), running) for model in self.models)
         found = first_difference(a, b, name)
         if found is None:
             return a, None
@@ -324,4 +336,21 @@ def compare_case(
             (w["address"], len(w["data"]) // 2) for r in records for w in r.get("xmem_writes", [])
         ]
         found = next((d for d in _final_state(pair, ranges) if d), None)
-    return dataclasses.replace(result, divergence=found, ending="diverged") if found else result
+    if found:
+        return dataclasses.replace(result, divergence=found, ending="diverged")
+    return dataclasses.replace(result, retired=_retired(case, records))
+
+
+def _retired(case: FuzzCase, records: list[Any]) -> dict[str, int]:
+    """How many times each of *case*'s instructions was in a word that
+    retired: every outcome but ``fault`` (a ``halt`` word retires too). The
+    ops come from the case's program, not the record, whose ``slots`` leave
+    out the BREAK slot of a ``step()`` (Q39: it is not evaluated)."""
+    return dict(
+        Counter(
+            f"{op.slot.value} {op.mnemonic}"
+            for record in records
+            if record["outcome"] != "fault" and record["pc_before"] < len(case.program)
+            for op in case.program[record["pc_before"]]
+        )
+    )

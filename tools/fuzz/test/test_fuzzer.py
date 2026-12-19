@@ -190,6 +190,29 @@ class _Broken(_Refusing):
         raise RuntimeError("harness bug")
 
 
+class _Overflowing(_Broken):
+    """A fake backend whose step raises ``OverflowError``, as ``ACTIVATE.EXACT``
+    does for a result outside FP32's range."""
+
+    def step(self) -> Any:
+        raise OverflowError("float too large to pack with f format")
+
+
+class _OverflowingLoad(_Refusing):
+    """A fake backend whose ``load_program`` raises ``OverflowError``: a bug."""
+
+    def load_program(self, words: list[int]) -> None:
+        raise OverflowError("not from a step")
+
+
+def _overflowing(fmt: ElementFormat) -> FuzzModel:
+    return _Overflowing(fmt)  # type: ignore[return-value]
+
+
+def _overflowing_load(fmt: ElementFormat) -> FuzzModel:
+    return _OverflowingLoad(fmt)  # type: ignore[return-value]
+
+
 def _refusing(fmt: ElementFormat) -> FuzzModel:
     return _Refusing(fmt)  # type: ignore[return-value]
 
@@ -209,6 +232,31 @@ def test_the_same_api_error_on_both_ends_the_case_as_raised(pool: Pool) -> None:
 def test_a_non_api_error_propagates_even_when_both_raise_it(pool: Pool) -> None:
     with pytest.raises(RuntimeError, match="harness bug"):
         Campaign(pool, _broken, _broken).compare(_HALT)
+
+
+def test_an_overflow_error_is_behaviour_only_in_a_step(pool: Pool) -> None:
+    result = Campaign(pool, _overflowing, _overflowing).compare(_HALT)
+    assert (result.cycles, result.divergence, result.ending) == (1, None, "raised")
+    with pytest.raises(OverflowError, match="not from a step"):
+        Campaign(pool, _overflowing_load, _overflowing_load).compare(_HALT)
+
+
+#: The campaign that pins the draws' reach: a fixed seed and case count.
+REACH_SEED, REACH_CASES = 345, 300
+#: The AAQ instructions, whose operands draws must make valid to retire them.
+AAQ = ("aaq LD.LUT", "aaq ACTIVATE.QUANTIZE", "aaq_exact ACTIVATE.EXACT")
+
+
+def test_every_pool_instruction_retires_and_most_cases_run(pool: Pool) -> None:
+    """The pool is executed, not only drawn: every instruction is in a word
+    that retires, the AAQ instructions in many cases, and fewer than half the
+    cases end on an error the API raises (a refused load or an invalid CR)."""
+    report = Campaign(pool).run(REACH_SEED, Budget(cases=REACH_CASES))
+    assert report.failure is None
+    assert [name for name in pool.names() if not report.retired_cases.get(name)] == []
+    for name in AAQ:
+        assert report.retired_cases[name] >= 10, (name, report.retired_cases[name])
+    assert report.endings.get("raised", 0) < REACH_CASES // 2, report.endings
 
 
 def test_a_campaign_that_compares_no_cycles_fails_instead_of_hanging(pool: Pool) -> None:

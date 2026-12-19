@@ -29,6 +29,7 @@ from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+from ipu_gen.rust_aaq_tables import render_aaq_tables
 from ipu_gen.rust_acc_tables import render_acc_tables
 from ipu_isa.activations import AAQ_ACTIVATION_FN_NAMES, ACTIVATION_FN_NAMES
 from ipu_isa.codec.word import FieldSpec, word_bytes, word_layout
@@ -48,7 +49,7 @@ from ipu_isa.cr_halves import (
     lcr_half_code,
 )
 from ipu_isa.faults import ArithmeticEvent, FaultId, reserved_operand_codes
-from ipu_isa.formats import NX8_METADATA_BITS
+from ipu_isa.formats import NX8_METADATA_BITS, ElementFormat, register_layout
 from ipu_isa.geometry import INST_MEM_WORDS, LANES, XMEM_BYTES
 from ipu_isa.incr_mod_pow2_k import LR_MOD_POW2_K_MIN
 from ipu_isa.operand_types import LCR_HALF_NAMES, OperandKind, OperandType
@@ -363,6 +364,9 @@ def _machine() -> str:
     events = ", ".join(f'"{event.value}"' for event in ArithmeticEvent)
     stage = get_mult_stage_map()
     stage_index = ", ".join(str(index) for _, index in stage)
+    acc_lane_bytes = {register_layout("r_acc", fmt)[1] for fmt in ElementFormat}
+    if len(acc_lane_bytes) != 1:
+        raise ValueError(f"R_ACC's lanes differ in width between formats: {acc_lane_bytes}")
     return (
         "/// One register bank (`ipu_isa.registers.REGISTER_DEFINITIONS`).\n"
         "#[derive(Debug)]\n"
@@ -401,6 +405,9 @@ def _machine() -> str:
         f"pub static ARITH_EVENTS: [&str; {len(ArithmeticEvent)}] = [{events}];\n\n"
         "/// Elements of one XMEM row (`ipu_isa.geometry.LANES`).\n"
         f"pub const LANES: usize = {LANES};\n"
+        "/// Bytes of one R_ACC lane, the same in every element format\n"
+        "/// (`ipu_isa.formats.register_layout`).\n"
+        f"pub const ACC_LANE_BYTES: usize = {acc_lane_bytes.pop()};\n"
         "/// Bytes of XMEM, in every element format (`ipu_isa.geometry.XMEM_BYTES`).\n"
         f"pub const XMEM_BYTES: u64 = {XMEM_BYTES};\n"
         "/// Bytes of an NX8 row's metadata word (`ipu_isa.formats.NX8_METADATA_BITS`).\n"
@@ -503,6 +510,7 @@ def render_isa_tables(view: Isa | None = None) -> str:
         f"{_activation_enum('AaqActivationFn', 'ACTIVATE.QUANTIZE', AAQ_ACTIVATION_FN_NAMES)}\n"
         f"{_TYPES}\n{_machine()}\n{_cr_contents()}\n{_issue_positions(view)}\n{statics}"
         f"\n{render_acc_tables()}"
+        f"\n{render_aaq_tables()}"
     )
 
 
@@ -547,8 +555,9 @@ def _check_handler(module: str, name: str, params: Sequence[str], instruction: I
 #: The registers a ported instruction of another slot may read forwarded, by
 #: the slot that writes them. That slot runs first and writes them in place,
 #: so a later slot's read of the live register is the forwarded value (the
-#: LOAD slot's LR offsets, #347; ACC's MULT_RES, #349).
-_FORWARDED_READS = {"lr": Slot.LR, "mult_res": Slot.MULT}
+#: LOAD slot's LR offsets, #347; ACC's MULT_RES, #349; the AAQ slots'
+#: R_ACC, #350).
+_FORWARDED_READS = {"lr": Slot.LR, "mult_res": Slot.MULT, "r_acc": Slot.ACC}
 
 
 def _check_reads(instruction: Instruction) -> None:
