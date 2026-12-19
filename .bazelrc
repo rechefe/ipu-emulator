@@ -46,7 +46,8 @@ build:proto --define=ipu_proto=1
 
 # Rust backend: ipu_emu.reference.ReferenceModel runs on the Rust port by
 # default (planning/rust-port, D12). Short form of --define=ipu_backend=rust.
-# The Rust backend raises NotYetPortedError for what it does not implement yet.
+# CI runs the default tier on it too (the `rust` job in .github/workflows/ci.yml),
+# and the nightly workflow's `rust` job the heavy tier.
 build:rust --define=ipu_backend=rust
 
 # Docs build: giscus settings for docs/hooks/giscus_env.py. Scoped to

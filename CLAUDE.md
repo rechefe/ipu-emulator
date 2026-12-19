@@ -11,6 +11,7 @@ bazel test //kernels/linear/fully_connected:all           # one kernel's tests: 
 bazel run //kernels/linear/fully_connected:run -- --case default --input x="$PWD/x.npy"  # the reference in-process (torch)
 bazel run //src/ipu-as:ipu-as -- assemble --input "$PWD/prog.asm" --output "$PWD/prog.bin"  # format from the suffix; --define KEY=VALUE, -I DIR
 bazel test --config=proto //...                           # prototyping mode (= --define=ipu_proto=1); CI runs both modes
+bazel test --config=rust //...                            # every ReferenceModel on the Rust backend; CI runs it too
 bazel build --config=docs //docs:build_docs               # docs site, offline (bazel-bin/docs/site.tar)
 bazel test //tools:lint                                   # ruff lint + format check (ruff.toml)
 bazel test --test_tag_filters=typecheck //...             # every mypy_test (tools/typecheck.bzl, mypy.ini)

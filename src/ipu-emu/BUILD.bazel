@@ -88,7 +88,6 @@ py_library(
     srcs = [
         "test/emu_support.py",
         "test/parity_capture.py",
-        "test/parity_replay.py",
         "test/parity_session.py",
         "test/trace_parity.py",
     ],
@@ -100,8 +99,28 @@ py_library(
     imports = ["test"],
     deps = [
         ":ipu_emu_lib",
+        ":parity_support",
         "//src/ipu-as:ipu_as_lib",
         requirement("pytest"),
+    ],
+)
+
+# The backend comparison through the reference API, without the emulator tests'
+# conftest.py: the parity replay of a captured program (#343) and LockstepModel,
+# a ReferenceModel on both backends at once that a tool (the kernel harness, the
+# conformance runner) drives in place of one (#352).
+py_library(
+    name = "parity_support",
+    testonly = True,
+    srcs = [
+        "test/parity_lockstep.py",
+        "test/parity_replay.py",
+    ],
+    imports = ["test"],
+    deps = [
+        ":ipu_emu_lib",
+        "//src/ipu-as:ipu_as_lib",
+        "//src/ipu-isa:ipu_isa_lib",
     ],
 )
 
@@ -675,13 +694,15 @@ py_pytest_test(
     # Every emulator test the parity replay captures programs from (conftest.py),
     # so a new one is covered as it is added. Left out: the files that run no
     # program (static checks, the numerics), the Rust backend's own tests, the
-    # replay and this comparison themselves, and test_table_map.py, which no
-    # target runs.
+    # replay and this comparison themselves, the conformance suite (its own
+    # targets run it on both backends) and test_table_map.py, which no target
+    # runs.
     srcs = glob(
         ["test/test_*.py"],
         exclude = [
             "test/test_*parity*.py",
             "test/test_conformance.py",
+            "test/test_conformance_backends.py",
             "test/test_isa_*.py",
             "test/test_numerics.py",
             "test/test_one_edit_end_to_end.py",
@@ -789,6 +810,24 @@ py_pytest_test(
         ":emu_test_support",
         ":ipu_emu_lib",
         "//src/ipu-as:ipu_as_lib",
+        requirement("pytest"),
+    ],
+)
+
+# LockstepModel (#352): a ReferenceModel on both backends at once, compared at
+# every call; it finds injected differences. The Python backend is pinned to the
+# faithful model (D8), so a prototyping build compares the same model.
+py_pytest_test(
+    name = "test_parity_lockstep",
+    size = "small",
+    srcs = ["test/test_parity_lockstep.py"],
+    env = {"IPU_EMU_PROTOTYPING": "0"},
+    imports = ["src"],
+    deps = [
+        ":ipu_emu_lib",
+        ":parity_support",
+        "//src/ipu-as:ipu_as_lib",
+        "//src/ipu-isa:ipu_isa_lib",
         requirement("pytest"),
     ],
 )
@@ -929,6 +968,27 @@ py_pytest_test(
         ":ipu_emu_lib",
         "//src/ipu-isa:ipu_isa_lib",
         requirement("jsonschema"),
+        requirement("pytest"),
+    ],
+)
+
+# The conformance suite on both backends (#352): each backend's trace against
+# the expected one, and both stepped side by side (LockstepModel). Faithful
+# only (D8: the Rust backend has no prototyping), so in every build mode.
+py_pytest_test(
+    name = "test_conformance_backends",
+    size = "small",
+    srcs = ["test/test_conformance_backends.py"],
+    data = [
+        "pytest.ini",
+        "//src/ipu-isa:conformance",
+    ],
+    env = {"IPU_EMU_PROTOTYPING": "0"},
+    imports = ["src"],
+    deps = [
+        ":conformance_support",
+        ":ipu_emu_lib",
+        ":parity_support",
         requirement("pytest"),
     ],
 )

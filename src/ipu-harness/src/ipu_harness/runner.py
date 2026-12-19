@@ -59,10 +59,12 @@ from ipu_harness.tables import TableRecorder, TableReport, check, overhead_rows
 from ipu_harness.variants import Variant, as_variant
 from ipu_isa.codec.word import word_bytes
 from ipu_isa.faults import FaultId
+from ipu_isa.formats import ElementFormat
 from ipu_isa.trace_schema import SCHEMA_VERSION, isa_digest
 
 __all__ = [
     "Executor",
+    "ModelFactory",
     "RunContext",
     "RunFault",
     "RunOptions",
@@ -72,6 +74,10 @@ __all__ = [
     "run_kernel",
     "stage",
 ]
+
+
+#: Builds a model in an element format (``RunOptions.model_factory``).
+ModelFactory = Callable[[ElementFormat], ReferenceModel]
 
 
 @dataclass(frozen=True)
@@ -104,6 +110,12 @@ class RunOptions:
             Bazel, :mod:`ipu_harness.goldens`) instead of running the
             reference: no PyTorch. A run it does not hold raises
             ``GoldenMiss``.
+        model_factory: Builds the model a run on a fresh model runs on, from
+            the run mode's element format (a run on a ``SharedModel`` runs on
+            its model): ``ReferenceModel`` by default, on the backend it
+            selects. A tool passes another, such as a model on a chosen
+            backend, or one that runs both backends at once and compares
+            them (the kernels' backend parity test, #352).
     """
 
     max_cycles: int | None = None
@@ -116,6 +128,7 @@ class RunOptions:
     tables: bool = False
     table_id_order: tuple[int, ...] | None = None
     goldens: GoldenArchive | None = None
+    model_factory: ModelFactory = ReferenceModel
 
     def __post_init__(self) -> None:
         if self.debug is not None and self.trace is not None:
@@ -597,6 +610,7 @@ def stage(  # noqa: PLR0913 -- the run's pieces, as run_kernel's
     cache: AssemblyCache | None = None,
     shared: SharedModel | None = None,
     table_id_order: tuple[int, ...] | None = None,
+    model_factory: ModelFactory = ReferenceModel,
 ) -> Staged:
     """Everything :func:`run_kernel` does before it runs the program.
 
@@ -615,6 +629,7 @@ def stage(  # noqa: PLR0913 -- the run's pieces, as run_kernel's
             (E06-15); ``None``: a fresh model and the case's inputs.
         table_id_order: The IDs free tables draw from
             (``RunOptions.table_id_order``).
+        model_factory: Builds the fresh model (``RunOptions.model_factory``).
 
     Returns:
         The staged model and what went into it.
@@ -633,7 +648,7 @@ def stage(  # noqa: PLR0913 -- the run's pieces, as run_kernel's
     check_cr_reads(plan.manifest, program.rendered)  # the case's bindings (``when``)
     check_table_bases(plan.manifest, program.rendered)
 
-    model = ReferenceModel(fmt.mode) if shared is None else shared.model
+    model = model_factory(fmt.mode) if shared is None else shared.model
     model.load_program(program.words)
     values = _write_tensors(model, plan, placement, values, shared)
     start_kernel(
@@ -688,6 +703,7 @@ def _run_program(
         cache=cache,
         shared=shared,
         table_id_order=options.table_id_order,
+        model_factory=options.model_factory,
     )
     model, program = staged.model, staged.program
     limit = DEFAULT_CYCLE_LIMIT if options.max_cycles is None else options.max_cycles
@@ -732,7 +748,7 @@ def _run_staged_kernel(
     if options.executor is not None:
         raise ConfigurationError(f"{manifest.name}: an executor runs one program, not stages")
     plan, values, placement = _prepare(manifest, case, fmt, options.inputs, shared)
-    model = ReferenceModel(fmt.mode) if shared is None else shared.model
+    model = options.model_factory(fmt.mode) if shared is None else shared.model
     values = _write_tensors(model, plan, placement, values, shared)
     binder = binder_for(plan, placement, shared, options.table_id_order)
     run, profile, staged = _execute_stages(

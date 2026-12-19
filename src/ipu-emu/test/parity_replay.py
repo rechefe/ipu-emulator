@@ -61,8 +61,15 @@ __all__ = [
     "HostCall",
     "ModelFactory",
     "Verdict",
+    "first_difference",
+    "outcome",
+    "python_model",
+    "record_difference",
     "replay",
     "rust_blockers",
+    "rust_model",
+    "shown",
+    "state_reads",
 ]
 
 #: Builds the model a backend runs, in an element format.
@@ -249,7 +256,7 @@ def _left_out(run: _Run | None) -> dict[str, Any]:
 # -- calls on both backends --------------------------------------------------
 
 
-def _outcome(call: Callable[[ReferenceModel], Any], model: ReferenceModel) -> tuple[str, Any]:
+def outcome(call: Callable[[ReferenceModel], Any], model: ReferenceModel) -> tuple[str, Any]:
     """What *call* returned on *model*, or the type and message of the
     emulator error it raised (a configuration error, an unported
     instruction, or an error the program meets, such as an unsupported
@@ -264,12 +271,12 @@ def _outcome(call: Callable[[ReferenceModel], Any], model: ReferenceModel) -> tu
 def _both(run: _Run, call: Callable[[ReferenceModel], Any], what: str) -> Any:
     """Make *call* on the Rust model, then on the Python one; require the
     same outcome. Returns the Rust outcome; ``None`` when it is not ported."""
-    rust = _outcome(call, run.rust)
+    rust = outcome(call, run.rust)
     if rust[0] == NotYetPortedError.__name__:
         return None
-    python = _outcome(call, run.python)
+    python = outcome(call, run.python)
     if python != rust:
-        raise _Mismatch(f"{what}: python {_shown(python)}, rust {_shown(rust)}")
+        raise _Mismatch(f"{what}: python {shown(python)}, rust {shown(rust)}")
     return rust
 
 
@@ -287,7 +294,7 @@ def _load(run: _Run, case: Case) -> None:
     """Load the program on both models, set the start PC, attach the observers."""
     if _both(run, lambda m: m.load_program(list(case.words)), "load_program") is None:
         # rust_blockers found none: report what the load names.
-        raise _Blocked(str(_outcome(lambda m: m.load_program(list(case.words)), run.rust)[1]))
+        raise _Blocked(str(outcome(lambda m: m.load_program(list(case.words)), run.rust)[1]))
     if case.start_pc and _both(run, HostCall("write_pc", (case.start_pc,)), "input") is None:
         raise _Blocked(f"{HOST} write_pc")
     _observe(run)
@@ -316,13 +323,13 @@ def _appender(into: list[Any]) -> Callable[..., None]:
 def _step(run: _Run, case: Case) -> None:
     """Step both models in lockstep, comparing each record and the status."""
     for _ in range(case.budget):
-        rust = _outcome(lambda m: m.step(), run.rust)
+        rust = outcome(lambda m: m.step(), run.rust)
         if rust[0] == NotYetPortedError.__name__:
             raise _Blocked(str(rust[1]))
-        python = _outcome(lambda m: m.step(), run.python)
+        python = outcome(lambda m: m.step(), run.python)
         if python[0] != "returned" or rust[0] != "returned":
             if python != rust:
-                raise _Mismatch(f"step {run.words}: python {_shown(python)}, rust {_shown(rust)}")
+                raise _Mismatch(f"step {run.words}: python {shown(python)}, rust {shown(rust)}")
             return  # both refused the step alike: the model stopped
         _compare_records(python[1].to_json(), rust[1].to_json())
         for write in python[1].xmem_writes:
@@ -356,32 +363,41 @@ def _check_reproduced(run: _Run, case: Case) -> None:
 
 
 def _compare_records(python: dict[str, Any], rust: dict[str, Any]) -> None:
+    difference = record_difference(python, rust)
+    if difference is not None:
+        raise _Mismatch(difference)
+
+
+def record_difference(python: dict[str, Any], rust: dict[str, Any]) -> str | None:
+    """Where two commit records (``CommitRecord.to_json()``) differ: the
+    cycle, the PC, the word's instructions and the first differing field;
+    ``None`` when they agree in every key, value and type."""
     if repr(python) == repr(rust):
-        return  # the same keys, values and types: half the cost of the walk below
-    difference = _first_difference(python, rust, "")
+        return None  # the same keys, values and types: half the cost of the walk below
+    difference = first_difference(python, rust, "")
     if difference is None:
-        return
+        return None
     path, mine, theirs = difference
     ops = "; ".join(f"{op['slot']} {op['mnemonic']}" for op in python["slots"]) or "no op"
-    raise _Mismatch(
+    return (
         f"cycle {python['cycle']}, PC {python['pc_before']} ({ops}): record field "
         f"{path or '<record>'}: python {mine!r}, rust {theirs!r}"
     )
 
 
-def _first_difference(a: Any, b: Any, path: str) -> tuple[str, Any, Any] | None:
+def first_difference(a: Any, b: Any, path: str) -> tuple[str, Any, Any] | None:
     """The first path at which *a* and *b* differ, with both values there."""
     if isinstance(a, dict) and isinstance(b, dict):
         if a.keys() != b.keys():
             return (f"{path} keys".strip(), sorted(a, key=str), sorted(b, key=str))
         for key in a:
-            found = _first_difference(a[key], b[key], f"{path}.{key}".lstrip("."))
+            found = first_difference(a[key], b[key], f"{path}.{key}".lstrip("."))
             if found is not None:
                 return found
         return None
     if isinstance(a, list) and isinstance(b, list):
         for index, (x, y) in enumerate(zip(a, b, strict=False)):
-            found = _first_difference(x, y, f"{path}[{index}]")
+            found = first_difference(x, y, f"{path}[{index}]")
             if found is not None:
                 return found
         return None if len(a) == len(b) else (f"{path} length", len(a), len(b))
@@ -398,13 +414,25 @@ def _compare_state(run: _Run, case: Case) -> None:
         if _both(run, call, f"{after}: {what}") is None:
             run.not_compared.append(what.split("(")[0])
     for method, (python, rust) in run.observed.items():
-        difference = _first_difference(python, rust, method)
+        difference = first_difference(python, rust, method)
         if difference is not None:
             path, mine, theirs = difference
             raise _Mismatch(f"{after}: {path}: python {mine!r}, rust {theirs!r}")
 
 
 def _reads(run: _Run, case: Case) -> Iterator[tuple[str, Callable[[ReferenceModel], Any]]]:
+    return state_reads(len(case.words), _xmem_ranges(run, case))
+
+
+def state_reads(
+    words: int, xmem: Iterable[tuple[int, int]]
+) -> Iterator[tuple[str, Callable[[ReferenceModel], Any]]]:
+    """Every read of the reference API that the state after a run is
+    compared by, each as ``(what, call)``: the status, ``Stats``, the element
+    format, the fault and arithmetic flags, each fault enable, the tables,
+    the trace header, IMEM up to *words* (one past the program), every
+    register, and the XMEM bytes and metadata of the *xmem* ranges
+    (``(start, end)``, merged here)."""
     yield "status", lambda m: m.status
     yield "stats()", lambda m: m.stats()
     yield "element_format()", lambda m: m.element_format()
@@ -414,7 +442,7 @@ def _reads(run: _Run, case: Case) -> Iterator[tuple[str, Callable[[ReferenceMode
         yield f"fault_enabled({fault.label})", lambda m, f=fault: m.fault_enabled(f)
     yield "tables()", lambda m: m.tables()
     yield "trace_header()", lambda m: m.trace_header()
-    for pc in range(len(case.words) + 1):
+    for pc in range(words + 1):
         yield f"read_imem({pc})", lambda m, p=pc: m.read_imem(p)
     for name, definition in REGISTER_DEFINITIONS.items():
         for index in range(definition["count"]):
@@ -422,7 +450,7 @@ def _reads(run: _Run, case: Case) -> Iterator[tuple[str, Callable[[ReferenceMode
                 f"read_register({name!r}, {index})",
                 lambda m, n=name, i=index: m.read_register(n, i),
             )
-    for start, end in _merged(_xmem_ranges(run, case)):
+    for start, end in _merged(xmem):
         yield f"read_xmem({start}, {end - start})", lambda m, s=start, e=end: m.read_xmem(s, e - s)
         for unit in range(start - start % _METADATA_UNIT, end, _METADATA_UNIT):
             yield f"read_xmem_metadata({unit})", lambda m, u=unit: m.read_xmem_metadata(u)
@@ -509,6 +537,7 @@ def _short(value: Any) -> str:
     return repr(value)
 
 
-def _shown(outcome: tuple[str, Any]) -> str:
-    kind, value = outcome
+def shown(result: tuple[str, Any]) -> str:
+    """An :func:`outcome` for a message: ``returned ...`` or ``raised Type('...')``."""
+    kind, value = result
     return f"returned {value!r}" if kind == "returned" else f"raised {kind}({value!r})"

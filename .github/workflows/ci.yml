@@ -4,8 +4,11 @@ name: CI
 # on every push to master, and on demand. A branch without a PR gets no
 # automatic run; start one from the Actions tab (workflow_dispatch).
 #
-# Two parallel jobs: `test` (the default build) and `proto` (the same tier built
-# with --config=proto, the prototyping fast paths). Both are required checks.
+# Three parallel jobs: `test` (the default build), `proto` (the same tier built
+# with --config=proto, the prototyping fast paths) and `rust` (the same tier
+# built with --config=rust, every ReferenceModel on the Rust backend, #352).
+# `test` and `proto` are required checks; `rust` becomes one only once it is
+# added to the branch protection rule by hand (repository settings).
 #
 # Coverage and the heavy (`enormous`) tier run in the nightly workflow (E01-06),
 # which uses no disk cache, so a poisoned cache entry cannot hide there.
@@ -215,3 +218,94 @@ jobs:
             ~/.cache/bazel-disk
             ~/.cache/bazelisk
           key: bazel-${{ runner.os }}-${{ hashFiles('.bazelversion', 'MODULE.bazel', 'MODULE.bazel.lock', 'requirements_lock.txt') }}-proto-${{ github.sha }}
+
+  # The default tier again, built with --config=rust (--define=ipu_backend=rust):
+  # every ReferenceModel the tests and the kernel harness build runs on the
+  # Rust backend (the Rust port, #339), so every kernel test checks the Rust
+  # backend against the same goldens. The parity targets (both backends side
+  # by side) run in all three jobs.
+  rust:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Install toolchain
+        run: ./tools/bootstrap.sh
+
+      # Its own key (suffix -rust), as the proto job has: the emulator's
+      # actions differ from the default build's.
+      - name: Restore Bazel cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            ~/.cache/bazel-repo
+            ~/.cache/bazel-disk
+            ~/.cache/bazelisk
+          key: bazel-${{ runner.os }}-${{ hashFiles('.bazelversion', 'MODULE.bazel', 'MODULE.bazel.lock', 'requirements_lock.txt') }}-rust-${{ github.sha }}
+          restore-keys: |
+            bazel-${{ runner.os }}-${{ hashFiles('.bazelversion', 'MODULE.bazel', 'MODULE.bazel.lock', 'requirements_lock.txt') }}-rust-
+
+      - name: Run the default test tier on the Rust backend
+        run: bazel test --config=ci --config=rust //...
+
+      # The parity targets compare both backends; none of their cases may skip.
+      # A strict expected failure (pytest.xfail) is not a skip.
+      - name: Check the backend parity tests ran
+        run: |
+          python3 -I - <<'EOF'
+          import pathlib
+          import sys
+          import xml.etree.ElementTree as ET
+
+          logs = pathlib.Path("bazel-testlogs")
+          targets = [
+              "kernels/test_backend_parity",
+              "src/ipu-emu/test_conformance_backends",
+              "src/ipu-emu/test_parity_lockstep",
+          ]
+          failed = False
+          for target in targets:
+              xmls = sorted((logs / target).glob("**/test.xml"))
+              cases = [c for xml in xmls for c in ET.parse(xml).getroot().iter("testcase")]
+              skipped = [
+                  f"{c.get('classname')}::{c.get('name')}: {s.get('message')}"
+                  for c in cases
+                  for s in c.findall("skipped")
+                  if s.get("type") != "pytest.xfail"
+              ]
+              print(f"{target}: {len(cases)} cases, {len(skipped)} skipped")
+              if not cases:
+                  print(f"::error::{target} reported no test case")
+                  failed = True
+              if skipped:
+                  print("\n".join(skipped))
+                  print(f"::error::{target} skipped cases")
+                  failed = True
+          sys.exit(1 if failed else 0)
+          EOF
+
+      - name: Upload test logs
+        if: failure()
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
+        with:
+          name: test-logs-rust
+          path: |
+            bazel-testlogs/**/test.log
+            bazel-testlogs/**/test.xml
+          retention-days: 14
+          if-no-files-found: ignore
+
+      - name: Trim disk cache
+        if: success() && github.event_name == 'push' && github.ref == 'refs/heads/master'
+        run: find ~/.cache/bazel-disk -type f -atime +7 -delete
+
+      - name: Save Bazel cache
+        if: success() && github.event_name == 'push' && github.ref == 'refs/heads/master'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            ~/.cache/bazel-repo
+            ~/.cache/bazel-disk
+            ~/.cache/bazelisk
+          key: bazel-${{ runner.os }}-${{ hashFiles('.bazelversion', 'MODULE.bazel', 'MODULE.bazel.lock', 'requirements_lock.txt') }}-rust-${{ github.sha }}

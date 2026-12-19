@@ -127,3 +127,47 @@ py_pytest_test(
     },
     deps = [requirement("pytest")],
 )
+
+# Every kernel's default case on both backends, compared at every step (#352):
+# test_backend_parity.py runs each kernel, template and registry entry through
+# the harness on a LockstepModel (//src/ipu-emu:parity_support). The default
+# tier compares the default cases that run under 10 s side by side (about
+# 170 CPU-s, under a minute a shard); :test_backend_parity_nightly the rest
+# (NIGHTLY: about 2,170 CPU-s, the longest case 205 s). Faithful only (D8), so
+# in every build mode; the reference runs in-process (PyTorch).
+_BACKEND_PARITY_DEPS = [
+    ":all_kernels",
+    "//src/ipu-emu:parity_support",
+    "//src/ipu-harness:ipu_harness_lib",
+    "//src/ipu-kernels:ipu_kernels_all",
+    "//tools:pytest_shard_plugin",
+    requirement("pytest"),
+    requirement("torch"),
+]
+
+py_pytest_test(
+    name = "test_backend_parity",
+    size = "medium",
+    srcs = ["test_backend_parity.py"],
+    args = ["-p", "pytest_shard_plugin"],
+    env = {
+        "BACKEND_PARITY_TIER": "default",
+        "IPU_EMU_PROTOTYPING": "0",
+    },
+    shard_count = 4,
+    deps = _BACKEND_PARITY_DEPS,
+)
+
+py_pytest_test(
+    name = "test_backend_parity_nightly",
+    size = "enormous",
+    srcs = ["test_backend_parity.py"],
+    args = ["-p", "pytest_shard_plugin"],
+    env = {
+        "BACKEND_PARITY_TIER": "nightly",
+        "IPU_EMU_PROTOTYPING": "0",
+    },
+    shard_count = 8,
+    tags = ["nightly"],
+    deps = _BACKEND_PARITY_DEPS,
+)
