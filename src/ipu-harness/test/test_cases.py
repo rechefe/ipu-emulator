@@ -12,7 +12,7 @@ import numpy as np
 import pytest
 
 from ipu_emu.reference import ConfigurationError
-from ipu_harness.cases import at_values, expand, inputs_for, rng
+from ipu_harness.cases import at_values, default_case, default_runs, expand, inputs_for, rng
 from ipu_harness.manifest import KernelManifest, load_manifest
 from ipu_harness.params import PlanError, plan_case
 from ipu_harness.variants import Variant, variant
@@ -107,6 +107,26 @@ def test_scale_expands_to_seven_cases(tmp_path):
     assert dict(sweep.values) == {"rows": 7, "s": 1.5}
     assert sweep.formats == (FP32, E4) and cases[0].formats == (FP32, E3, E4)
     assert sweep.decl.name == "sweep"
+
+
+def test_the_default_case_runs_in_each_of_its_formats(tmp_path):
+    manifest = scale(tmp_path)
+    assert default_case(manifest).name == "default"
+    runs = default_runs([manifest])
+    assert [(m.name, c.name, f) for m, c, f in runs] == [
+        ("scale", "default", FP32),
+        ("scale", "default", E3),
+        ("scale", "default", E4),
+    ]
+
+
+def test_a_sweeping_default_case_runs_its_first_point(tmp_path):
+    manifest = scale(tmp_path, extra_cases="")
+    swept = manifest.directory / "kernel.toml"
+    swept.write_text(
+        swept.read_text().replace("[cases.default]\nrows = 4", "[cases.default]\nrows = [3, 5]")
+    )
+    assert default_case(load_manifest(manifest.directory)).name == "default[rows=3]"
 
 
 def test_a_two_axis_sweep_is_the_cartesian_product_in_order(tmp_path):

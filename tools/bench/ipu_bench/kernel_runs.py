@@ -21,7 +21,8 @@ def run_timed(kernel: str, case_name: str, fmt: str | None = None, repeats: int 
         repeats: How many runs; the program is assembled once.
 
     Returns:
-        ``{"cycles", "seconds"}``: the run's cycles and its best time.
+        ``{"cycles", "seconds", "samples"}``: the run's cycles, its best time
+        and every run's time, in order.
 
     Raises:
         RuntimeError: A run did not pass (a fault, or an output off its golden).
@@ -29,29 +30,49 @@ def run_timed(kernel: str, case_name: str, fmt: str | None = None, repeats: int 
     from ipu_harness.assembly import AssemblyCache
     from ipu_harness.cases import expand
     from ipu_harness.registry import default_registry
-    from ipu_harness.runner import RunOptions, run_kernel
     from ipu_harness.variants import variant
 
     manifest = default_registry().kernel(kernel)
     case = next(c for c in expand(manifest) if c.name == case_name)
     element = case.formats[0] if fmt is None else variant(fmt)
     cache = AssemblyCache()
-    best = None
+    samples = []
     cycles = 0
     for _ in range(max(1, repeats)):
-        seconds = []
+        cycles, seconds = timed_run(manifest, case, element, cache)
+        samples.append(seconds)
+    return {"cycles": cycles, "seconds": min(samples), "samples": samples}
 
-        def timed(context, seconds=seconds):
+
+def timed_run(manifest, case, fmt, cache) -> tuple[int, float]:
+    """Run ``case`` in ``fmt`` once, checked; its cycles and the emulated time.
+
+    Only ``model.run`` is timed (a multi-stage kernel's stages, summed), on a
+    model of the backend and mode the environment selects
+    (:func:`ipu_bench.backends.activate`).
+
+    Raises:
+        RuntimeError: The run did not pass (a fault, or an output off its golden).
+    """
+    from ipu_emu.reference import ReferenceModel
+    from ipu_harness.runner import RunOptions, run_kernel
+
+    seconds: list[float] = []
+
+    class TimedModel(ReferenceModel):
+        def run(self, max_cycles=None, *, trace=None):
             start = time.perf_counter()
-            context.model.run(context.cycle_limit)
-            seconds.append(time.perf_counter() - start)
+            try:
+                return super().run(max_cycles, trace=trace)
+            finally:
+                seconds.append(time.perf_counter() - start)
 
-        result = run_kernel(manifest, case, element, RunOptions(executor=timed), cache=cache)
-        if not result.passed:
-            raise RuntimeError(result.describe())
-        cycles = result.cycles
-        best = seconds[0] if best is None else min(best, seconds[0])
-    return {"cycles": cycles, "seconds": best}
+    result = run_kernel(manifest, case, fmt, RunOptions(model_factory=TimedModel), cache=cache)
+    if not result.passed:
+        raise RuntimeError(result.describe())
+    if not seconds:
+        raise RuntimeError(f"{manifest.name}/{case.name}/{fmt.value}: the model never ran")
+    return result.cycles, sum(seconds)
 
 
 def has_case(kernel: str, case_name: str, fmt: str | None = None) -> bool:
@@ -80,9 +101,7 @@ def default_programs(limit: int | None = None) -> list[tuple[str, str, int]]:
     from ipu_harness.registry import Registry, kernel_tree
 
     registry = Registry.load(kernel_tree())
-    manifests = sorted(
-        [*registry.manifests.values(), *registry.templates.values()], key=lambda m: m.name
-    )
+    manifests = registry.every_kernel()
     found = []
     with warnings.catch_warnings():
         warnings.filterwarnings("ignore", message=".*-only .* slot")

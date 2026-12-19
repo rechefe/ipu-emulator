@@ -6,7 +6,7 @@ import json
 
 import pytest
 
-from ipu_bench import bench, ci_times, kernel_runs
+from ipu_bench import backend_report, backend_runs, backends, bench, ci_times, kernel_runs
 from ipu_bench.benchmarks import emulator
 from ipu_bench.result import BIGGER_FILE, SMALLER_FILE, Budget, Result, append_results
 
@@ -28,6 +28,7 @@ def test_every_module_runs_and_writes_valid_files(tmp_path):
         "assemble/parse_s",
         "assemble/encode_s",
         "kernel/identity/peak_rss_mb",
+        "kernel/identity/rust_faithful/peak_rss_mb",
         "emulator/ipu_state_construct_ms",
         "emulator/ipu_state_tracemalloc_peak_mb",
         "emulator/ipu_state_rss_delta_mb",
@@ -37,6 +38,9 @@ def test_every_module_runs_and_writes_valid_files(tmp_path):
         "assemble/words_per_s",
         "kernel/identity/cycles_per_s",
         "emulator/faithful/fully_connected.e4/cycles_per_s",
+        # The Rust backend's lines (#353).
+        "kernel/identity/rust_faithful/cycles_per_s",
+        "emulator/rust_faithful/fully_connected.e4/cycles_per_s",
     ):
         assert name in {e["name"] for e in bigger}, name
     assert len(names) == len(smaller) + len(bigger)
@@ -105,3 +109,28 @@ def test_append_keeps_existing_results(tmp_path):
     bigger = json.loads((tmp_path / BIGGER_FILE).read_text())
     assert [e["name"] for e in smaller] == ["a/x", "ci/z"]
     assert [e["name"] for e in bigger] == ["a/y"]
+
+
+def test_backend_report_times_every_mode_this_build_allows(tmp_path):
+    # One tiny kernel, one run per mode: Python faithful and Rust faithful in
+    # every build, Python prototyping too in a --config=proto build.
+    out = tmp_path / "report.md"
+    argv = ["--only", "identity", "--repeats", "1", "--jobs", "1", "--out", str(out)]
+    assert backend_report.main(argv) == 0
+    text = out.read_text()
+    modes = backends.available()
+    assert backends.RUST_FAITHFUL in modes and backends.PYTHON_FAITHFUL in modes
+    assert (backends.PYTHON_PROTOTYPING in modes) == backends.prototyping_built()
+    for mode in modes:
+        assert f"| {mode.label} |" in text, mode
+    assert "| Rust faithful over Python faithful |" in text
+    assert "| identity | fp32 |" in text
+    for section in ("## Machine and tools", "## Speedups", "## The `//tools/bench` cases"):
+        assert section in text, section
+
+
+def test_backend_report_cases_are_default_runs():
+    # Every //tools/bench case is a run the backend report times.
+    runs = set(backend_runs.default_runs())
+    for kernel, fmt in backend_report.BENCH_CASES:
+        assert any(k == kernel and (fmt is None or f == fmt) for k, f in runs), (kernel, fmt)

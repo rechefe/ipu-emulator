@@ -28,7 +28,7 @@ from __future__ import annotations
 import importlib.util
 import itertools
 import zlib
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
 from types import MappingProxyType
@@ -43,7 +43,17 @@ from ipu_harness.packing import held
 from ipu_harness.params import CasePlan, PlanError
 from ipu_harness.variants import Variant
 
-__all__ = ["Case", "CaseInputs", "at_values", "checked_input", "expand", "inputs_for", "rng"]
+__all__ = [
+    "Case",
+    "CaseInputs",
+    "at_values",
+    "checked_input",
+    "default_case",
+    "default_runs",
+    "expand",
+    "inputs_for",
+    "rng",
+]
 
 
 @dataclass(frozen=True)
@@ -120,6 +130,34 @@ def expand(manifest: KernelManifest) -> tuple[Case, ...]:
                 )
             )
     return tuple(cases)
+
+
+def default_case(manifest: KernelManifest) -> Case:
+    """The ``default`` case of ``manifest``: its first point, should it sweep."""
+    return next(c for c in expand(manifest) if c.decl is manifest.cases["default"])
+
+
+def default_runs(
+    manifests: Iterable[KernelManifest],
+) -> tuple[tuple[KernelManifest, Case, Variant], ...]:
+    """The default case of each kernel, in each format it runs in.
+
+    What the kernels' backend parity test compares and ``//tools/bench``'s
+    backend report times (#352, #353).
+
+    Args:
+        manifests: The kernels, in the order to run them
+            (:meth:`ipu_harness.registry.Registry.every_kernel`).
+
+    Returns:
+        ``(kernel, default case, format)`` for each kernel and each of the
+        case's formats, in order.
+    """
+    runs: list[tuple[KernelManifest, Case, Variant]] = []
+    for manifest in manifests:
+        case = default_case(manifest)
+        runs.extend((manifest, case, fmt) for fmt in case.formats)
+    return tuple(runs)
 
 
 def at_values(case: Case, name: str, values: Mapping[str, object]) -> Case:
