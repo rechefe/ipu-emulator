@@ -15,6 +15,11 @@ name: Nightly
 # - `proto`: the heavy tier again in prototyping mode (`--config=proto`,
 #   E02-08). The default tier already runs in that mode on every pull request
 #   (ci.yml `proto`), so only the heavy tier is repeated.
+# - `rust`: the heavy tier again on the Rust backend (`--config=rust`, #352),
+#   among them the kernels' backend parity whose default cases run long
+#   (`//kernels:test_backend_parity_nightly`). With `heavy`, the heavy tier
+#   runs on both backends; the default tier runs on the Rust backend on every
+#   pull request (ci.yml `rust`).
 # - `benchmarks`: after `full` (so test load does not disturb the timings),
 #   host-side benchmarks and CI wall times (E01-14, tools/bench/README.md),
 #   uploaded as an artifact and appended to the `benchmark-data` branch. No
@@ -230,6 +235,53 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
 
+  rust:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Install toolchain
+        run: ./tools/bootstrap.sh
+
+      - name: Restore repository cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            ~/.cache/bazel-repo
+            ~/.cache/bazelisk
+          key: bazel-repo-${{ runner.os }}-${{ hashFiles('.bazelversion', 'MODULE.bazel', 'MODULE.bazel.lock', 'requirements_lock.txt') }}
+
+      - name: Run the heavy tier on the Rust backend
+        shell: bash
+        run: |
+          set -o pipefail
+          bazel test --config=full --config=rust --test_size_filters=enormous \
+            --repository_cache=~/.cache/bazel-repo //... 2>&1 | tee "$RUNNER_TEMP/bazel.log"
+
+      - name: List failed targets
+        if: failure()
+        shell: bash
+        run: |
+          grep -E '^//[^ ]+ +.*(FAILED|TIMEOUT|NO STATUS|INCOMPLETE|FAILED TO BUILD)' \
+            "$RUNNER_TEMP/bazel.log" > failed-targets-rust.txt \
+            || echo "(no failed test target in the log: the build failed or the job timed out; see the run)" \
+               > failed-targets-rust.txt
+          cat failed-targets-rust.txt
+
+      - name: Upload failed targets and test logs
+        if: failure()
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
+        with:
+          name: failed-rust
+          path: |
+            failed-targets-rust.txt
+            bazel-testlogs/**/test.log
+            bazel-testlogs/**/test.xml
+          retention-days: 14
+          if-no-files-found: ignore
+
   benchmarks:
     needs: full
     # Also after a failed `full`: the benchmarks do not depend on its result.
@@ -329,7 +381,7 @@ jobs:
           summary-always: true
 
   report:
-    needs: [full, heavy, proto]
+    needs: [full, heavy, proto, rust]
     if: always() && (github.event_name == 'schedule' || inputs.report_issue)
     runs-on: ubuntu-latest
     permissions:
@@ -337,7 +389,9 @@ jobs:
       issues: write
     steps:
       - name: Download failed-target lists
-        if: needs.full.result != 'success' || needs.heavy.result != 'success' || needs.proto.result != 'success'
+        if: >-
+          needs.full.result != 'success' || needs.heavy.result != 'success' ||
+          needs.proto.result != 'success' || needs.rust.result != 'success'
         uses: actions/download-artifact@v5
         with:
           pattern: failed-*
@@ -352,13 +406,15 @@ jobs:
           FULL: ${{ needs.full.result }}
           HEAVY: ${{ needs.heavy.result }}
           PROTO: ${{ needs.proto.result }}
+          RUST: ${{ needs.rust.result }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         shell: bash
         run: |
           title="Nightly failure"
           number=$(gh issue list --state open --label nightly --search "\"$title\" in:title" \
                      --json number,title --jq ".[] | select(.title == \"$title\") | .number" | head -n1)
-          if [ "$FULL" = success ] && [ "$HEAVY" = success ] && [ "$PROTO" = success ]; then
+          if [ "$FULL" = success ] && [ "$HEAVY" = success ] && [ "$PROTO" = success ] \
+            && [ "$RUST" = success ]; then
             if [ -n "$number" ]; then
               gh issue close "$number" --comment "Fixed: nightly run $RUN_URL passed."
             fi
@@ -372,6 +428,7 @@ jobs:
             echo "| full (default tier, with coverage) | $FULL |"
             echo "| heavy (heavy tier) | $HEAVY |"
             echo "| proto (heavy tier, \`--config=proto\`) | $PROTO |"
+            echo "| rust (heavy tier, \`--config=rust\`) | $RUST |"
             echo
             echo "Failed targets:"
             echo

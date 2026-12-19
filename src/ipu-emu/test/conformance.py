@@ -91,14 +91,16 @@ def load(model: ReferenceModel, case: Path) -> dict[str, Any]:
     return setup
 
 
-def run_case(case: Path, trace_path: Path) -> None:
+def run_case(case: Path, trace_path: Path, model: ReferenceModel | None = None) -> None:
     """Run *case* from its files until HALT, a fault or its cycle limit.
 
     Args:
         case: The case folder.
         trace_path: Where to write the trace of the run.
+        model: The model to run it on (it is reset): a ``ReferenceModel`` on
+            the build's backend when none.
     """
-    model = ReferenceModel()
+    model = ReferenceModel() if model is None else model
     setup = load(model, case)
     with TraceWriter(trace_path, model.trace_header()) as trace:
         model.run(setup["max_cycles"], trace=trace)

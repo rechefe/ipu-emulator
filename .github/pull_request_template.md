@@ -20,7 +20,7 @@ Code rules: docs/content/reference/code-conventions.md.
 ## Checks I ran locally
 <!-- Tick what you ran. If a run was not possible, say which part and why under "Notes for reviewers". -->
 - [ ] `bazel test --config=full //...` passed (all tests, including the nightly tier)
-- [ ] `bazel test --config=proto //...` passed (if the emulator changed)
+- [ ] `bazel test --config=proto //...` and `bazel test --config=rust //...` passed (if the emulator changed)
 - [ ] `bazel test --test_tag_filters=lint //...` passed
 - [ ] ISA change: `bazel test //src/ipu-gen:test_sv_package_golden` passed and `tools/sv_localparam_diff.sh <base-ref>` prints nothing (the `*_WIDTH` localparams of `ipu_instr_pkg.sv` are identical to the base), or the change is called out below as breaking
 

@@ -13,6 +13,7 @@ Every pull request uses the template in `.github/pull_request_template.md`, whic
     ```bash
     bazel test --config=full //...                  # every test, including the nightly tier
     bazel test --config=proto //...                 # if the emulator changed
+    bazel test --config=rust //...                  # if the emulator changed: the Rust backend
     bazel test --test_tag_filters=lint //...        # ruff lint and format
     ```
 
@@ -32,7 +33,7 @@ Check the PR against the [Code conventions](code-conventions.md) and the issue's
 | Formatting and lint (ruff, the thresholds in `ruff.toml`) | The rules marked **Review** on the conventions page |
 | Type checks of packages with a `mypy_test` | Test independence: expected values come from an independent source, not from the code under test |
 | The default test tier, including the glossary check on the docs (`//tools:test_glossary_adoption`) | Names in code against `GLOSSARY.md`, and any raised count in `tools/glossary_baseline.json` |
-| The default tier in prototyping mode (`--config=proto`) | The refactor-versus-behaviour split: a refactor PR changes no output and says how that is proven; a behaviour change is labelled and separate |
+| The default tier in prototyping mode (`--config=proto`) and on the Rust backend (`--config=rust`) | The refactor-versus-behaviour split: a refactor PR changes no output and says how that is proven; a behaviour change is labelled and separate |
 | Docs drift tests (`asm` blocks assemble, commands are real, links resolve) | The author's statement that all tests ran locally, and a reason for any part that did not |
 | | One sentence of justification per golden update |
 
