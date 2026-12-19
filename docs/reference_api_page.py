@@ -151,11 +151,17 @@ def groups() -> tuple[Group, ...]:
         ),
         Group(
             "Argument and error types",
-            "The types the methods take from `ipu_isa`, and the error they raise "
+            "The types the methods take from `ipu_isa`, and the errors they raise "
             "(which `ipu_emu.reference` re-exports).",
             _public(ipu_isa.formats, "ElementFormat")
             + _public(ipu_isa.faults, "FaultId")
-            + _public(ipu_emu.errors, "ConfigurationError", "NotYetPortedError"),
+            + _public(
+                ipu_emu.errors,
+                "ConfigurationError",
+                "EmulatorError",
+                "NotYetPortedError",
+                "RegisterIndexError",
+            ),
         ),
     )
 
