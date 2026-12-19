@@ -222,8 +222,9 @@ impl Model {
                 }
             };
             match outcome {
-                // A refused word raises (`Model::take_refusal`): the run ends.
-                Cycle::Faulted | Cycle::Refused => return DebugProgress::Ended,
+                // An error ends the run too; the caller raises it
+                // ([`Model::take_word_error`]).
+                Cycle::Faulted | Cycle::Error => return DebugProgress::Ended,
                 Cycle::Break => reasons.add(StopReasons::BREAK_INSTRUCTION),
                 Cycle::Retired if reasons.is_empty() => {
                     run.last_pc = Some(pc);
@@ -268,7 +269,8 @@ impl Model {
     /// when the callback moved the PC past IMEM), else run the paused word
     /// once, whatever PC the callback left, and step again after it when
     /// `step`. Returns whether the run ended (a quit); a word that faults
-    /// ends it at the next [`Model::debug_next_stop`].
+    /// ends it at the next [`Model::debug_next_stop`], and a word's error is
+    /// the caller's to raise ([`Model::take_word_error`]).
     pub fn debug_resume(&mut self, quit: bool, step: bool) -> Result<bool, String> {
         let mut run = self.debug.take().ok_or("no debug run is in progress")?;
         if !run.at_stop {

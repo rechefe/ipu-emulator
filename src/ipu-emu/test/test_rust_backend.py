@@ -27,7 +27,8 @@ from ipu_emu.reference import (
     TraceWriter,
     read_trace,
 )
-from ipu_emu.rust_model import _native_errors, _native_instruction_facts
+from ipu_emu.rust_model import _native_instruction_facts
+from ipu_emu.rust_records import native_errors
 from ipu_isa.codec.word import DecodedWord, opcode_field, pack_program
 from ipu_isa.errors import IpuError
 from ipu_isa.faults import FaultId
@@ -209,10 +210,12 @@ def test_a_program_with_an_unported_instruction_is_refused_by_name():
     model = ReferenceModel(backend="rust")
     before = model.status
     with pytest.raises(NotYetPortedError) as caught:
-        model.load_program(assemble("NOP ;;\nACC.ADD ;;\nHALT ;;"))
+        model.load_program(
+            assemble("NOP ;;\nACTIVATE.QUANTIZE relu CR15.L CR14.L CR3 LR1 ;;\nHALT ;;")
+        )
     error = caught.value
-    assert (error.slot, error.mnemonic, error.pc) == ("acc", "ACC.ADD", 1)
-    assert "acc ACC.ADD" in str(error)
+    assert (error.slot, error.mnemonic, error.pc) == ("aaq", "ACTIVATE.QUANTIZE", 1)
+    assert "aaq ACTIVATE.QUANTIZE" in str(error)
     assert model.status == before
 
 
@@ -259,10 +262,10 @@ def test_every_method_is_ported():
 
 def test_only_the_extensions_errors_are_translated():
     with pytest.raises(NotYetPortedError):
-        with _native_errors():
+        with native_errors():
             raise NotImplementedError("lr", "SET", 3)  # the extension's shape
     with pytest.raises(NotImplementedError) as caught:
-        with _native_errors():
+        with native_errors():
             raise NotImplementedError("something else")
     assert not isinstance(caught.value, NotYetPortedError)
 

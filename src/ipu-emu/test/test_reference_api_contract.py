@@ -642,6 +642,15 @@ SNAPSHOTS["2.4.0"] = {
     },
 }
 
+# 2.5.0: EmulatorError and RegisterIndexError, which step() and run() raise
+# for a word the ISA leaves undefined and for an operand that names no
+# register, on both backends (#349). An addition: re-exports of the classes
+# the model already raised.
+SNAPSHOTS["2.5.0"] = {
+    **SNAPSHOTS["2.4.0"],
+    "__all__": sorted([*SNAPSHOTS["2.4.0"]["__all__"], "EmulatorError", "RegisterIndexError"]),
+}
+
 _RECORD_TYPES = (CommitRecord, SlotOp, RegWrite, XmemWrite, XmemMetaWrite, FaultInfo, XmemAccess)
 
 

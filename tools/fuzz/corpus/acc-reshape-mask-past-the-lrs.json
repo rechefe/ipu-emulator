@@ -1,0 +1,35 @@
+{
+ "version": 1,
+ "origin": {
+  "seed": 1,
+  "case": 140,
+  "divergence": "first difference (state), field register.lr[0]: python=4224 other=0",
+  "note": "Suspected ISA gap, pending the ISA owner's decision: reshape_mask codes 24-31 select LR16-LR23, which do not exist. The ISA does not define them; both backends raise RegisterIndexError, as the Python reference does today (D11), and keep the word's LR writes. This case pins that until the ISA decides."
+ },
+ "format": "fp32",
+ "registers": [],
+ "xmem": [],
+ "program": [
+  [
+   [
+    "lr",
+    1,
+    "SET",
+    {
+     "reg": 0,
+     "src": 31
+    }
+   ],
+   [
+    "acc",
+    0,
+    "ACC.RESHAPE",
+    {
+     "source": 0,
+     "dest": 0,
+     "reshape_mask": 31
+    }
+   ]
+  ]
+ ]
+}

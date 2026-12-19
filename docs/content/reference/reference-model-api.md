@@ -78,7 +78,12 @@ a separate promise.
   itself, and may write registers, XMEM and the PC at a stop; before, it
   received the emulator's internal state, which was outside the contract.
   2.4.0 added the keyword-only `backend` parameter, the `backend` property
-  and `NotYetPortedError` (see [Backends](#backends)).
+  and `NotYetPortedError` (see [Backends](#backends)); 2.5.0 added
+  `EmulatorError` and `RegisterIndexError` to `__all__`, the errors `step()`
+  and `run()` raise for a word the ISA leaves undefined (an `ACC.STRIDE`
+  past the end of R_ACC) and for an operand that names no register (an
+  `ACC.RESHAPE` mask code past the LRs), both raised the same way by every
+  backend.
   Nothing earlier changed.
 
 `debug_run()` is for tools such as the debugger. At each stop its callback
@@ -162,6 +167,8 @@ defines them, which can change in any release.
 |---|---|
 | `RunState`, `Status`, `RunResult`, `Stats` | What the model reports about a run (`status`, `run()`, `stats()`). |
 | `ConfigurationError` | The error every method raises for a host access the IPU refuses. |
+| `EmulatorError` | What `step()` and `run()` raise, as this class itself, for a word the ISA leaves undefined (2.5.0). The root of the emulator's errors: a subclass not listed here is no part of the contract. |
+| `RegisterIndexError` | What `step()` and `run()` raise for an operand that names no register (2.5.0). |
 | `DebugAction` | What a `debug_run()` callback returns: `CONTINUE`, `STEP` or `QUIT`. |
 | `DebugCallback` | The type of a `debug_run()` callback: `callback(model, cycles)`. |
 | `RunControl` | The breakpoints and run target `debug_run()` honours, and why it stopped; changed through its methods. |

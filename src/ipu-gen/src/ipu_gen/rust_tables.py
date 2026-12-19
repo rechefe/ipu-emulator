@@ -16,8 +16,9 @@ truth and no opcode is ever written by hand in Rust.
   instruction with no handler is not yet ported; the Rust model refuses a
   program that uses one. An instruction that can fault on register values
   has a predicate beside its handler, ``check_<name>(ipu, <operands>)``
-  returning the fault's ID, or a ``check::Found`` (a fault or invalid CR
-  content), or ``None`` (``ipu_emu.cycle``'s check phase), under the same
+  returning the fault's ID or ``None`` (``ipu_emu.cycle``'s check phase),
+  or a ``Result`` of that whose error the word raises (``check::IntoCheck``):
+  an invalid CR content, or an operand naming no register, under the same
   naming rule.
 """
 
@@ -28,6 +29,7 @@ from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+from ipu_gen.rust_acc_tables import render_acc_tables
 from ipu_isa.activations import AAQ_ACTIVATION_FN_NAMES, ACTIVATION_FN_NAMES
 from ipu_isa.codec.word import FieldSpec, word_bytes, word_layout
 from ipu_isa.constants import (
@@ -500,6 +502,7 @@ def render_isa_tables(view: Isa | None = None) -> str:
         f"{_activation_enum('ActivationFn', 'ACTIVATE.EXACT', ACTIVATION_FN_NAMES)}\n"
         f"{_activation_enum('AaqActivationFn', 'ACTIVATE.QUANTIZE', AAQ_ACTIVATION_FN_NAMES)}\n"
         f"{_TYPES}\n{_machine()}\n{_cr_contents()}\n{_issue_positions(view)}\n{statics}"
+        f"\n{render_acc_tables()}"
     )
 
 
@@ -544,8 +547,8 @@ def _check_handler(module: str, name: str, params: Sequence[str], instruction: I
 #: The registers a ported instruction of another slot may read forwarded, by
 #: the slot that writes them. That slot runs first and writes them in place,
 #: so a later slot's read of the live register is the forwarded value (the
-#: LOAD slot's LR offsets, #347).
-_FORWARDED_READS = {"lr": Slot.LR}
+#: LOAD slot's LR offsets, #347; ACC's MULT_RES, #349).
+_FORWARDED_READS = {"lr": Slot.LR, "mult_res": Slot.MULT}
 
 
 def _check_reads(instruction: Instruction) -> None:
@@ -622,7 +625,7 @@ def render_dispatch(view: Isa | None, handlers: Mapping[str, str]) -> str:
         arms.append(f"        {key} => slots::{module}::{instruction.execute_fn}(ipu{args}),\n")
         if has_check:
             check_arms.append(
-                f"        {key} => slots::{module}::{check_fn(instruction)}(ipu{args}).found(),\n"
+                f"        {key} => slots::{module}::{check_fn(instruction)}(ipu{args}).into_check(),\n"
             )
     pattern = " | ".join(f"(Slot::{_pascal(i.slot.value)}, {i.opcode})" for i, _, _ in ported)
     checked = " | ".join(
@@ -631,9 +634,9 @@ def render_dispatch(view: Isa | None, handlers: Mapping[str, str]) -> str:
     return (
         f"{_HEADER}\n"
         "//! Which instructions the Rust emulator runs, and the call of each handler.\n\n"
-        "use crate::check::{Found, IntoFound};\n"
+        "use crate::check::IntoCheck;\n"
         "use crate::isa::{InstructionSpec, Slot};\n"
-        "use crate::machine::Ipu;\n"
+        "use crate::machine::{Ipu, WordError};\n"
         "use crate::slots;\n"
         "use crate::word::DecodedOp;\n\n"
         "/// Whether `instruction` has a Rust handler.\n"
@@ -652,12 +655,13 @@ def render_dispatch(view: Isa | None, handlers: Mapping[str, str]) -> str:
         "pub fn has_check(instruction: &InstructionSpec) -> bool {\n"
         f"    matches!((instruction.slot, instruction.opcode), {checked or '(_, _) if false'})\n"
         "}\n\n"
-        "/// What `op`'s predicate finds, if it has one (`ipu_emu.cycle`'s check\n"
-        "/// phase): a fault or invalid CR content; `None` for an op without one.\n"
-        "pub fn check(ipu: &Ipu, op: &DecodedOp) -> Option<Found> {\n"
+        "/// The fault (F-n's n) `op`'s predicate finds, if it has one\n"
+        "/// (`ipu_emu.cycle`'s check phase); `None` for an op without one. An\n"
+        "/// error: what the word raises (`check::IntoCheck`).\n"
+        "pub fn check(ipu: &Ipu, op: &DecodedOp) -> Result<Option<u8>, WordError> {\n"
         "    match (op.instruction.slot, op.instruction.opcode) {\n"
         f"{''.join(check_arms)}"
-        "        _ => None,\n"
+        "        _ => Ok(None),\n"
         "    }\n"
         "}\n"
     )

@@ -108,10 +108,10 @@ def _replayed(op: IssuedOp) -> bool:
 
 
 #: A native record: (cycle, pc_before, pc_after, ops, reg_writes, outcome,
-#: fault); a register write is (bank, index, value, None) of a scalar
-#: register, (bank, offset, None, data) of a vector one.
+#: fault, arith_events); a register write is (bank, index, value, None) of a
+#: scalar register, (bank, offset, None, data) of a vector one.
 NativeRecord = tuple[
-    int, int, int, list[Any], list[tuple[str, int, int | None, bytes | None]], str, Any
+    int, int, int, list[Any], list[tuple[str, int, int | None, bytes | None]], str, Any, Any
 ]
 
 
@@ -271,7 +271,7 @@ class RustAliasProfiler:
         return self._schedules[pc]
 
     def _word(self, record: NativeRecord) -> None:
-        _, pc, pc_after, _, writes, _, fault = record
+        _, pc, pc_after, _, writes, _, fault, _ = record
         if not _started(fault):
             return
         observer = self._observer
