@@ -60,6 +60,9 @@ pub struct CommitRecord {
     pub reg_writes: Vec<RegWrite>,
     pub outcome: Outcome,
     pub fault: Option<FaultInfo>,
+    /// The arithmetic events the word raised, bit `n` for `ARITH_EVENTS[n]`
+    /// (none for a fault record).
+    pub arith_events: u32,
 }
 
 /// Where a run puts its records.

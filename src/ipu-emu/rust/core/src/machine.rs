@@ -87,6 +87,22 @@ pub enum XmemEvent {
     Read { address: u64, size: u64 },
 }
 
+/// An error a word meets that is no fault (Python raises it out of the
+/// word): the word stops where it met it, nothing after it runs, and the
+/// model's step or run raises it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WordError {
+    /// `ipu_emu.errors.CrContentError`: a check-phase predicate found a CR
+    /// half that holds no valid content (ADR 0007). Its message.
+    CrContent(String),
+    /// `ipu_emu.errors.EmulatorError`: an op the ISA leaves undefined. Its
+    /// message.
+    Emulator(String),
+    /// `ipu_emu.errors.RegisterIndexError`: an operand names a register
+    /// past its bank (an ACC.RESHAPE mask code past the LRs). Its message.
+    RegisterIndex(String),
+}
+
 /// Why the program stopped.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Halt {
@@ -253,6 +269,10 @@ pub struct Ipu {
     /// were identities (`RunStats.mult_lane_ops`, `mult_identity_lane_ops`):
     /// the model moves them into its statistics.
     pub mult_lanes: (u64, u64),
+    /// The arithmetic events this word raised, bit `n` for `ARITH_EVENTS[n]`.
+    pub arith: u32,
+    /// The error a handler of this word met; the word stops after it.
+    pub error: Option<WordError>,
 }
 
 impl Default for Ipu {
@@ -274,6 +294,8 @@ impl Default for Ipu {
             cycle_start: vec![Vec::new(); REGISTER_BANKS.len()],
             saved: vec![false; REGISTER_BANKS.len()],
             mult_lanes: (0, 0),
+            arith: 0,
+            error: None,
         }
     }
 }
@@ -287,6 +309,8 @@ impl Ipu {
         self.broke = false;
         self.vector_writes.clear();
         self.saved.fill(false);
+        self.arith = 0;
+        self.error = None;
     }
 
     /// Save vector bank `bank`'s cycle-start bytes before this word's first

@@ -45,7 +45,12 @@ from ipu_emu.alias_profile import AliasProfile
 from ipu_emu.backend import Backend, ModelBackend, resolve_backend
 from ipu_emu.commit import CommitRecord
 from ipu_emu.emulator import DebugAction
-from ipu_emu.errors import ConfigurationError, NotYetPortedError
+from ipu_emu.errors import (
+    ConfigurationError,
+    EmulatorError,
+    NotYetPortedError,
+    RegisterIndexError,
+)
 from ipu_emu.geometry import EIGHT_BIT_ROWS as _EIGHT_BIT_ROWS
 from ipu_emu.geometry import is_wide_format as _is_wide_format
 from ipu_emu.ipu import XMEM_ADDRESSABLE_ROWS as _XMEM_ADDRESSABLE_ROWS
@@ -72,7 +77,9 @@ __all__ = [
     "ConfigurationError",
     "DebugAction",
     "DebugCallback",
+    "EmulatorError",
     "NotYetPortedError",
+    "RegisterIndexError",
     "ReferenceModel",
     "RunControl",
     "RunResult",
@@ -86,7 +93,7 @@ __all__ = [
 ]
 
 #: The version of this API (Q11).
-API_VERSION = "2.4.0"
+API_VERSION = "2.5.0"
 
 #: The cycle limit of a run given none; a run that reaches it faults F-9 (2.3.0).
 DEFAULT_CYCLE_LIMIT: Final[int] = _DEFAULT_CYCLE_LIMIT
@@ -449,6 +456,11 @@ class ReferenceModel:
             ConfigurationError: The model is faulted (IPU-FLT-7: reset first),
                 or stopped after a HALT word or past IMEM (reset or load a
                 program first).
+            EmulatorError: The word does what the ISA leaves undefined (an
+                ``ACC.STRIDE`` past the end of R_ACC). Raised as this class
+                itself, not a subclass (2.5.0).
+            RegisterIndexError: An operand of the word names no register (an
+                ``ACC.RESHAPE`` mask code past the LRs; 2.5.0).
         """
         return self._model.step()
 
@@ -467,6 +479,8 @@ class ReferenceModel:
 
         Raises:
             ConfigurationError: As :meth:`step`.
+            EmulatorError: As :meth:`step`.
+            RegisterIndexError: As :meth:`step`.
         """
         return self._model.run(max_cycles, trace)
 

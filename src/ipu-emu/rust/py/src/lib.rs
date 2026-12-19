@@ -7,34 +7,27 @@
 //!
 //! Errors are built-in exceptions, so the generated stub needs no class of
 //! its own (abi3 cannot subclass an exception): `ValueError(message)` is a
-//! configuration error, `ValueError(message, "CrContentError")` a word whose
-//! check phase found invalid CR content (`ipu_emu.errors.CrContentError`),
-//! `NotImplementedError(slot, mnemonic, pc)` a program that uses an
+//! configuration error, `RuntimeError(class, message)` the error a word
+//! raised (`CrContentError`, `EmulatorError` or `RegisterIndexError` of
+//! `ipu_emu.errors`), `NotImplementedError(slot, mnemonic, pc)` a program that uses an
 //! instruction not ported yet (the first word that uses it).
 
 use std::borrow::Cow;
 
-use ipu_emu_core::machine::{self, RegValue, XmemEvent};
+use ipu_emu_core::isa::ARITH_EVENTS;
+use ipu_emu_core::machine::{self, RegValue, WordError, XmemEvent};
 use ipu_emu_core::numerics::activations::{self, AaqError, ActivationParams};
 use ipu_emu_core::numerics::{lanes, nx8};
 use ipu_emu_core::record::RegWrite;
 use ipu_emu_core::{CommitRecord, DebugProgress, Discard, LoadError, Model, RunCursor};
 use ipu_emu_core::{model, xmem};
-use pyo3::exceptions::{PyNotImplementedError, PyValueError};
+use pyo3::exceptions::{PyNotImplementedError, PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyDict};
 
 /// A configuration error, as `ValueError(message)`.
 fn config_error(message: String) -> PyErr {
     PyValueError::new_err(message)
-}
-
-/// The `CrContentError` of the word the model just refused, if it refused one.
-fn refusal(model: &mut Model) -> PyResult<()> {
-    match model.take_refusal() {
-        Some(message) => Err(PyValueError::new_err((message, "CrContentError"))),
-        None => Ok(()),
-    }
 }
 
 /// An op of a record: (slot, mnemonic, ((operand, value), ...), emulator_only).
@@ -89,8 +82,9 @@ fn reg_write_tuple(write: RegWrite) -> RegWriteTuple {
     }
 }
 
-/// A record: (cycle, pc_before, pc_after, slots, reg_writes, outcome, fault),
-/// the fault being (F-n's n, pc) or None.
+/// A record: (cycle, pc_before, pc_after, slots, reg_writes, outcome, fault,
+/// arith_events), the fault being (F-n's n, pc) or None and the arithmetic
+/// events the word raised being their names, sorted.
 type RecordTuple = (
     u64,
     u32,
@@ -99,6 +93,7 @@ type RecordTuple = (
     Vec<RegWriteTuple>,
     &'static str,
     Option<(u8, u32)>,
+    Vec<&'static str>,
 );
 
 fn record_tuple(record: CommitRecord) -> RecordTuple {
@@ -117,6 +112,11 @@ fn record_tuple(record: CommitRecord) -> RecordTuple {
         .collect();
     let fault = record.fault.map(|fault| (fault.id, fault.pc));
     let reg_writes = record.reg_writes.into_iter().map(reg_write_tuple).collect();
+    let mut arith_events: Vec<&'static str> = (ARITH_EVENTS.iter().enumerate())
+        .filter(|(bit, _)| record.arith_events & (1 << bit) != 0)
+        .map(|(_, name)| *name)
+        .collect();
+    arith_events.sort_unstable();
     (
         record.cycle,
         record.pc_before,
@@ -125,7 +125,29 @@ fn record_tuple(record: CommitRecord) -> RecordTuple {
         reg_writes,
         record.outcome.name(),
         fault,
+        arith_events,
     )
+}
+
+/// The error a word met (`Model::take_word_error`), raised as
+/// RuntimeError(class name, message): the Python wrapper raises it as that
+/// `ipu_emu` exception (`ipu_emu.rust_records._native_errors`).
+fn word_error(error: WordError) -> PyErr {
+    let (class, message) = match error {
+        WordError::CrContent(message) => ("CrContentError", message),
+        WordError::Emulator(message) => ("EmulatorError", message),
+        WordError::RegisterIndex(message) => ("RegisterIndexError", message),
+    };
+    PyRuntimeError::new_err((class, message))
+}
+
+impl NativeModel {
+    /// The error the last word met, if any, to raise.
+    fn take_word_error(&mut self) -> PyResult<()> {
+        self.model
+            .take_word_error()
+            .map_or(Ok(()), |error| Err(word_error(error)))
+    }
 }
 
 /// One Rust IPU behind `ipu_emu.reference.ReferenceModel`.
@@ -237,10 +259,12 @@ impl NativeModel {
             let progress = py
                 .detach(|| model.debug_next_stop(&breakpoints, run_target, budget))
                 .map_err(config_error)?;
-            refusal(&mut self.model)?;
             self.peak = self.peak.max(self.model.debug_kept());
             let reasons = match progress {
-                DebugProgress::Ended => return Ok(None),
+                DebugProgress::Ended => {
+                    self.take_word_error()?;
+                    return Ok(None);
+                }
                 DebugProgress::Stop(reasons) => reasons.describe(),
                 DebugProgress::Paused => {
                     py.check_signals()?;
@@ -262,7 +286,7 @@ impl NativeModel {
     /// stop after it when `step`). Returns whether the run ended.
     fn debug_resume(&mut self, quit: bool, step: bool) -> PyResult<bool> {
         let ended = self.model.debug_resume(quit, step).map_err(config_error)?;
-        refusal(&mut self.model)?;
+        self.take_word_error()?;
         Ok(ended)
     }
 
@@ -429,9 +453,8 @@ impl NativeModel {
     /// Run one word; its record.
     fn step(&mut self) -> PyResult<RecordTuple> {
         let record = self.model.step();
-        refusal(&mut self.model)?;
-        let record = record.map_err(config_error)?;
-        Ok(record_tuple(record))
+        self.take_word_error()?;
+        Ok(record_tuple(record.map_err(config_error)?))
     }
 
     /// Start a run to a HALT, a fault or the cycle limit (`None`: the
@@ -474,8 +497,9 @@ impl NativeModel {
                 }
             });
             self.peak = self.peak.max(self.kept.len());
+            // A word's error raises out of the run, which is over.
+            self.take_word_error()?;
             if done {
-                refusal(&mut self.model)?;
                 return Ok(Some(cursor.cycles()));
             }
             py.check_signals()?;

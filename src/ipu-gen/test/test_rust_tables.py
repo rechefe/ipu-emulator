@@ -62,7 +62,7 @@ def test_a_handler_for_no_instruction_fails():
 
 def test_each_fault_predicate_is_dispatched_by_the_check_phase():
     text = rust_tables.render_dispatch(None, _handlers())
-    assert "pub fn check(ipu: &Ipu, op: &DecodedOp) -> Option<Found>" in text
+    assert "pub fn check(ipu: &Ipu, op: &DecodedOp) -> Result<Option<u8>, WordError>" in text
     assert "slots::mult::check_mult_rc_ve(ipu, op.operands[0]" in text
     assert "slots::load::check_ld_mult_cyclic(ipu" in text
     assert "check_halt" not in text

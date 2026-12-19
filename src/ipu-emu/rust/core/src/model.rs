@@ -1,13 +1,13 @@
 //! The reference model: host checks, run control, statistics and commit
 //! records around the machine (`ipu_emu.reference.ReferenceModel`).
 
-use crate::check::{self, Found};
+use crate::check;
 use crate::dispatch;
 use crate::isa::{
     ARITH_EVENTS, INST_MEM_WORDS, ISSUE_ORDER, InstructionSpec, LR_COUNT, REGISTER_BANKS, Slot,
     WORD_BYTES, XMEM_BYTES, fault,
 };
-use crate::machine::{Halt, Ipu, RegFile, RegValue, XmemEvent};
+use crate::machine::{Halt, Ipu, RegFile, RegValue, WordError, XmemEvent};
 use crate::record::{CommitRecord, Discard, FaultInfo, Outcome, RecordSink, RegWrite};
 use crate::word::{DecodedOp, DecodedWord, decode_word, idle_word};
 use crate::xmem::METADATA_UNIT_BYTES;
@@ -160,8 +160,8 @@ pub struct Model {
     next_record: u64,
     stats: Stats,
     faults: Faults,
-    /// The sticky arithmetic flags, bit `n` for `ARITH_EVENTS[n]`. No ported
-    /// instruction raises an arithmetic event yet (ACC and AAQ do).
+    /// The sticky arithmetic flags, bit `n` for `ARITH_EVENTS[n]` (ACC and
+    /// AAQ raise them).
     arith: u32,
     /// A debugger's quit ended the last debug run (`IpuState.quit_requested`).
     quit: bool,
@@ -169,9 +169,6 @@ pub struct Model {
     debug: Option<debug::DebugRun>,
     /// Words begun since the model was made (an observer's word count).
     words_begun: u64,
-    /// The `CrContentError` message of the word whose check phase found
-    /// invalid CR content, until [`Model::take_refusal`] takes it.
-    refusal: Option<String>,
 }
 
 /// What a step, run or debug run in progress does with a BREAK slot.
@@ -183,10 +180,9 @@ enum Cycle {
     Faulted,
     /// The word's BREAK slot fired: nothing of it ran.
     Break,
-    /// The word's check phase found invalid CR content (`CrContentError`,
-    /// in [`Model::take_refusal`]): nothing of it retired, its LR writes
-    /// undone, and the step, run or debug run raises.
-    Refused,
+    /// The word met an error that is no fault ([`Model::take_word_error`]):
+    /// it stopped there, as Python's word raises out of the cycle.
+    Error,
 }
 
 /// The message of every call refused while a debug run is stopped (Python's
@@ -267,7 +263,6 @@ impl Model {
             quit: false,
             debug: None,
             words_begun: 0,
-            refusal: None,
         }
     }
 
@@ -606,9 +601,9 @@ impl Model {
         self.check_steppable()?;
         self.begin();
         let mut records = Vec::with_capacity(1);
-        if self.cycle(&mut records, false) == Cycle::Refused {
-            // Python's step raises before it counts the model started.
-            return Err(self.refusal.clone().unwrap_or_default());
+        if self.cycle(&mut records, false) == Cycle::Error {
+            // As Python's step, which raises before it counts as started.
+            return Err(self.word_error_message());
         }
         self.started = true;
         Ok(records.pop().expect("a cycle makes one record"))
@@ -624,11 +619,11 @@ impl Model {
     ) -> Result<u64, String> {
         let mut cursor = self.run_start(max_cycles)?;
         self.run_some(&mut cursor, sink, u64::MAX);
-        match &self.refusal {
-            // As `step`: the refused word's message (also in `take_refusal`).
-            Some(message) => Err(message.clone()),
-            None => Ok(cursor.cycles),
+        if self.ipu.error.is_some() {
+            // As `step`: the word's error (also in `take_word_error`).
+            return Err(self.word_error_message());
         }
+        Ok(cursor.cycles)
     }
 
     /// Start a [`Model::run`] that the caller drives a chunk at a time with
@@ -669,8 +664,9 @@ impl Model {
             }
             match self.cycle(sink, false) {
                 Cycle::Retired => cursor.cycles += 1,
-                // Python's run raises before it counts the model started.
-                Cycle::Refused => {
+                // The run raises it ([`Model::take_word_error`]); as Python's
+                // run, it does not count as started.
+                Cycle::Error => {
                     cursor.done = true;
                     return true;
                 }
@@ -718,7 +714,7 @@ impl Model {
             self.stats = Stats::default();
         }
         self.quit = false;
-        self.refusal = None;
+        self.ipu.error = None;
     }
 
     /// Run the word at the PC; whether it retired, faulted or (with
@@ -753,16 +749,21 @@ impl Model {
                 _ if !checked => {
                     checked = true;
                     match check::check_phase(&self.ipu, word) {
-                        None => {}
-                        Some(Found::Fault(id)) => {
+                        Ok(None) => {}
+                        Ok(Some(id)) => {
                             self.ipu.undo_lr_writes();
                             self.fault(id, sink);
                             return Cycle::Faulted;
                         }
-                        Some(Found::Content(message)) => {
-                            self.ipu.undo_lr_writes();
-                            self.refusal = Some(message);
-                            return Cycle::Refused;
+                        Err(error) => {
+                            // An invalid CR content leaves the state as a
+                            // fault does; any other error keeps the LR
+                            // writes (`Cycle._check`). The word raises.
+                            if matches!(error, WordError::CrContent(_)) {
+                                self.ipu.undo_lr_writes();
+                            }
+                            self.ipu.error = Some(error);
+                            return Cycle::Error;
                         }
                     }
                 }
@@ -775,6 +776,10 @@ impl Model {
             let (lanes, identity) = std::mem::take(&mut self.ipu.mult_lanes);
             self.stats.mult_lane_ops += lanes;
             self.stats.mult_identity_lane_ops += identity;
+            self.arith |= self.ipu.arith;
+            if self.ipu.error.is_some() {
+                return Cycle::Error;
+            }
         }
         self.stats.cycles += 1;
         let outcome = match self.ipu.halt {
@@ -826,18 +831,33 @@ impl Model {
         ipu.broke
     }
 
-    /// The `CrContentError` message of the word a step, run or debug run
-    /// last refused (the check phase found invalid CR content), once.
-    pub fn take_refusal(&mut self) -> Option<String> {
-        self.refusal.take()
+    /// The error the last word met ([`Cycle::Error`]), taken: the caller
+    /// raises it. `None` once taken, or when no word met one.
+    pub fn take_word_error(&mut self) -> Option<WordError> {
+        self.ipu.error.take()
+    }
+
+    /// The last word's error's message, for a caller that reads only text.
+    fn word_error_message(&self) -> String {
+        match &self.ipu.error {
+            Some(
+                WordError::CrContent(message)
+                | WordError::Emulator(message)
+                | WordError::RegisterIndex(message),
+            ) => message.clone(),
+            None => String::new(),
+        }
     }
 
     /// An op issues: its statistic, and its row access for the observers
     /// (`ipu_emu.xmem_access.XmemAccessObserver.issued`), in word number
     /// `word`.
     fn issue(stats: &mut Stats, ipu: &mut Ipu, word: u64, op: &DecodedOp, pc: u32) {
-        if op.instruction.slot == Slot::Mult {
-            stats.mult_active_cycles += 1; // `_SLOT_STAT`
+        match op.instruction.slot {
+            // `_SLOT_STAT`
+            Slot::Mult => stats.mult_active_cycles += 1,
+            Slot::Acc => stats.acc_active_cycles += 1,
+            _ => {}
         }
         let Some(write) = xmem_write(op.instruction) else {
             return;
@@ -930,6 +950,8 @@ impl Model {
         outcome: Outcome,
         fault: Option<FaultInfo>,
     ) {
+        // A fault record's word ran nothing; the word state may be stale.
+        let arith_events = if fault.is_some() { 0 } else { self.ipu.arith };
         sink.push(CommitRecord {
             cycle: self.next_record,
             pc_before,
@@ -938,6 +960,7 @@ impl Model {
             reg_writes,
             outcome,
             fault,
+            arith_events,
         });
         self.next_record += 1;
     }

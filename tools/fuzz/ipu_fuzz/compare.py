@@ -18,7 +18,15 @@ from dataclasses import dataclass
 from operator import methodcaller
 from typing import Any, Protocol
 
-from ipu_emu.reference import ConfigurationError, NotYetPortedError, RunState, Stats, Status
+from ipu_emu.reference import (
+    ConfigurationError,
+    EmulatorError,
+    NotYetPortedError,
+    RegisterIndexError,
+    RunState,
+    Stats,
+    Status,
+)
 from ipu_fuzz.case import FuzzCase
 from ipu_isa.formats import ElementFormat
 from ipu_isa.geometry import INST_MEM_WORDS
@@ -175,15 +183,25 @@ def plain(value: Any) -> Any:
 def _call(use: Callable[[], Any]) -> dict[str, Any]:
     """What a reference-API call gave: its value, or the error it raised.
 
-    Only the API's documented error, ``ConfigurationError`` (the host's call
-    refused), is compared behaviour. Anything else, ``NotYetPortedError``
-    included (the pool or the capability probe let an unported call through),
-    is a bug in a backend or in the fuzzer: it propagates, so that the same
-    bug in both can never read as agreement.
+    Only the API's documented errors are compared behaviour:
+    ``ConfigurationError`` (the host's call refused, or a word's invalid CR
+    content), ``EmulatorError`` itself (a word the ISA leaves undefined, an
+    ``ACC.STRIDE`` past the end of R_ACC) and ``RegisterIndexError`` (an
+    operand that names no register, an ``ACC.RESHAPE`` mask code past the
+    LRs), as the reference API's ``step()`` and ``run()`` document them.
+    Anything else, any other ``EmulatorError`` subclass included
+    (``NotYetPortedError``: the pool or the capability probe let an unported
+    call through; ``EmulatorFault``, ``UndeclaredRead``), is a bug in a
+    backend or in the fuzzer: it propagates, so that the same bug in both can
+    never read as agreement.
     """
     try:
         return {"value": plain(use())}
     except ConfigurationError as error:
+        return {"raised": type(error).__name__, "message": str(error)}
+    except EmulatorError as error:
+        if type(error) not in (EmulatorError, RegisterIndexError):
+            raise
         return {"raised": type(error).__name__, "message": str(error)}
 
 

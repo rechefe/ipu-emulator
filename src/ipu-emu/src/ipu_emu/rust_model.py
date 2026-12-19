@@ -55,9 +55,9 @@ import numpy.typing as npt
 
 from ipu_emu.activations import ActivationParams
 from ipu_emu.alias_profile import AliasProfile
-from ipu_emu.commit import CommitRecord, FaultInfo, Outcome, RegWrite, SlotOp
+from ipu_emu.commit import CommitRecord
 from ipu_emu.emulator import DebugAction
-from ipu_emu.errors import ConfigurationError, CrContentError, EmulatorFault, NotYetPortedError
+from ipu_emu.errors import ConfigurationError, EmulatorFault
 from ipu_emu.geometry import table_row_fault
 from ipu_emu.host_access import (
     check_pc,
@@ -71,6 +71,7 @@ from ipu_emu.program_file import program_words
 from ipu_emu.run_control import RunControl
 from ipu_emu.run_status import RunResult, RunState, Stats, Status
 from ipu_emu.rust_alias import RustAliasProfiler, check_profilable
+from ipu_emu.rust_records import native_errors, record
 from ipu_emu.rust_xmem import RustXmemObservers
 from ipu_emu.stats import RunStats
 from ipu_emu.trace import TraceWriter, program_trace_header
@@ -95,49 +96,11 @@ _I64_MAX = (1 << 63) - 1
 #: The largest PC the extension takes.
 _U32_MAX = (1 << 32) - 1
 
-#: An op of a native record: (slot, mnemonic, ((operand, value), ...), emulator_only).
-_NativeOp = tuple[str, str, list[tuple[str, int]], bool]
-#: A register write of a native record: (bank, index, value, None) of a
-#: scalar register, (bank, offset, None, data) of a vector one.
-_NativeWrite = tuple[str, int, int | None, bytes | None]
-#: A native record: (cycle, pc_before, pc_after, ops, reg_writes, outcome,
-#: (F-n's n, pc) or None).
-_NativeRecord = tuple[
-    int, int, int, list[_NativeOp], list[_NativeWrite], str, tuple[int, int] | None
-]
-
-
-def _record(native: _NativeRecord) -> CommitRecord:
-    cycle, pc_before, pc_after, ops, writes, outcome, fault = native
-    slots = tuple(SlotOp(slot, mnemonic, dict(fields), emu) for slot, mnemonic, fields, emu in ops)
-    reg_writes = tuple(
-        RegWrite(bank, index=at, value=value)
-        if data is None
-        else RegWrite(bank, offset=at, data=data)
-        for bank, at, value, data in writes
-    )
-    info = None if fault is None else FaultInfo(FaultId(fault[0]).label, fault[1])
-    return CommitRecord(
-        cycle,
-        pc_before,
-        pc_after,
-        slots,
-        reg_writes,
-        outcome=_outcome(outcome),
-        fault=info,
-    )
-
 
 def _imem_word(raw: bytes) -> int:
     """An IMEM entry's word as ``read_imem`` returns it: decoded and encoded
     again, as the Python backend keeps it."""
     return DecodedWord.from_word(int.from_bytes(raw, "little")).to_word()
-
-
-def _outcome(name: str) -> Outcome:
-    if name in ("retired", "break", "halt", "fault"):
-        return name  # type: ignore[return-value]  # checked against Outcome's values
-    raise ValueError(f"the Rust model returned outcome {name!r}")
 
 
 def _limit(max_cycles: object) -> int | None:
@@ -185,25 +148,6 @@ def _element_bytes(fmt: ElementFormat) -> int:
     return FORMATS[fmt].element_bytes
 
 
-@contextmanager
-def _native_errors() -> Iterator[None]:
-    """The extension's errors as this package's (``ipu_emu._native``'s
-    docstring). Wrap only a call into the extension: a ``ValueError`` or
-    ``NotImplementedError`` raised by Python code inside the block would be
-    taken for the extension's."""
-    try:
-        yield
-    except NotImplementedError as error:
-        if len(error.args) != 3:  # not the extension's (slot, mnemonic, pc)
-            raise
-        slot, mnemonic, pc = error.args
-        raise NotYetPortedError(f"{slot} {mnemonic}", slot=slot, mnemonic=mnemonic, pc=pc) from None
-    except ValueError as error:
-        if error.args[1:] == ("CrContentError",):  # a word's check phase refused it
-            raise CrContentError(error.args[0]) from None
-        raise ConfigurationError(str(error)) from None
-
-
 class RustModel:
     """One IPU, emulated in Rust.
 
@@ -235,14 +179,14 @@ class RustModel:
 
     def load_program(self, words: bytes | Sequence[int]) -> None:
         """See ``ReferenceModel.load_program``."""
-        with _native_errors():
+        with native_errors():
             self._native.check_not_at_stop()
             self._native.check_writable()
         decoded = program_words(words)
         if self._profiler is not None:  # before anything changes
             check_profilable(DecodedWord.from_word(word) for word in decoded)
         program = pack_program(decoded)
-        with _native_errors():
+        with native_errors():
             self._native.load_program(program)
         if self._profiler is not None:
             self._profiler.forget_program()
@@ -256,12 +200,12 @@ class RustModel:
         profiler = self._profiler
         if profiler is not None:
             profiler.sync()
-        with self._xmem.then_deliver(), _native_errors():
+        with self._xmem.then_deliver(), native_errors():
             native = self._native.step()
         if profiler is not None:
             profiler.feed((native,))
             profiler.fill()
-        return _record(native)
+        return record(native)
 
     def run(self, max_cycles: int | None, trace: TraceWriter | None) -> RunResult:
         """See ``ReferenceModel.run``. The run goes a chunk at a time in
@@ -270,25 +214,25 @@ class RustModel:
         thousand words, so that it holds a bounded number. With an XMEM
         observer attached, each chunk's events are delivered after it; a
         callback that resets the model or loads a program ends the run."""
-        with _native_errors():
+        with native_errors():
             self._native.check_not_at_stop()
         try:
             limit = _limit(max_cycles)
         except TypeError:
-            with _native_errors():
+            with native_errors():
                 self._native.run_begin(0)  # Python's checks and run start
             raise
         profiler = self._profiler
         keep = trace is not None or profiler is not None
         if profiler is not None:
             profiler.sync()
-        with _native_errors():
+        with native_errors():
             self._native.run_begin(limit)
         numbering = itertools.count()  # the trace's record numbers
         cycles = 0
         try:
             while self._native.running():  # until it ends, or a callback resets the model
-                with self._xmem.then_deliver(), _native_errors():
+                with self._xmem.then_deliver(), native_errors():
                     done = self._native.run_more(keep, self._chunk_words)
                 self._drain(trace, numbering)
                 cycles = cycles if done is None else done
@@ -305,7 +249,7 @@ class RustModel:
             self._profiler.feed(records)
         if trace is not None:
             for native in records:
-                trace.write(dataclasses.replace(_record(native), cycle=next(numbering)))
+                trace.write(dataclasses.replace(record(native), cycle=next(numbering)))
 
     @property
     def status(self) -> Status:
@@ -337,10 +281,10 @@ class RustModel:
     def reset(self, fmt: ElementFormat) -> None:
         """See ``ReferenceModel.reset``. (A loaded program has no
         ``ACTIVATE.EXACT``, the one FP32-only instruction: Rust has not ported it.)"""
-        with _native_errors():
+        with native_errors():
             self._native.check_not_at_stop()
         checked = check_format(fmt)
-        with _native_errors():
+        with native_errors():
             self._native.reset(_element_bytes(checked))
         self._enables.clear()
         self._fmt = checked
@@ -348,7 +292,7 @@ class RustModel:
 
     def set_fault_enable(self, fault: FaultId, enabled: bool) -> None:
         """See ``ReferenceModel.set_fault_enable``."""
-        with _native_errors():
+        with native_errors():
             self._native.check_not_at_stop()
         hash(fault)  # as in Python, which keys a dict by it: TypeError if unhashable
         try:
@@ -356,7 +300,7 @@ class RustModel:
         except (ValueError, TypeError):
             return  # as in Python: an enable bit of no fault is never read
         # Rust refuses to clear F-2 to F-6 with FaultControl's message.
-        with _native_errors():
+        with native_errors():
             self._native.set_fault_enable(fid.value, bool(enabled))
         self._enables[fid] = enabled
 
@@ -389,23 +333,23 @@ class RustModel:
 
     def write_register(self, name: str, value: int | bytes, index: int) -> None:
         """See ``ReferenceModel.write_register``."""
-        with _native_errors():
+        with native_errors():
             self._native.check_writable()
         offset, data = register_write(name, value, index)
-        with _native_errors():
+        with native_errors():
             self._native.write_register_bytes(name, offset, data)
 
     def write_register_bytes(self, name: str, offset: int, data: bytes) -> None:
         """See ``ReferenceModel.write_register_bytes``."""
-        with _native_errors():
+        with native_errors():
             self._native.check_writable()
         vector_bank_write(name, offset, data)
-        with _native_errors():
+        with native_errors():
             self._native.write_register_bytes(name, offset, bytes(data))
 
     def write_pc(self, pc: int) -> None:
         """See ``ReferenceModel.write_pc``."""
-        with _native_errors():
+        with native_errors():
             self._native.check_pc_writable()
         self._native.set_pc(check_pc(pc, past_imem=True, what="a PC is"))
 
@@ -425,7 +369,7 @@ class RustModel:
     def read_xmem(self, address: int, size: int) -> bytes:
         """See ``ReferenceModel.read_xmem``."""
         check_xmem_range("read", address, size)
-        with _native_errors():
+        with native_errors():
             data: bytes = self._native.read_xmem(address, size)
         return data
 
@@ -433,35 +377,35 @@ class RustModel:
         """See ``ReferenceModel.write_xmem``. Rust reads ``bytes`` in place
         and copies a ``bytearray`` once; anything else is made ``bytes``
         first, as on the Python backend."""
-        with _native_errors():
+        with native_errors():
             self._native.check_writable()
         if not isinstance(data, (bytes, bytearray)):
             data = bytes(data)
         size = len(data)
         check_xmem_range("write", address, size)
-        with _native_errors():
+        with native_errors():
             self._native.write_xmem(address, data)
         self._xmem.host_wrote(address, size)
 
     def read_xmem_metadata(self, address: int) -> int:
         """See ``ReferenceModel.read_xmem_metadata``."""
         metadata_unit(address)
-        with _native_errors():
+        with native_errors():
             word: int = self._native.read_xmem_metadata(address)
         return word
 
     def write_xmem_metadata(self, address: int, word: int) -> None:
         """See ``ReferenceModel.write_xmem_metadata``."""
-        with _native_errors():
+        with native_errors():
             self._native.check_writable()
         metadata_unit(address)
         checked = check_metadata_word(word)
-        with _native_errors():
+        with native_errors():
             self._native.write_xmem_metadata(address, checked)
 
     def bind_tables(self, tables: Mapping[int, tuple[int, int]] | None) -> None:
         """See ``ReferenceModel.bind_tables``."""
-        with _native_errors():
+        with native_errors():
             self._native.check_not_at_stop()
             self._native.check_writable()
         if tables is None:
@@ -470,7 +414,7 @@ class RustModel:
             return
         checked = checked_tables(_element_bytes(self._fmt), tables)
         entries = [(table, first, rows) for table, (first, rows) in checked.items()]
-        with _native_errors():
+        with native_errors():
             self._native.bind_tables(entries)
         self._tables = checked
 
@@ -507,7 +451,7 @@ class RustModel:
         it) and reads *control* again. ``ipu_emu.emulator.run_with_debug`` is
         the reference.
         """
-        with _native_errors():
+        with native_errors():
             self._native.check_not_at_stop()
         control = control if control is not None else RunControl()
         try:
@@ -515,14 +459,14 @@ class RustModel:
         except TypeError:
             # Python's run starts, reads the control, raises at its first
             # word and reports the end.
-            with _native_errors():
+            with native_errors():
                 self._native.debug_begin(0, False, False)
             self._native.debug_finish(False)
             _ = control.breakpoints, control.run_target
             control.report_end(None, None)
             raise
         profiler = self._profiler
-        with _native_errors():
+        with native_errors():
             self._native.debug_begin(limit, bool(break_on_entry), profiler is not None)
         interrupted = False
         try:
@@ -569,7 +513,7 @@ class RustModel:
         ends. *breakpoints* and *target* are the control's, read at the start."""
         keep = self._profiler is not None
         while True:
-            with self._xmem.then_deliver(), _native_errors():
+            with self._xmem.then_deliver(), native_errors():
                 stop = self._native.debug_next_stop(
                     breakpoints, target[0] if target else None, keep
                 )
@@ -586,7 +530,7 @@ class RustModel:
                 breakpoints, target = _pcs(control.breakpoints), _pcs((control.run_target,))
             if self._profiler is not None:
                 self._profiler.sync()  # the callback's register writes
-            with _native_errors():
+            with native_errors():
                 if self._native.debug_resume(quit, action == DebugAction.STEP):
                     return
 
@@ -600,7 +544,7 @@ class RustModel:
         """See ``ReferenceModel.attach_alias_profile``: the checks of
         ``PythonModel.attach_alias_profile``, in its order. The model fills
         the profile (``rust_alias``)."""
-        with _native_errors():
+        with native_errors():
             self._native.check_not_at_stop()
             self._native.check_writable()
         if not isinstance(profile, AliasProfile):

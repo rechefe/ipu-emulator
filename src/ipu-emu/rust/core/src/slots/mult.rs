@@ -17,12 +17,13 @@
 
 use std::sync::LazyLock;
 
-use crate::check::Found;
 use crate::cr_contents::{
     ContentError, Ds, constant_value, fp32_constant_value, half_cr, half_of, qf_of,
 };
 use crate::isa::{LANES, LR_COUNT, LR_CR_SCALAR_BITS, METADATA_WORD_BYTES, MULT_STAGE_INDEX};
-use crate::machine::{BankPair, Ipu, R_CYCLIC, R_CYCLIC_META, R_MASK, R_META, RA, RegFile};
+use crate::machine::{
+    BankPair, Ipu, R_CYCLIC, R_CYCLIC_META, R_MASK, R_META, RA, RegFile, WordError,
+};
 use crate::numerics::lanes;
 use crate::numerics::nx8::{Nx8Format, mult_element};
 
@@ -118,17 +119,19 @@ fn lcr_cr(src: u32) -> Option<u32> {
     (src as usize >= LR_COUNT).then(|| src - LR_COUNT as u32)
 }
 
-/// What a predicate finds: invalid content, else nothing (MULT never faults).
-fn found(result: Result<(), ContentError>) -> Option<Found> {
-    result.err().map(|error| Found::Content(error.0))
-}
-
-/// The halves, then (for a CR scalar) the constant, as `check_mult_*` checks them.
-fn validate_halves(ipu: &Ipu, ds: u32, qf: u32, constant: Option<u32>) -> Option<Found> {
-    found(halves(ipu, ds, qf).and_then(|_| match constant {
-        Some(cr_idx) => cr_scalar(ipu, cr_idx).map(|_| ()),
-        None => Ok(()),
-    }))
+/// The halves, then (for a CR scalar) the constant, as `check_mult_*` checks
+/// them: invalid content raises, else nothing (MULT never faults).
+fn validate_halves(
+    ipu: &Ipu,
+    ds: u32,
+    qf: u32,
+    constant: Option<u32>,
+) -> Result<Option<u8>, WordError> {
+    halves(ipu, ds, qf)?;
+    if let Some(cr_idx) = constant {
+        cr_scalar(ipu, cr_idx)?;
+    }
+    Ok(None)
 }
 
 /// MULT.RC.VV faults on nothing; its DS and QF must be valid.
@@ -140,7 +143,7 @@ pub fn check_mult_rc_vv(
     _mask_shift: u32,
     ds: u32,
     qf: u32,
-) -> Option<Found> {
+) -> Result<Option<u8>, WordError> {
     validate_halves(ipu, ds, qf, None)
 }
 
@@ -153,7 +156,7 @@ pub fn check_mult_rc_ve(
     _mask_shift: u32,
     ds: u32,
     qf: u32,
-) -> Option<Found> {
+) -> Result<Option<u8>, WordError> {
     validate_halves(ipu, ds, qf, lcr_cr(src))
 }
 
@@ -165,7 +168,7 @@ pub fn check_mult_rc_vs(
     _mask_shift: u32,
     ds: u32,
     qf: u32,
-) -> Option<Found> {
+) -> Result<Option<u8>, WordError> {
     validate_halves(ipu, ds, qf, None)
 }
 
@@ -178,7 +181,7 @@ pub fn check_mult_ve(
     _mask_shift: u32,
     ds: u32,
     qf: u32,
-) -> Option<Found> {
+) -> Result<Option<u8>, WordError> {
     validate_halves(ipu, ds, qf, Some(cr_idx))
 }
 
@@ -191,7 +194,7 @@ pub fn check_mult_ee(
     _mask_shift: u32,
     ds: u32,
     qf: u32,
-) -> Option<Found> {
+) -> Result<Option<u8>, WordError> {
     validate_halves(ipu, ds, qf, Some(cr_idx))
 }
 
