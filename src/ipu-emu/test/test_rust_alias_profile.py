@@ -19,7 +19,6 @@ from ipu_emu.errors import ConfigurationError
 from ipu_emu.reference import (
     AliasProfile,
     DebugAction,
-    NotYetPortedError,
     ReferenceModel,
     RunControl,
     TraceWriter,
@@ -115,14 +114,11 @@ def test_a12_lr_updates_without_a_load_or_mult_consumer_match_nothing_identicall
     assert report["totals"]["cycles"] > 10
 
 
-def test_a12_address_update_needs_the_load_slot():
-    """A12's consumers are LOAD and MULT, not ported yet (#347): the program
-    is refused on Rust with a profile attached, as without."""
-    program = assemble("ADD LR2 LR2 CR1;;\nLD.MULT R0 LR2 CR0;;\nHALT;;")
-    model = ReferenceModel(backend="rust")
-    model.attach_alias_profile(AliasProfile())
-    with pytest.raises(NotYetPortedError, match="LD.MULT"):
-        model.load_program(program)
+def test_a12_address_update_with_a_load_consumer_is_measured_identically():
+    """A12's consumers are in the LOAD and MULT slots, which Rust profiles
+    too (#350)."""
+    report, _ = _both(_run(_program("ADD LR2 LR2 CR1;;\nLD.MULT R0 LR2 CR0;;\nHALT;;")))
+    assert report["totals"]["cycles"] == 3
 
 
 @pytest.mark.parametrize("fmt", list(ElementFormat))

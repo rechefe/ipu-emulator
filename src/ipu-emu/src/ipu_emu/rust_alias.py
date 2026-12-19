@@ -1,118 +1,81 @@
-"""The alias profile of the Rust backend (#351): its runs' records, replayed
-through the Python profiler.
+"""The alias profile of the Rust backend (#351, #350): its runs' records,
+replayed through the Python profiler.
 
 Rust measures no alias itself. While a profile is attached, each step, run
-and debug run keeps its commit records; this module turns every record back
-into what the Python cycle shows its observers (``begin``, each op's
-``IssueFacts`` at ``issued`` and ``retired``, ``end``) and feeds an
-:class:`~ipu_emu.alias_observer.ExecutionObserver` with them. The observer and
-the detectors are the Python backend's own, so the measurements have a single
-source. The observer records into a private profile; the attached one is
-filled with its report (``AliasProfile.fill``) once each step, run or debug
-run returns.
+and debug run keeps its commit records, and each record carries what each of
+its ops did that a record does not otherwise hold: its vector register
+writes and its XMEM reads and writes, with their bytes. This module turns
+every record back into what the Python cycle shows its observers (``begin``,
+each op's ``IssueFacts`` at ``issued`` and ``retired``, its register and
+XMEM events in between, ``end``) and feeds an
+:class:`~ipu_emu.alias_observer.ExecutionObserver` with them. The observer,
+the detectors and the issue step that builds an op's facts
+(:func:`ipu_emu.issue.issue_facts`) are the Python backend's own, so the
+measurements have a single source. The observer records into a private
+profile; the attached one is filled with its report (``AliasProfile.fill``)
+once each step, run or debug run returns.
 
-A record holds what the observer needs except the registers the word read:
-those are the snapshot at the word's start, kept here from the model's
-registers when a run starts (or resumes after a stop) and each record's
-register writes. Without a profile nothing of this runs, and Rust keeps no
-record.
+The registers the replay reads are a copy of the model's (a ``RegFile``),
+read when a run starts (or resumes after a stop) and kept with each record's
+register writes; each word reads it at its start as the cycle reads its
+snapshot. A word that raises shows the observer what the Python cycle does
+up to the error: the extension keeps its ops' events. The host's register
+and XMEM writes and a reset reach the observer as they reach it on the
+Python backend (:meth:`RustAliasProfiler.register_written`,
+:meth:`~RustAliasProfiler.xmem_written`, :meth:`~RustAliasProfiler.reset`).
+Without a profile nothing of this runs, and Rust keeps no record.
 """
 
 from __future__ import annotations
 
+import struct
 import weakref
-from collections.abc import Iterable, Mapping, Sequence
+from collections import Counter
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import Any, Protocol
 
 from ipu_emu.alias_observer import ExecutionObserver
 from ipu_emu.alias_profile import AliasProfile
 from ipu_emu.cycle import IssuedOp, Schedule, schedule_word
-from ipu_emu.errors import NotYetPortedError
-from ipu_emu.issue import IssueFacts
-from ipu_emu.resolver import (
-    CR_REG_COUNT,
-    LR_REG_COUNT,
-    READ_CR,
-    READ_LCR,
-    READ_LCR_HALF,
-    READ_LR,
-    READ_OTHER,
-    FaithfulResolver,
-)
+from ipu_emu.cycle_view import CycleView
+from ipu_emu.issue import IssueFacts, issue_facts
+from ipu_emu.numerics.codecs import codec_for
+from ipu_emu.regfile import RegFile
+from ipu_emu.resolver import FaithfulResolver
+from ipu_emu.xmem import XMEM_SIZE_BYTES
 from ipu_isa.codec.word import DecodedWord
 from ipu_isa.faults import FaultId
 from ipu_isa.formats import ElementFormat
 from ipu_isa.geometry import INST_MEM_WORDS
+from ipu_isa.slots import Slot
 
-_LRS: int = LR_REG_COUNT
-_CRS: int = CR_REG_COUNT
-
-#: The slots whose ops the replay shows the observer: the ported ones (#346).
-#: Another slot's facts (a MULT's scalar, an XMEM access) are not in a record.
-PROFILED_SLOTS = frozenset({"lr", "cond", "break"})
-#: The operand reads the replay resolves from the registers it keeps.
-_REPLAYED_READS = frozenset({READ_LR, READ_CR, READ_LCR, READ_LCR_HALF, READ_OTHER})
+#: The slots whose ops the replay shows the observer: every slot (#350).
+PROFILED_SLOTS = frozenset(slot.value for slot in Slot)
 #: The faults that end a word before it starts: the observer never sees it.
 _BEFORE_THE_WORD = frozenset({FaultId.F1.value, FaultId.F2.value, FaultId.F9.value})
 
-
-def check_profilable(words: Iterable[Mapping[str, int] | None]) -> None:
-    """Raise unless the replay profiles every op of *words* (a program's
-    IMEM): every op is in :data:`PROFILED_SLOTS` (or a NOP) and reads only
-    what the replay resolves.
-
-    Raises:
-        NotYetPortedError: An op the Rust backend's alias profile does not
-            replay yet; nothing is changed.
-    """
-    for fields in words:
-        if fields is None:
-            continue
-        schedule = schedule_word(fields)
-        ops = [*schedule.slot_ops, *schedule.lr_ops]
-        if schedule.break_op is not None:
-            ops.append(schedule.break_op)
-        for op in ops:
-            if not _replayed(op):
-                raise NotYetPortedError(f"the alias profile of {op.slot} {op.plan.inst_name}")
-
-
-def _started(fault: tuple[int, int] | None) -> bool:
-    """Whether a word that faulted with *fault* (F-n's n, pc) started.
-
-    F-9, F-2 and F-1 fault before the word starts: the observer never sees
-    it. F-3 (the LR conflict) faults after the slots before LR. No other
-    fault reaches a profiled program (:func:`check_profilable`).
-
-    Raises:
-        NotYetPortedError: Any other fault.
-    """
-    if fault is None or fault[0] == FaultId.F3.value:
-        return True
-    if fault[0] in _BEFORE_THE_WORD:
-        return False
-    raise NotYetPortedError(f"the alias profile of a word that faults F-{fault[0]}")
-
-
-def _replayed(op: IssuedOp) -> bool:
-    """Whether the replay shows the observer *op* as the Python cycle does."""
-    plan = op.plan
-    if op.operands is None or plan.inst_name == "NOP":
-        return True
-    return (
-        op.slot in PROFILED_SLOTS
-        and not plan.is_mult
-        and not plan.alias_checks
-        and all(read.code in _REPLAYED_READS for read in plan.reads)
-    )
-
-
+#: An op's trace in a native record: (slot, its vector writes as (bank,
+#: start, end), its XMEM traffic as (write, address, data)).
+_OpTrace = tuple[str, list[tuple[str, int, int]], list[tuple[bool, int, bytes]]]
 #: A native record: (cycle, pc_before, pc_after, ops, reg_writes, outcome,
-#: fault, arith_events); a register write is (bank, index, value, None) of a
-#: scalar register, (bank, offset, None, data) of a vector one.
+#: fault, arith_events, xmem_writes, xmem_meta_writes, op traces); a register
+#: write is (bank, index, value, None) of a scalar register, (bank, offset,
+#: None, data) of a vector one (``ipu_emu.rust_records``).
 NativeRecord = tuple[
-    int, int, int, list[Any], list[tuple[str, int, int | None, bytes | None]], str, Any, Any
+    int,
+    int,
+    int,
+    list[Any],
+    list[tuple[str, int, int | None, bytes | None]],
+    str,
+    Any,
+    Any,
+    Any,
+    Any,
+    list[_OpTrace] | None,
 ]
+#: A Python observer of the state's XMEM or register file.
+_Callback = Callable[..., None]
 
 
 class NativeReads(Protocol):
@@ -122,30 +85,38 @@ class NativeReads(Protocol):
 
     def read_scalar(self, name: str, index: int) -> int: ...
 
+    def read_vector(self, name: str, index: int) -> bytes: ...
 
-class _Registers:
-    """The LRs and CRs a word reads, as ``resolve_lcr_half`` reads a file."""
+    def read_xmem(self, address: int, size: int) -> bytes: ...
 
-    __slots__ = ("cr", "lr")
-
-    def __init__(self, lr: Sequence[int], cr: Sequence[int]) -> None:
-        self.lr = list(lr)
-        self.cr = list(cr)
-
-    def get_lr(self, index: int) -> int:
-        return self.lr[index]
-
-    def get_cr(self, index: int) -> int:
-        return self.cr[index]
+    def take_error_trace(self) -> tuple[int, list[_OpTrace], bool] | None: ...
 
 
-class _Unobserved:
-    """XMEM and the register file as the observer attaches to them: Rust
-    reports no access, so nothing is observed."""
+class _Hook:
+    """XMEM or the register file as the observer attaches to it: the replay
+    calls the observer's callback itself, with what Python's would hear."""
 
-    @staticmethod
-    def add_observer(callback: object) -> Any:
-        return lambda: None
+    def __init__(self) -> None:
+        self.callback: _Callback = lambda *args: None
+
+    def add_observer(self, callback: _Callback) -> Callable[[], None]:
+        self.callback = callback
+
+        def detach() -> None:
+            self.callback = lambda *args: None
+
+        return detach
+
+
+class _Xmem(_Hook):
+    """XMEM as the observer reads it: the model's."""
+
+    def __init__(self, native: NativeReads) -> None:
+        super().__init__()
+        self._native = native
+
+    def snapshot_bytes(self, address: int, size: int) -> bytes:
+        return self._native.read_xmem(address, size)
 
 
 class _InstMem:
@@ -168,23 +139,42 @@ class _InstMem:
         return self._words[pc]
 
 
+class _Stats:
+    """The statistics an op's issue counts in: the replay's are thrown away
+    (Rust counts its own)."""
+
+    def __init__(self) -> None:
+        self.mult_identity_cycles = 0
+        self.alias_hits: Counter[str] = Counter()
+
+
 class _State:
-    """The part of ``IpuState`` the observer reads."""
+    """The part of ``IpuState`` the observer, the resolver and the issue step
+    read: ``regfile`` is the live copy of the model's registers."""
 
     def __init__(self, native: NativeReads, fmt: ElementFormat) -> None:
         self.fmt = fmt
-        self.xmem = _Unobserved()
-        self.regfile = _Unobserved()
+        self.codec = codec_for(fmt)
+        self.xmem = _Xmem(native)
+        self.regfile: Any = _Hook()
         self.inst_mem = _InstMem(native)
         self.program_counter = 0
+        self.stats = _Stats()
 
 
-class _Live:
-    """What ``FaithfulResolver`` reads of a state: the live register file,
-    set per word."""
+class _Engine:
+    """The part of ``Ipu`` the issue step reads, and the cycle whose snapshot
+    the observer's operand windows read (its ``cycle_source``)."""
 
-    def __init__(self) -> None:
-        self.regfile = _Registers([0] * _LRS, [0] * _CRS)
+    def __init__(self, state: _State) -> None:
+        self.state = state
+        self.view = CycleView(state)  # type: ignore[arg-type]
+        self.snapshot = RegFile()
+        self.view.snapshot = self.snapshot
+
+    @property
+    def codec(self) -> Any:
+        return self.state.codec
 
 
 class RustBridge:
@@ -201,6 +191,13 @@ class RustBridge:
 
     def detach(self) -> None:
         """Nothing to stop observing: the model feeds the profiler."""
+
+
+def _visible(schedule: Schedule) -> list[IssuedOp]:
+    """The ops of *schedule* the observer hears of, in the order they run:
+    the LR sub-slots, then the slots after them (never BREAK, never a NOP)."""
+    ops = [*schedule.lr_ops, *schedule.slot_ops[schedule.lr_position :]]
+    return [op for op in ops if op.operands is not None and op.plan.inst_name != "NOP"]
 
 
 class RustAliasProfiler:
@@ -225,14 +222,17 @@ class RustAliasProfiler:
         # the attached profile's, and the report reads the caller's later edits.
         recorder.metadata = profile.metadata
         self._recorder = recorder
-        self._state = _State(native, fmt)
-        self._observer = ExecutionObserver(recorder, self._state)  # type: ignore[no-untyped-call]
+        state = _State(native, fmt)
+        self._state = state
+        observer = ExecutionObserver(recorder, state)  # type: ignore[no-untyped-call]
+        self._observer = observer
+        self._memory = state.xmem
+        self._registers = state.regfile
+        state.regfile = RegFile()
+        self._engine = _Engine(state)
+        observer.cycle_source = lambda: self._engine  # type: ignore[assignment]
+        self._resolver = FaithfulResolver(state)  # type: ignore[arg-type]
         self._schedules: dict[int, Schedule | None] = {}
-        self._registers = _Registers([0] * _LRS, [0] * _CRS)
-        self._live = _Live()
-        # The Python backend's resolver: the reads a profiled op makes
-        # (_REPLAYED_READS) need only the two register files.
-        self._resolver = FaithfulResolver(self._live)  # type: ignore[arg-type]
 
     def forget_program(self) -> None:
         """A program was loaded: decode IMEM afresh."""
@@ -241,15 +241,59 @@ class RustAliasProfiler:
 
     def sync(self) -> None:
         """Read the registers before the model runs: the host may have written them."""
-        read = self._native.read_scalar
-        self._registers = _Registers(
-            [read("lr", i) for i in range(_LRS)], [read("cr", i) for i in range(_CRS)]
-        )
+        live = self._state.regfile
+        for desc in live.schema:
+            size = desc.size_bytes
+            for index in range(desc.count):
+                if desc.is_vector:
+                    data = bytes(self._native.read_vector(desc.name, index))
+                else:
+                    data = struct.pack("<I", self._native.read_scalar(desc.name, index))
+                live.mutable(desc.name, index * size, size)[:] = data
+
+    def reset(self, fmt: ElementFormat) -> None:
+        """The model was reset to *fmt*: what ``IpuState.reset`` tells the
+        observer (every register written, XMEM cleared)."""
+        self._state.fmt = fmt
+        self._state.codec = codec_for(fmt)
+        for desc in self._state.regfile.schema:
+            self._registers.callback(desc.name, 0, desc.size_bytes * desc.count)
+        self._memory.callback("clear", 0, XMEM_SIZE_BYTES, None)
+
+    def register_written(self, name: str, offset: int, size: int) -> None:
+        """The host wrote *size* bytes of register *name* from byte *offset*."""
+        canonical = self._state.regfile.descriptor(name).name
+        self._registers.callback(canonical, offset, size)
+
+    def xmem_written(self, address: int, data: bytes) -> None:
+        """The host wrote *data* at XMEM byte *address*."""
+        self._memory.callback("write", address, len(data), data)
 
     def feed(self, records: Iterable[NativeRecord]) -> None:
         """Show the observer each record's word, as the Python cycle runs it."""
         for record in records:
             self._word(record)
+
+    def feed_error(self) -> None:
+        """Show the observer the word that raised out of the last call into
+        the model, if one did: as far as the Python cycle got."""
+        trace = self._native.take_error_trace()
+        if trace is None:
+            return
+        pc, traces, in_check = trace
+        schedule = self._begin(pc)
+        if schedule is None:
+            return
+        ops = _visible(schedule)
+        if in_check:  # the LR sub-slots ran, then the check phase raised
+            ops = [op for op in ops if op.slot == "lr"]
+        native = self._native
+        lr = {
+            index: native.read_scalar("lr", index)
+            for op in schedule.lr_ops
+            for index in op.lr_writes
+        }
+        self._replay(pc, ops, traces, lr, retire_last=in_check)
 
     def detach(self) -> None:
         """The model attached another profile: this one keeps its report."""
@@ -270,54 +314,88 @@ class RustAliasProfiler:
             self._schedules[pc] = None if fields is None else schedule_word(fields)
         return self._schedules[pc]
 
-    def _word(self, record: NativeRecord) -> None:
-        _, pc, pc_after, _, writes, _, fault, _ = record
-        if not _started(fault):
-            return
-        observer = self._observer
-        observer.begin(pc)  # type: ignore[no-untyped-call]
-        schedule = self._schedule(pc)
-        snapshot = self._registers
-        live = _Registers(snapshot.lr, snapshot.cr)
-        before: Sequence[IssuedOp] = ()
-        after: Sequence[IssuedOp] = ()
-        written: set[int] = set()
-        if schedule is not None:
-            before, after = (
-                schedule.slot_ops[: schedule.lr_position],
-                schedule.slot_ops[schedule.lr_position :],
-            )
-            for op in before:
-                self._op(op, snapshot, live)
-            if fault is not None:
-                return
-            for op in schedule.lr_ops:
-                self._op(op, snapshot, live)
-                written.update(op.lr_writes)
-        # The record's register writes are all the LR sub-slots': the profiled
-        # slots write no other register, so the live file the slots after LR
-        # read is the snapshot with these writes. Anything else would break
-        # that ordering: refuse it rather than replay it wrong.
-        for bank, index, value, _ in writes:
-            if bank == "lr" and index in written and value is not None:
-                live.lr[index] = value
-            elif bank in ("lr", "cr"):
-                raise NotYetPortedError(f"the alias profile of a write to {bank}{index} at {pc}")
-        self._registers = live
-        # The slots after LR read the live file: the LR sub-slots' writes.
-        for op in after:
-            self._op(op, snapshot, live)
-        self._state.program_counter = pc_after
-        observer.end()  # type: ignore[no-untyped-call]
+    def _begin(self, pc: int) -> Schedule | None:
+        """Start the word at *pc*: its snapshot, the observer's ``begin``."""
+        self._state.regfile.copy_into(self._engine.snapshot)
+        self._observer.begin(pc)  # type: ignore[no-untyped-call]
+        return self._schedule(pc)
 
-    def _op(self, op: IssuedOp, snapshot: _Registers, live: _Registers) -> None:
-        plan = op.plan
-        if op.operands is None or plan.inst_name == "NOP" or op.slot == "break":
+    def _word(self, record: NativeRecord) -> None:
+        _, pc, pc_after, _, writes, _, fault, _, _, _, traces = record
+        if fault is not None and fault[0] in _BEFORE_THE_WORD:
             return
-        if not _replayed(op):  # check_profilable refused the program
-            raise NotYetPortedError(f"the alias profile of {op.slot} {plan.inst_name}")
-        self._live.regfile = live
-        operands = self._resolver.resolve(plan, op.operands, snapshot)  # type: ignore[arg-type]
-        facts = IssueFacts(op.slot, plan, op.operands, operands, None, None, op.lr_writes, None)
-        self._observer.issued(facts)
-        self._observer.retired(facts, None)
+        schedule = self._begin(pc)
+        if fault is not None and fault[0] == FaultId.F3.value:
+            return  # before any op
+        lr = {i: v for bank, i, v, _ in writes if bank == "lr" and v is not None}
+        if schedule is not None:
+            ops = _visible(schedule)
+            if fault is not None:
+                # A check fault: the LR sub-slots ran, then the word faulted.
+                ops = [op for op in ops if op.slot == "lr"]
+                self._replay(pc, ops, [(op.slot, [], []) for op in ops], {}, retire_last=True)
+                return
+            self._replay(pc, ops, traces or [], lr, retire_last=True)
+        live = self._state.regfile
+        for bank, at, value, data in writes:
+            if data is not None:
+                live.mutable(bank, at, len(data))[:] = data
+            elif value is not None:
+                live.mutable(bank, at * 4, 4)[:] = struct.pack("<I", value)
+        self._state.program_counter = pc_after
+        self._observer.end()  # type: ignore[no-untyped-call]
+
+    def _replay(
+        self,
+        pc: int,
+        ops: Sequence[IssuedOp],
+        traces: Sequence[_OpTrace],
+        lr: Mapping[int, int],
+        *,
+        retire_last: bool,
+    ) -> None:
+        """Show the observer *ops* with what *traces* says each did, the last
+        one retired only when *retire_last*. *lr* holds the values the LR
+        sub-slots wrote, which the ops after them read."""
+        if len(traces) > len(ops) or (retire_last and len(traces) != len(ops)):
+            raise ValueError(f"the Rust model traced {len(traces)} ops of the word at {pc}")
+        inst = self._state.inst_mem[pc] or {}
+        snapshot = self._engine.snapshot
+        # The LR sub-slots all read before any of them writes.
+        lr_ops = [op for op in ops if op.slot == "lr"]
+        facts = [self._issue(op, inst, snapshot) for op in lr_ops]
+        observer = self._observer
+        for index, trace in enumerate(traces):
+            op = ops[index]
+            if trace[0] != op.slot:
+                raise ValueError(f"the Rust model traced {trace[0]} for {op.slot} at {pc}")
+            if index == len(lr_ops):
+                live = self._state.regfile
+                for at, value in lr.items():
+                    live.mutable("lr", at * 4, 4)[:] = struct.pack("<I", value)
+            issued = facts[index] if index < len(lr_ops) else self._issue(op, inst, snapshot)
+            observer.issued(issued)
+            self._events(trace)
+            if retire_last or index + 1 < len(traces):
+                observer.retired(issued, None)
+
+    def _issue(self, op: IssuedOp, inst: Mapping[str, int], snapshot: RegFile) -> IssueFacts:
+        """*op*'s facts, as the Python issue step makes them now."""
+        plan = op.plan
+        self._engine.view.plan = plan
+        operands = (
+            self._resolver.resolve(plan, op.operands, snapshot)  # type: ignore[arg-type]
+            if plan.reads
+            else dict(op.operands or {})
+        )
+        return issue_facts(self._engine, op, inst, operands)  # type: ignore[arg-type]
+
+    def _events(self, trace: _OpTrace) -> None:
+        """An op's register and XMEM events, as its Python handler makes them."""
+        _, vector_writes, traffic = trace
+        memory = self._memory.callback
+        for write, address, data in traffic:
+            memory("write" if write else "read", address, len(data), bytes(data))
+        registers = self._registers.callback
+        for bank, start, end in vector_writes:
+            registers(bank, start, end - start)

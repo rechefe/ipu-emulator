@@ -206,17 +206,11 @@ def test_a_run_traces_identically(tmp_path):
 # -- not yet ported ------------------------------------------------------------
 
 
-def test_a_program_with_an_unported_instruction_is_refused_by_name():
-    model = ReferenceModel(backend="rust")
-    before = model.status
-    with pytest.raises(NotYetPortedError) as caught:
-        model.load_program(
-            assemble("NOP ;;\nACTIVATE.QUANTIZE relu CR15.L CR14.L CR3 LR1 ;;\nHALT ;;")
-        )
-    error = caught.value
-    assert (error.slot, error.mnemonic, error.pc) == ("aaq", "ACTIVATE.QUANTIZE", 1)
-    assert "aaq ACTIVATE.QUANTIZE" in str(error)
-    assert model.status == before
+def test_every_instruction_has_a_handler():
+    """Since #350 no instruction of the spec is refused: a program of every
+    slot's last instruction loads and runs the same on both backends."""
+    program = assemble("NOP ;;\nACTIVATE.QUANTIZE relu CR15.L CR14.L CR3 LR1 ;;\nHALT ;;")
+    _same(program, _run(10))
 
 
 #: The ReferenceModel members: the Rust backend runs every one (the parity tests).

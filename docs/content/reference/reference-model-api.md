@@ -83,7 +83,9 @@ a separate promise.
   and `run()` raise for a word the ISA leaves undefined (an `ACC.STRIDE`
   past the end of R_ACC) and for an operand that names no register (an
   `ACC.RESHAPE` mask code past the LRs), both raised the same way by every
-  backend.
+  backend. 2.6.0 documents the built-in `OverflowError`, which `step()`,
+  `run()` and `debug_run()` raise for an `ACTIVATE.EXACT` result outside the
+  FP32 range, leaving XMEM untouched; every backend raises it the same way.
   Nothing earlier changed.
 
 `debug_run()` is for tools such as the debugger. At each stop its callback
@@ -139,9 +141,7 @@ program loaded runs on both as the Python emulator always has: every IMEM
 word is an idle word, and the fetch past IMEM faults F-2.
 
 The Rust port's alias profile reports what the Python emulator's reports,
-for programs whose every instruction is in the LR, COND or BREAK slot
-(`NotYetPortedError` otherwise, from `attach_alias_profile()` or
-`load_program()`). It fills the profile with `fill()` once each `step()`,
+for every program. It fills the profile with `fill()` once each `step()`,
 `run()` or `debug_run()` returns, so three things differ from the Python
 backend:
 
@@ -169,6 +169,7 @@ defines them, which can change in any release.
 | `ConfigurationError` | The error every method raises for a host access the IPU refuses. |
 | `EmulatorError` | What `step()` and `run()` raise, as this class itself, for a word the ISA leaves undefined (2.5.0). The root of the emulator's errors: a subclass not listed here is no part of the contract. |
 | `RegisterIndexError` | What `step()` and `run()` raise for an operand that names no register (2.5.0). |
+| `OverflowError` | Not in `__all__`: the Python built-in, which `step()`, `run()` and `debug_run()` raise for an `ACTIVATE.EXACT` result outside the FP32 range, leaving XMEM untouched (2.6.0). |
 | `DebugAction` | What a `debug_run()` callback returns: `CONTINUE`, `STEP` or `QUIT`. |
 | `DebugCallback` | The type of a `debug_run()` callback: `callback(model, cycles)`. |
 | `RunControl` | The breakpoints and run target `debug_run()` honours, and why it stopped; changed through its methods. |

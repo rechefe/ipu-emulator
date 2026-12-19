@@ -111,12 +111,13 @@ def rust_ported() -> PortedCheck:
     Returns:
         A check that loads a one-word program holding the instruction into a
         Rust model: ported unless it raises ``NotYetPortedError`` for that
-        instruction.
+        instruction. The model runs in FP32, the mode that refuses no
+        instruction on load (``ACTIVATE.EXACT`` is FP32 only, ADR 0007).
 
     Raises:
         ConfigurationError: The Rust backend is not built.
     """
-    model = ReferenceModel(backend="rust")
+    model = ReferenceModel(ElementFormat.FP32, backend="rust")
 
     def ported(instruction: Instruction) -> bool:
         try:

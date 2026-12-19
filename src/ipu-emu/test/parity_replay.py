@@ -253,10 +253,11 @@ def _outcome(call: Callable[[ReferenceModel], Any], model: ReferenceModel) -> tu
     """What *call* returned on *model*, or the type and message of the
     emulator error it raised (a configuration error, an unported
     instruction, or an error the program meets, such as an unsupported
-    operand: both backends must raise it alike)."""
+    operand, or the ``OverflowError`` of an ACTIVATE.EXACT whose result
+    does not fit: both backends must raise it alike)."""
     try:
         return "returned", call(model)
-    except EmulatorError as error:
+    except (EmulatorError, OverflowError) as error:
         return type(error).__name__, str(error)
 
 

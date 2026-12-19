@@ -14,14 +14,12 @@ use std::sync::LazyLock;
 
 use crate::cr_contents::{Ds, half_cr, half_of};
 use crate::isa::{
-    ACC_ELEMENTS_IN_ROW, ACC_HORIZONTAL_STRIDE, ACC_OVERFLOW_BIT, ACC_VERTICAL_STRIDE, LANES,
-    LRD_PAIRS, NAN_RESULT_BIT, RESHAPE_ELEMENT_COUNT, RESHAPE_MASK_LR_OFFSET, fault,
+    ACC_ELEMENTS_IN_ROW, ACC_HORIZONTAL_STRIDE, ACC_LANE_BYTES, ACC_OVERFLOW_BIT,
+    ACC_VERTICAL_STRIDE, LANES, LRD_PAIRS, NAN_RESULT_BIT, RESHAPE_ELEMENT_COUNT,
+    RESHAPE_MASK_LR_OFFSET, fault,
 };
 use crate::machine::{Ipu, RegFile, WordError};
 use crate::numerics::lanes;
-
-/// Bytes of one accumulator lane (FP32) in both modes.
-const LANE_BYTES: usize = 4;
 
 fn bank(name: &str) -> usize {
     RegFile::bank(name).unwrap_or_else(|| panic!("no register bank {name}"))
@@ -35,9 +33,9 @@ fn lane_words(bytes: &[u8], first: usize, count: usize) -> Vec<u32> {
     // Every caller's lanes lie within `LANES`: a whole bank, an AGG lane
     // taken modulo `LANES`, or a stride checked against R_ACC's end.
     let bytes = bytes
-        .get(first * LANE_BYTES..(first + count) * LANE_BYTES)
+        .get(first * ACC_LANE_BYTES..(first + count) * ACC_LANE_BYTES)
         .expect("an accumulator lane range within the bank");
-    let (lanes, _) = bytes.as_chunks::<LANE_BYTES>();
+    let (lanes, _) = bytes.as_chunks::<ACC_LANE_BYTES>();
     lanes.iter().map(|word| u32::from_le_bytes(*word)).collect()
 }
 
@@ -67,7 +65,7 @@ fn load_acc(ipu: &Ipu, first: usize, count: usize) -> Vec<f64> {
 /// and record their events (`LaneCodec.store_acc_events`). The word's write
 /// covers `[first, end)` lanes, as Python's `mutable` export does.
 fn store(ipu: &mut Ipu, first: usize, values: &[f64], end: usize) {
-    let mut bytes = Vec::with_capacity(values.len() * LANE_BYTES);
+    let mut bytes = Vec::with_capacity(values.len() * ACC_LANE_BYTES);
     for &value in values {
         let bits = lanes::narrow(value);
         let narrowed = f32::from_bits(bits);
@@ -79,12 +77,12 @@ fn store(ipu: &mut Ipu, first: usize, values: &[f64], end: usize) {
         }
         bytes.extend_from_slice(&bits.to_le_bytes());
     }
-    ipu.write_vector(*R_ACC, first * LANE_BYTES, &bytes);
+    ipu.write_vector(*R_ACC, first * ACC_LANE_BYTES, &bytes);
     // `write_vector` recorded `[first, first + values.len())`; the export
     // covers `[first, end)`, so record that too only when it is wider.
     if end != first + values.len() {
         ipu.vector_writes
-            .push((*R_ACC, first * LANE_BYTES, end * LANE_BYTES));
+            .push((*R_ACC, first * ACC_LANE_BYTES, end * ACC_LANE_BYTES));
     }
 }
 
@@ -261,7 +259,7 @@ pub fn execute_acc_reshape(ipu: &mut Ipu, source: u32, dest: u32, reshape_mask: 
         .filter_map(|i| Some((usize::from(dst[i]), *res.get(usize::from(src[i]))?)))
         .collect();
     for (lane, value) in writes {
-        ipu.write_vector(*R_ACC, lane * LANE_BYTES, &value.to_le_bytes());
+        ipu.write_vector(*R_ACC, lane * ACC_LANE_BYTES, &value.to_le_bytes());
     }
 }
 

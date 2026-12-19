@@ -651,6 +651,11 @@ SNAPSHOTS["2.5.0"] = {
     "__all__": sorted([*SNAPSHOTS["2.4.0"]["__all__"], "EmulatorError", "RegisterIndexError"]),
 }
 
+# 2.6.0: step(), run() and debug_run() document OverflowError, which
+# ACTIVATE.EXACT raised already for a result outside the FP32 range and the
+# Rust port now raises too (#350). A builtin: the surface is unchanged.
+SNAPSHOTS["2.6.0"] = SNAPSHOTS["2.5.0"]
+
 _RECORD_TYPES = (CommitRecord, SlotOp, RegWrite, XmemWrite, XmemMetaWrite, FaultInfo, XmemAccess)
 
 

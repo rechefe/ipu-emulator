@@ -2,16 +2,26 @@
 
 ``ipu_emu._native`` returns a word's commit record as a tuple and raises its
 errors as built-in exceptions; :func:`record` and :func:`native_errors`
-turn them into :class:`~ipu_emu.commit.CommitRecord` and the
-:mod:`ipu_emu.errors` classes the Python backend raises.
+turn them into :class:`~ipu_emu.commit.CommitRecord` and the errors the
+Python backend raises (the :mod:`ipu_emu.errors` classes, and the
+``OverflowError`` of an ACTIVATE.EXACT whose result does not fit).
 """
 
 from __future__ import annotations
 
 from collections.abc import Iterator
 from contextlib import contextmanager
+from typing import Any
 
-from ipu_emu.commit import CommitRecord, FaultInfo, Outcome, RegWrite, SlotOp
+from ipu_emu.commit import (
+    CommitRecord,
+    FaultInfo,
+    Outcome,
+    RegWrite,
+    SlotOp,
+    XmemMetaWrite,
+    XmemWrite,
+)
 from ipu_emu.errors import (
     ConfigurationError,
     CrContentError,
@@ -29,7 +39,10 @@ _NativeOp = tuple[str, str, list[tuple[str, int]], bool]
 #: scalar register, (bank, offset, None, data) of a vector one.
 _NativeWrite = tuple[str, int, int | None, bytes | None]
 #: A native record: (cycle, pc_before, pc_after, ops, reg_writes, outcome,
-#: (F-n's n, pc) or None, the arithmetic events' names, sorted).
+#: (F-n's n, pc) or None, the arithmetic events' names (sorted), the XMEM
+#: ranges written as (address, data), the metadata words written as
+#: (address, value), the ops' traces or None). Only a record kept for the
+#: alias profile has the ops' traces (``ipu_emu.rust_alias``).
 _NativeRecord = tuple[
     int,
     int,
@@ -39,19 +52,23 @@ _NativeRecord = tuple[
     str,
     tuple[int, int] | None,
     list[str],
+    list[tuple[int, bytes]],
+    list[tuple[int, int]],
+    Any,
 ]
 
 #: The errors a word can raise out of a run, by the class name the extension
 #: gives them (its ``word_error``): as the Python backend's word raises them.
-_WORD_ERRORS: dict[str, type[EmulatorError]] = {
+_WORD_ERRORS: dict[str, type[Exception]] = {
     "CrContentError": CrContentError,
     "EmulatorError": EmulatorError,
+    "OverflowError": OverflowError,
     "RegisterIndexError": RegisterIndexError,
 }
 
 
 def record(native: _NativeRecord) -> CommitRecord:
-    cycle, pc_before, pc_after, ops, writes, outcome, fault, arith = native
+    cycle, pc_before, pc_after, ops, writes, outcome, fault, arith, xmem, meta, _ = native
     slots = tuple(SlotOp(slot, mnemonic, dict(fields), emu) for slot, mnemonic, fields, emu in ops)
     reg_writes = tuple(
         RegWrite(bank, index=at, value=value)
@@ -66,9 +83,11 @@ def record(native: _NativeRecord) -> CommitRecord:
         pc_after,
         slots,
         reg_writes,
+        xmem_writes=tuple(XmemWrite(address, bytes(data)) for address, data in xmem),
         outcome=_outcome(outcome),
         fault=info,
         arith_events=tuple(arith),
+        xmem_meta_writes=tuple(XmemMetaWrite(address, value) for address, value in meta),
     )
 
 

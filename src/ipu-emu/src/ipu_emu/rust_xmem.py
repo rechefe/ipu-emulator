@@ -1,11 +1,11 @@
 """The XMEM observers of the Rust backend (#347).
 
-Rust keeps an event per XMEM read and per row access while an observer that
-hears them is attached; :class:`RustXmemObservers` takes them from the
-extension's model and calls the observers with what the Python backend gives
-them, in the same order. It delivers when the ``step``, ``run`` or
-``debug_run`` that made the events returns, between the chunks of words a run
-goes in Rust, and at each stop of a debug run (before its callback): not
+Rust keeps an event per XMEM read, per XMEM write and per row access while an
+observer that hears them is attached; :class:`RustXmemObservers` takes them
+from the extension's model and calls the observers with what the Python
+backend gives them, in the same order. It delivers when the ``step``, ``run``
+or ``debug_run`` that made the events returns, between the chunks of words a
+run goes in Rust, and at each stop of a debug run (before its callback): not
 during the word. ``ReferenceModel.observe_xmem_accesses`` states the contract.
 The host's own XMEM writes are reported at once, as on the Python backend.
 """
@@ -23,8 +23,9 @@ __all__ = ["RustXmemObservers"]
 #: A native row access: (word, pc, mnemonic, write, cr, base, lr, offset,
 #: storage_row).
 _NativeAccess = tuple[int, int, str, bool, int, int, int, int, int | None]
-#: A native XMEM event: (address, size, None) of a read, (0, 0, access) of an access.
-_NativeEvent = tuple[int, int, _NativeAccess | None]
+#: A native XMEM event: (address, size, write, None) of a read or a write,
+#: (0, 0, False, access) of an access.
+_NativeEvent = tuple[int, int, bool, _NativeAccess | None]
 
 
 def _signed32(value: int) -> int:
@@ -85,7 +86,7 @@ class RustXmemObservers:
 
     def deliver(self) -> None:
         """Call the observers with the events kept since the last delivery, in order."""
-        if not (self._reads or self._accesses):
+        if not (self._reads or self._writes or self._accesses):
             return
         events: list[_NativeEvent] = self._native.take_events()
         try:
@@ -110,12 +111,15 @@ class RustXmemObservers:
 
     def _keep_events(self) -> None:
         """Have Rust keep the XMEM events only while someone observes them."""
-        self._native.keep_events(bool(self._reads or self._accesses))
+        self._native.keep_events(bool(self._reads or self._writes or self._accesses))
 
     def _deliver_one(self, event: _NativeEvent) -> None:
-        address, size, access = event
+        address, size, write, access = event
         if access is None:
-            if size:
+            if write:
+                for written in tuple(self._writes):
+                    written(address, size)
+            elif size:
                 for read in tuple(self._reads):
                     read(address, size)
             return
