@@ -1,6 +1,7 @@
 //! The reference model: host checks, run control, statistics and commit
 //! records around the machine (`ipu_emu.reference.ReferenceModel`).
 
+use crate::check::{self, Found};
 use crate::dispatch;
 use crate::isa::{
     ARITH_EVENTS, INST_MEM_WORDS, ISSUE_ORDER, InstructionSpec, LR_COUNT, REGISTER_BANKS, Slot,
@@ -168,6 +169,9 @@ pub struct Model {
     debug: Option<debug::DebugRun>,
     /// Words begun since the model was made (an observer's word count).
     words_begun: u64,
+    /// The `CrContentError` message of the word whose check phase found
+    /// invalid CR content, until [`Model::take_refusal`] takes it.
+    refusal: Option<String>,
 }
 
 /// What a step, run or debug run in progress does with a BREAK slot.
@@ -179,6 +183,10 @@ enum Cycle {
     Faulted,
     /// The word's BREAK slot fired: nothing of it ran.
     Break,
+    /// The word's check phase found invalid CR content (`CrContentError`,
+    /// in [`Model::take_refusal`]): nothing of it retired, its LR writes
+    /// undone, and the step, run or debug run raises.
+    Refused,
 }
 
 /// The message of every call refused while a debug run is stopped (Python's
@@ -259,6 +267,7 @@ impl Model {
             quit: false,
             debug: None,
             words_begun: 0,
+            refusal: None,
         }
     }
 
@@ -597,7 +606,10 @@ impl Model {
         self.check_steppable()?;
         self.begin();
         let mut records = Vec::with_capacity(1);
-        self.cycle(&mut records, false);
+        if self.cycle(&mut records, false) == Cycle::Refused {
+            // Python's step raises before it counts the model started.
+            return Err(self.refusal.clone().unwrap_or_default());
+        }
         self.started = true;
         Ok(records.pop().expect("a cycle makes one record"))
     }
@@ -612,7 +624,11 @@ impl Model {
     ) -> Result<u64, String> {
         let mut cursor = self.run_start(max_cycles)?;
         self.run_some(&mut cursor, sink, u64::MAX);
-        Ok(cursor.cycles)
+        match &self.refusal {
+            // As `step`: the refused word's message (also in `take_refusal`).
+            Some(message) => Err(message.clone()),
+            None => Ok(cursor.cycles),
+        }
     }
 
     /// Start a [`Model::run`] that the caller drives a chunk at a time with
@@ -651,8 +667,14 @@ impl Model {
                 // Disabled: the run goes on past the limit, with F-9 sticky.
                 self.faults.sticky |= 1 << fault::F9;
             }
-            if self.cycle(sink, false) == Cycle::Retired {
-                cursor.cycles += 1;
+            match self.cycle(sink, false) {
+                Cycle::Retired => cursor.cycles += 1,
+                // Python's run raises before it counts the model started.
+                Cycle::Refused => {
+                    cursor.done = true;
+                    return true;
+                }
+                Cycle::Faulted | Cycle::Break => {}
             }
         }
         if !cursor.done {
@@ -696,6 +718,7 @@ impl Model {
             self.stats = Stats::default();
         }
         self.quit = false;
+        self.refusal = None;
     }
 
     /// Run the word at the PC; whether it retired, faulted or (with
@@ -729,10 +752,18 @@ impl Model {
                 Slot::Lr => {}
                 _ if !checked => {
                     checked = true;
-                    if let Some(id) = self.check_phase(word) {
-                        self.ipu.undo_lr_writes();
-                        self.fault(id, sink);
-                        return Cycle::Faulted;
+                    match check::check_phase(&self.ipu, word) {
+                        None => {}
+                        Some(Found::Fault(id)) => {
+                            self.ipu.undo_lr_writes();
+                            self.fault(id, sink);
+                            return Cycle::Faulted;
+                        }
+                        Some(Found::Content(message)) => {
+                            self.ipu.undo_lr_writes();
+                            self.refusal = Some(message);
+                            return Cycle::Refused;
+                        }
                     }
                 }
                 _ => {}
@@ -741,6 +772,9 @@ impl Model {
                 Self::issue(&mut self.stats, &mut self.ipu, self.words_begun, op, pc);
             }
             dispatch::execute(&mut self.ipu, op);
+            let (lanes, identity) = std::mem::take(&mut self.ipu.mult_lanes);
+            self.stats.mult_lane_ops += lanes;
+            self.stats.mult_identity_lane_ops += identity;
         }
         self.stats.cycles += 1;
         let outcome = match self.ipu.halt {
@@ -792,19 +826,19 @@ impl Model {
         ipu.broke
     }
 
-    /// The check phase (`ipu_emu.cycle.Cycle._check`): every op's fault
-    /// predicate, after the LR slot; the lowest fault found.
-    fn check_phase(&self, word: &DecodedWord) -> Option<u8> {
-        word.ops
-            .iter()
-            .filter_map(|op| dispatch::check(&self.ipu, op))
-            .min()
+    /// The `CrContentError` message of the word a step, run or debug run
+    /// last refused (the check phase found invalid CR content), once.
+    pub fn take_refusal(&mut self) -> Option<String> {
+        self.refusal.take()
     }
 
     /// An op issues: its statistic, and its row access for the observers
     /// (`ipu_emu.xmem_access.XmemAccessObserver.issued`), in word number
     /// `word`.
     fn issue(stats: &mut Stats, ipu: &mut Ipu, word: u64, op: &DecodedOp, pc: u32) {
+        if op.instruction.slot == Slot::Mult {
+            stats.mult_active_cycles += 1; // `_SLOT_STAT`
+        }
         let Some(write) = xmem_write(op.instruction) else {
             return;
         };

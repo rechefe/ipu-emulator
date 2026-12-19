@@ -3,8 +3,8 @@
 use std::sync::LazyLock;
 
 use crate::isa::{
-    CR_COUNT, CR_READ_ONLY, DEFAULT_DS, LANES, LCR_HALF_CODES, LR_COUNT, LcrHalf, REGISTER_BANKS,
-    XMEM_BYTES,
+    CR_COUNT, CR_READ_ONLY, CYCLE_START_VECTOR_READS, DEFAULT_DS, LANES, LCR_HALF_CODES, LR_COUNT,
+    LcrHalf, REGISTER_BANKS, XMEM_BYTES,
 };
 use crate::xmem::XMem;
 
@@ -45,6 +45,18 @@ fn bank_pair(name: &str) -> BankPair {
     let wide = RegFile::bank(&format!("{name}{WIDE_SUFFIX}")).unwrap_or(narrow);
     BankPair { narrow, wide }
 }
+
+/// Whether each bank's cycle-start bytes are kept when a word writes it: the
+/// vector registers some instruction reads at cycle start, in both widths.
+static CYCLE_START_KEPT: LazyLock<Vec<bool>> = LazyLock::new(|| {
+    let mut kept = vec![false; REGISTER_BANKS.len()];
+    for name in CYCLE_START_VECTOR_READS {
+        let pair = bank_pair(name);
+        kept[pair.narrow] = true;
+        kept[pair.wide] = true;
+    }
+    kept
+});
 
 /// The banks the LOAD slot writes (`ipu_emu.geometry.vector_registers`).
 pub static RA: LazyLock<BankPair> = LazyLock::new(|| bank_pair("r"));
@@ -168,6 +180,11 @@ impl RegFile {
     }
 
     /// Bank `bank`'s bytes (empty for a scalar bank).
+    pub fn vector(&self, bank: usize) -> &[u8] {
+        &self.vectors[bank]
+    }
+
+    /// Bank `bank`'s bytes (empty for a scalar bank).
     pub fn vector_mut(&mut self, bank: usize) -> &mut [u8] {
         &mut self.vectors[bank]
     }
@@ -227,6 +244,15 @@ pub struct Ipu {
     pub vector_writes: Vec<(usize, usize, usize)>,
     /// The XMEM events not yet taken; `None` while no host observes them.
     pub events: Option<Vec<XmemEvent>>,
+    /// Each vector bank's bytes at cycle start, saved before this word's
+    /// first write to it (`saved`): what a cycle-start read of it sees. Only
+    /// the banks some instruction reads at cycle start are kept.
+    cycle_start: Vec<Vec<u8>>,
+    saved: Vec<bool>,
+    /// The lanes the MULT slot retired this word, and those of them that
+    /// were identities (`RunStats.mult_lane_ops`, `mult_identity_lane_ops`):
+    /// the model moves them into its statistics.
+    pub mult_lanes: (u64, u64),
 }
 
 impl Default for Ipu {
@@ -245,6 +271,9 @@ impl Default for Ipu {
             tables: None,
             vector_writes: Vec::new(),
             events: None,
+            cycle_start: vec![Vec::new(); REGISTER_BANKS.len()],
+            saved: vec![false; REGISTER_BANKS.len()],
+            mult_lanes: (0, 0),
         }
     }
 }
@@ -257,6 +286,35 @@ impl Ipu {
         self.lr_written = 0;
         self.broke = false;
         self.vector_writes.clear();
+        self.saved.fill(false);
+    }
+
+    /// Save vector bank `bank`'s cycle-start bytes before this word's first
+    /// write to it.
+    fn save_cycle_start(&mut self, bank: usize) {
+        if self.saved[bank] || !CYCLE_START_KEPT[bank] {
+            return;
+        }
+        let live = self.regs.vector_mut(bank);
+        let saved = &mut self.cycle_start[bank];
+        saved.clear();
+        saved.extend_from_slice(live);
+        self.saved[bank] = true;
+    }
+
+    /// Vector bank `bank`'s bytes at cycle start (a `cycle_start` read: the
+    /// MULT slot's reads of what the LOAD slot of its word writes). `bank`
+    /// is one of `CYCLE_START_VECTOR_READS`, else this is its live bytes.
+    pub fn cycle_start_bank(&self, bank: usize) -> &[u8] {
+        debug_assert!(
+            CYCLE_START_KEPT[bank],
+            "bank {bank} is not read at cycle start"
+        );
+        if self.saved[bank] {
+            &self.cycle_start[bank]
+        } else {
+            self.regs.vector(bank)
+        }
     }
 
     /// Put the LRs back to their cycle-start values (the check phase's undo).
@@ -326,6 +384,7 @@ impl Ipu {
     /// `start`, as a program reads (an observed read).
     pub fn load_row(&mut self, row: u64, size: usize, bank: usize, start: usize) {
         let address = row * self.row_bytes() as u64;
+        self.save_cycle_start(bank);
         let dest = &mut self.regs.vector_mut(bank)[start..start + size];
         self.xmem.read_into(address as usize, dest);
         self.vector_writes.push((bank, start, start + size));
@@ -349,6 +408,7 @@ impl Ipu {
 
     /// Write `data` at byte `start` of vector bank `bank` (a slot's write).
     pub fn write_vector(&mut self, bank: usize, start: usize, data: &[u8]) {
+        self.save_cycle_start(bank);
         self.regs.vector_mut(bank)[start..start + data.len()].copy_from_slice(data);
         self.vector_writes.push((bank, start, start + data.len()));
     }

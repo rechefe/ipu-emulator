@@ -695,8 +695,8 @@ py_pytest_test(
     args = [
         "-p",
         "trace_parity",
-        # The session fails if fewer programs were compared (131 today).
-        "--trace-parity-minimum=100",
+        # The session fails if fewer programs were compared (187 today).
+        "--trace-parity-minimum=150",
     ],
     imports = ["src"],
     deps = [
@@ -730,6 +730,19 @@ py_pytest_test(
     name = "test_rust_load_slot",
     size = "small",
     srcs = ["test/test_rust_load_slot.py"],
+    imports = ["src"],
+    deps = [
+        ":emu_test_support",
+        ":ipu_emu_lib",
+        requirement("pytest"),
+    ],
+)
+
+# The MULT slot on the Rust backend, against the Python one (#348).
+py_pytest_test(
+    name = "test_rust_mult_slot",
+    size = "small",
+    srcs = ["test/test_rust_mult_slot.py"],
     imports = ["src"],
     deps = [
         ":emu_test_support",
