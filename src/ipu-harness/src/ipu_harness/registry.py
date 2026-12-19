@@ -377,6 +377,12 @@ class Registry:
         found = (m for m in self.manifests.values() if op is None or m.op == op)
         return tuple(sorted(found, key=lambda m: m.name))
 
+    def every_kernel(self) -> tuple[KernelManifest, ...]:
+        """Every kernel the tree runs and tests, by name: the routed kernels
+        and the templates."""
+        found = [*self.manifests.values(), *self.templates.values()]
+        return tuple(sorted(found, key=lambda m: m.name))
+
     def resolve(
         self, op: str, /, *, format: Variant | str | None = None, **params: object
     ) -> Verdict:

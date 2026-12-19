@@ -28,6 +28,7 @@ genrule(
     outs = ["src/ipu_emu/_build_flags.py"],
     cmd = select({
         "//:prototyping_on": "echo 'PROTOTYPING = True' > $@",
+        "//:prototyping_set": "echo 'PROTOTYPING = True' > $@",
         "//conditions:default": "echo 'PROTOTYPING = False' > $@",
     }) + " && " + select({
         "//:rust_backend": "echo 'BACKEND = \"rust\"' >> $@",

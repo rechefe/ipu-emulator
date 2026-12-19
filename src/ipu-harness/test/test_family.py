@@ -97,6 +97,13 @@ def test_three_entries_are_three_kernels_with_fixed_domains(tmp_path):
     assert not registry.invalid
     assert sorted(registry.manifests) == ["proj_ffn1_192", "proj_out_240", "proj_qkv_144"]
     assert list(registry.templates) == ["proj"]  # run and tested itself, not routed
+    # Every kernel the tree runs and tests: the entries and the template, by name.
+    assert [m.name for m in registry.every_kernel()] == [
+        "proj",
+        "proj_ffn1_192",
+        "proj_out_240",
+        "proj_qkv_144",
+    ]
     ffn1 = registry.manifests["proj_ffn1_192"]
     assert (ffn1.op, dict(ffn1.fixed), ffn1.doc) == (
         "proj",

@@ -22,7 +22,7 @@ from pathlib import Path
 
 from ipu_as.session import AssemblyResult
 from ipu_harness.assembly import assemble
-from ipu_harness.cases import expand
+from ipu_harness.cases import default_case
 from ipu_harness.family import load_kernel
 from ipu_harness.manifest import KernelManifest
 from ipu_harness.params import CasePlan, plan_case
@@ -32,8 +32,7 @@ from ipu_isa.errors import IpuError
 
 
 def _default_plans(manifest: KernelManifest) -> dict[Variant, CasePlan]:
-    # The default case's first point, should it sweep.
-    case = next(c for c in expand(manifest) if c.decl is manifest.cases["default"])
+    case = default_case(manifest)
     return {fmt: plan_case(manifest, case.values, fmt, case=case.decl) for fmt in case.formats}
 
 

@@ -25,12 +25,10 @@ import pytest
 from parity_lockstep import LockstepModel
 
 from ipu_harness.assembly import AssemblyCache
-from ipu_harness.cases import Case, expand
-from ipu_harness.manifest import KernelManifest
+from ipu_harness.cases import default_runs
 from ipu_harness.registry import Registry, kernel_tree
 from ipu_harness.runner import RunOptions, run_kernel
 from ipu_harness.tables import declares_tables
-from ipu_harness.variants import Variant
 
 #: Kernels whose default case takes 10 s or more side by side (measured on a
 #: 4-core host, four shards at once): the heavy tier compares them, the
@@ -93,33 +91,12 @@ TIER_ENV = "BACKEND_PARITY_TIER"
 REGISTRY = Registry.load(kernel_tree())
 
 
-def _kernels() -> list[KernelManifest]:
-    return sorted([*REGISTRY.manifests.values(), *REGISTRY.templates.values()], key=_name)
-
-
-def _name(manifest: KernelManifest) -> str:
-    return manifest.name
-
-
-def _default_case(manifest: KernelManifest) -> Case:
-    return next(c for c in expand(manifest) if c.decl is manifest.cases["default"])
-
-
 def _selected(name: str) -> bool:
     tier = os.environ.get(TIER_ENV, "all")
     return tier == "all" or (name in NIGHTLY) == (tier == "nightly")
 
 
-def _runs() -> list[tuple[KernelManifest, Case, Variant]]:
-    runs = []
-    for manifest in _kernels():
-        if _selected(manifest.name):
-            case = _default_case(manifest)
-            runs.extend((manifest, case, fmt) for fmt in case.formats)
-    return runs
-
-
-RUNS = _runs()
+RUNS = default_runs(m for m in REGISTRY.every_kernel() if _selected(m.name))
 _CACHE = AssemblyCache()
 
 
@@ -128,7 +105,7 @@ def test_every_kernel_of_the_tree_loads():
 
 
 def test_the_nightly_kernels_are_kernels_of_the_tree():
-    assert NIGHTLY <= {manifest.name for manifest in _kernels()}
+    assert NIGHTLY <= {manifest.name for manifest in REGISTRY.every_kernel()}
 
 
 @pytest.mark.parametrize(
