@@ -34,6 +34,7 @@ import pytest
 from parity_replay import Case, ModelFactory, Verdict, python_model, rust_model
 
 from ipu_emu.errors import EmulatorError
+from ipu_emu.prototyping import build_enabled
 from ipu_emu.reference import AliasProfile, ReferenceModel, TraceWriter
 from ipu_emu.rust_alias import PROFILED_SLOTS
 from ipu_isa.slots import Slot
@@ -180,8 +181,14 @@ def pytest_configure(config: pytest.Config) -> None:
     parity_session.replay = _replay_with_traces
 
 
+def _minimum(config: pytest.Config) -> int:
+    """The programs that must be compared: none in a prototyping build, where
+    the parity replay is off (conftest.py) and nothing is replayed."""
+    return 0 if build_enabled() else int(config.getoption("--trace-parity-minimum"))
+
+
 def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
-    minimum = session.config.getoption("--trace-parity-minimum")
+    minimum = _minimum(session.config)
     if _COUNTS["compared"] < minimum and exitstatus == pytest.ExitCode.OK:
         # Too few compared is a failure, not a pass of nothing.
         session.exitstatus = pytest.ExitCode.TESTS_FAILED
@@ -196,7 +203,7 @@ def pytest_terminal_summary(terminalreporter: Any) -> None:
         f"{_COUNTS['profiles not ported']} traced with no profile (not ported to Rust); "
         f"{_COUNTS['not compared']} wrote no trace (not compared)"
     )
-    minimum = terminalreporter.config.getoption("--trace-parity-minimum")
+    minimum = _minimum(terminalreporter.config)
     if _COUNTS["compared"] < minimum:
         terminalreporter.write_line(
             f"FAILED: fewer than {minimum} programs compared", red=True, bold=True
