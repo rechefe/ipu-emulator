@@ -40,10 +40,12 @@ def _profiled_equals_plain(manifest: KernelManifest, case: Case) -> dict:
     assert profiled.passed, profiled.describe()
     profile = profiled.alias_profile
     assert profile is not None
-    assert profiled.cycles == plain.cycles == profile.cycles
+    # The report, not the Python recorder's own counters: the Rust backend
+    # fills the profile with its report (ReferenceModel.attach_alias_profile).
+    report = profile.to_dict()
+    assert profiled.cycles == plain.cycles == report["totals"]["cycles"]
     assert profiled.raw_outputs == plain.raw_outputs
     assert profiled.stats == plain.stats
-    report = profile.to_dict()
     assert set(report["aliases"]) == set(alias_registry().entries)
     assert report["totals"]["unique_read_bytes"] <= report["totals"]["read_bytes"]
     return report
