@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797676638680,
+  "lastUpdate": 1797764131985,
   "repoUrl": "https://github.com/rechefe/ipu-emulator",
   "entries": {
     "Times and memory (smaller is better)": [
@@ -4628,6 +4628,112 @@ window.BENCHMARK_DATA = {
             "value": 9132,
             "unit": "s",
             "extra": "nightly run 50462845063; whole job 9174 s"
+          },
+          {
+            "name": "ci/default_tier_wall_s",
+            "value": 2406,
+            "unit": "s",
+            "extra": "ci run 50346019016; whole job 2438 s"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "name": "David Sheinenzon",
+            "username": "DavidShenzi",
+            "email": "157813140+DavidShenzi@users.noreply.github.com"
+          },
+          "committer": {
+            "name": "GitHub",
+            "username": "web-flow",
+            "email": "noreply@github.com"
+          },
+          "id": "f8f350e05b51d2a75ab7092f15c50f8200f60268",
+          "message": "tools/pai_mapping and the physical-AI docs (#326)\n\n* normalize: RMSNorm, row LayerNorm and GroupNorm kernels (rmsnorm*, layernorm_rows, groupnorm_*)\n\nSeven new normalize folder kernels: rmsnorm, rmsnorm_rows, rmsnorm_heads_tm,\nlayernorm_rows, groupnorm_cm, groupnorm_mish and groupnorm_mish_tm (the last two\nand groupnorm_cm use mish). One family chain test: DP3's obs_encoder projection\n(linear's gemv_act into layernorm_rows). normalize uses linear (FAMILY_DEPS).\n\nBaseline: src/ipu-as/test/baselines/format/kernels.json gains the editor\nformat recording of this PR's new .asm files (test_every_kernel_is_recorded);\nno existing entry changes.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\n\n* elementwise: RoPE, SwiGLU, gated residual, RNN cell and selective scan kernels\n\nSeven new elementwise folder kernels: rope, rope_tm, swiglu_gate,\ngated_residual_rows, channel_scale_rows, rnn_cell_tm and selective_scan_tm.\nTwo family chain tests: recurrent cells (gemm_tm -> layernorm_rows -> cell) and\nsqueeze-and-excite (global_avgpool_tm -> gemm_tm -> channel scale).\nelementwise uses linear, normalize and pooling (FAMILY_DEPS).\n\nBaseline: src/ipu-as/test/baselines/format/kernels.json gains the editor\nformat recording of this PR's new .asm files (test_every_kernel_is_recorded);\nno existing entry changes.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\n\n* softmax and sampling: softmax_groups_tm, spatial_softmax_tm, deform_attn_tm, resize_bilinear_tm\n\nFour new folder kernels: grouped softmax and spatial soft-argmax softmax in the\ntoken-major layout (softmax), deformable-attention sampling and bilinear resize\n(sampling). No cross-family use. test_alias_profile_kernels (nightly) exempts\nsoftmax_groups_tm from its log2(e)-row check: the kernel multiplies by a scale\nin a CR and reads no such row.\n\nBaseline: src/ipu-as/test/baselines/format/kernels.json gains the editor\nformat recording of this PR's new .asm files (test_every_kernel_is_recorded);\nno existing entry changes.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\n\n* convolutions: token-major convolutions (conv1d, conv2d, transposed, depthwise)\n\nTwelve new convolution folder kernels in the token-major layout: conv1d_tm and\nconv1d_tm_c64, conv1x1_tm_c64, conv2d_tm and its c3 / c64 / c64b / agg variants,\nconv_transpose1d_tm, conv_transpose2d_tm, dwconv2d_tm and dwconv2d_tm_c64.\nFour family chain tests: C_in split, the ResNet C=64 block, an MBConv\npointwise pair and a DP3 residual block, and a routing test over the\nconv2d / dwconv2d query vocabulary (x_p64 / y_p64 name the layouts, so a\npixel-major query never reaches a P64 kernel). One Pixels64 transform in the\nfamily pack.py. convolutions uses linear, normalize, elementwise and pooling\n(FAMILY_DEPS; the pooling edge is first read by PR 8's stem + pool chain).\n\nBaseline: src/ipu-as/test/baselines/format/kernels.json gains the editor\nformat recording of this PR's new .asm files (test_every_kernel_is_recorded);\nno existing entry changes.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\n\n* convolutions: channel-major convolutions and layout converters; maxpool2d_cm_cps\n\nEleven new convolution folder kernels in the channel-major layout (cm_decimate,\ncm_phase_split, cm_tm_convert, cm_tm_convert_bf, conv2d_cm_cps / s1 / s2 /\nsmallcout, dwconv2d_cm, pwconv2d_cm, se_cm) and pooling's maxpool2d_cm_cps,\nwhich pools the cm stem straight into conv2d_cm_cps's layout. Three chain tests: MBConv in cm, ResNet-50\nlayer 1 in cps, and the ResNet-50 stem + pool.\n\nThe channel-major plane helpers (cm_plane, geometry, pixel_index,\nmask_bits) are a new shared module, ipu_kernels.pack.cm_plane (tested in\nsrc/ipu-kernels/test/test_pack.py), so pooling and convolutions share them\nwith no pooling -> convolutions edge. kernels/test_families.py also flags a\npath join onto another family's folder. kernels/defs.bzl only rewords the\n`uses` docstring (same-family `uses` also cover pack and test modules\nloaded by path).\n\nBaseline: src/ipu-as/test/baselines/format/kernels.json gains the editor\nformat recording of this PR's new .asm files (test_every_kernel_is_recorded);\nno existing entry changes.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\n\n* attention: token-major and head-dim attention kernels, GQA, chains\n\nNine new attention folder kernels: attn_scores_tm / attn_v_tm / attn_softmax_tm\n(token-major), attn_scores_hd / attn_v_hd / attn_decode_hd / attn_merge_tm\n(head-dim tiles, key chunks, decode, merge) and gqa_scores / gqa_attn_v. Seven\nfamily chain tests (GQA, token-major, models, KV tiles, key chunks, KV cache,\nSmolVLA layer).\ntest_routing.py: the chain-op check no longer demands that every attention\nkernel be a chain op (the family now has any-shape kernels). attention uses\nlinear, elementwise and normalize next to softmax (FAMILY_DEPS).\n\nBaseline: src/ipu-as/test/baselines/format/kernels.json gains the editor\nformat recording of this PR's new .asm files (test_every_kernel_is_recorded);\nno existing entry changes.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\n\n* attention: dot, frames and window attention kernels\n\nSix new attention folder kernels built on the head-dim kernels of the previous\nPR: attn_scores_dot / attn_v_dot (a wide head of 512, Cosmos' mid-block\nspatial attention), attn_scores_frames / attn_v_frames (per-pixel temporal\nattention over a few frames, Cosmos) and attn_scores_win / attn_v_win (Hiera\nand Swin window attention). Two family chain tests: the Cosmos chain and the\nwindow chain.\n\nBaseline: src/ipu-as/test/baselines/format/kernels.json gains the editor\nformat recording of this PR's new .asm files (test_every_kernel_is_recorded);\nno existing entry changes.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\n\n* tools/pai_mapping and the physical-AI docs\n\ntools/pai_mapping prices the physical-AI workloads (VLAs, policies, world\nmodels, perception, 3-D / driving) layer by layer from the kernels' own cost\nformulas, with tests that pin every model total, hold the docs to them and keep\nevery layer at or under 128 MACs a cycle. docs/content/kernels/\nphysical-ai/ holds the kernel catalogue, five model pages, the DP3 and SmolVLA\nguides and the open items, linked from the kernels index and the mkdocs nav.\nAdds the pai_mapping ruff target to //tools:lint.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\n\n---------\n\nCo-authored-by: david_sh <david_sh@users.noreply.github.com>\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-18T17:08:56Z",
+          "url": "https://github.com/rechefe/ipu-emulator/commit/f8f350e05b51d2a75ab7092f15c50f8200f60268"
+        },
+        "date": 1797764130855,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "assemble/all_kernels",
+            "value": 2.93829,
+            "unit": "s",
+            "extra": "files=197 words=14390"
+          },
+          {
+            "name": "assemble/render_s",
+            "value": 0.009523,
+            "unit": "s",
+            "extra": "files=200 words=14416"
+          },
+          {
+            "name": "assemble/parse_s",
+            "value": 2.413115,
+            "unit": "s",
+            "extra": "files=200 words=14416"
+          },
+          {
+            "name": "assemble/encode_s",
+            "value": 0.799905,
+            "unit": "s",
+            "extra": "files=200 words=14416"
+          },
+          {
+            "name": "emulator/ipu_state_construct_ms",
+            "value": 0.044896,
+            "unit": "ms",
+            "extra": "IpuState(), mean of 20"
+          },
+          {
+            "name": "emulator/ipu_state_tracemalloc_peak_mb",
+            "value": 0.06123,
+            "unit": "MB",
+            "extra": "the first IpuState() in a fresh interpreter"
+          },
+          {
+            "name": "emulator/ipu_state_rss_delta_mb",
+            "value": 0,
+            "unit": "MB",
+            "extra": "the first IpuState() in a fresh interpreter"
+          },
+          {
+            "name": "import/ipu_as",
+            "value": 0.156956,
+            "unit": "s",
+            "extra": "import ipu_as.lark_tree; best of 5; interpreter startup 0.021 s"
+          },
+          {
+            "name": "import/ipu_emu",
+            "value": 0.184027,
+            "unit": "s",
+            "extra": "import ipu_emu; best of 5; interpreter startup 0.021 s"
+          },
+          {
+            "name": "import/ipu_harness",
+            "value": 0.312198,
+            "unit": "s",
+            "extra": "import ipu_harness.runner; best of 5; interpreter startup 0.021 s"
+          },
+          {
+            "name": "kernel/identity/peak_rss_mb",
+            "value": 237.136719,
+            "unit": "MB",
+            "extra": "default case; cycles=17 run=0.003 s"
+          },
+          {
+            "name": "kernel/matmul_720x240_x128/peak_rss_mb",
+            "value": 246.15625,
+            "unit": "MB",
+            "extra": "default case; cycles=179282 run=40.656 s"
+          },
+          {
+            "name": "ci/full_suite_wall_s",
+            "value": 9082,
+            "unit": "s",
+            "extra": "nightly run 50601054413; whole job 9131 s"
           },
           {
             "name": "ci/default_tier_wall_s",
