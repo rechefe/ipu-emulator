@@ -1,0 +1,72 @@
+# channel_scale_rows: out[t, c] = gate(s[c]) * x[t, c] on token- / pixel-major
+# rows, gate in {0 none, 1 sigmoid}, FP32: the excite of squeeze-excite
+# (RT-1's EfficientNet-B3 MBConv: s = the FC-expand output, sigmoid fused
+# here) and any per-channel rescale of a [H * W, C] map. One binary for
+# every shape and gate (channel_scale_rows.asm).
+[kernel]
+op = "channel_scale_rows"
+formats = ["fp32"]                      # ACTIVATE.EXACT sigmoid
+tables = "tables.py:tables"             # tile-outer walk of x
+
+[params]
+rows     = { type = "int", min = 1, max = 32767 }   # tokens or pixels (H * W)
+features = { type = "int", min = 1, max = 4096 }
+gate     = { type = "int", choices = [0, 1], default = 1 }   # 0 none, 1 sigmoid
+
+[derived]
+tiles = "ceil(features / 128)"
+back  = "1 - (rows - 1) * tiles"        # last row of tile j -> first of j + 1
+nm1   = "rows - 1"
+modes = "halves(tiles - 1, gate)"       # LOW the last tile, HIGH gate
+fits  = "1 / (1 + max(0, rows * tiles - 262144))"   # refused (not whole) past 2^18 rows
+ds_qf = "halves(ds(128), case_qf)"
+
+[inputs.x]
+shape = ["rows", "features"]            # row t * tiles + j, 0 past features
+
+[inputs.s]
+shape = [1, "features"]                 # tiles rows, lane f % 128 (gemm_tm's one-token y)
+range = [-4.0, 4.0]
+
+[outputs.out]
+shape = ["rows", "features"]
+
+[scratch.g]                             # gate(s), tiles rows
+shape = ["tiles", 128]
+
+[abi]
+x     = "CR2"
+s     = "CR3"
+g     = "CR4"
+out   = "CR5"
+tiles = "CR6"
+back  = "CR7"
+nm1   = "CR8"
+modes = "CR9"
+ds_qf = "CR15"
+
+[golden]
+reference = "reference.py:reference"
+tolerance = { fp32 = "TRANSCENDENT" }   # libm sigmoid, then one exact product
+
+[cases.default]                         # RT-1 EfficientNet-B3: a 19 x 19 MBConv SE over 288 channels
+rows = 361
+features = 288
+gate = 1
+
+[cases.shapes]                          # one row, a tile, a tail; both gates
+rows = [1, 2, 7]
+features = [1, 128, 300]
+gate = [0, 1]
+
+[benchmark]
+per = "rows"
+points = [
+    { rows = 22500, features = 40,   gate = 1 },   # RT-1 EfficientNet-B3 (300 x 300) SE maps: stage 1, 150 x 150
+    { rows = 5625,  features = 144,  gate = 1 },   # stage 2, 75 x 75
+    { rows = 1444,  features = 288,  gate = 1 },   # stage 3, 38 x 38
+    { rows = 361,   features = 576,  gate = 1 },   # stages 4 / 5, 19 x 19
+    { rows = 361,   features = 816,  gate = 1 },
+    { rows = 100,   features = 1392, gate = 1 },   # stages 6 / 7, 10 x 10
+    { rows = 100,   features = 2304, gate = 1 },
+]

@@ -1,0 +1,101 @@
+# conv2d_cm_s1: channel-major (pixels in the lanes) stride-1 3x3 'same'
+# Conv2d (padding 1), FP32: y[o, i, j] = act(b[o] + SUM_{c, dh, dw}
+# w[o, c, dh, dw] x[c, i + dh - 1, j + dw - 1]) on pwconv2d_cm's cm plane
+# (pad 1) in and out, ring stored zero. Dense convs whose cout (80: YOLOv8n's
+# Detect cls branch) part-fills conv2d_tm's channel lanes: here every MAC
+# word fills all 128 pixel lanes. One binary for every shape (conv2d_cm_s1.asm).
+[kernel]
+op = "conv2d_cm_s1"
+formats = ["fp32"]                       # ACTIVATE.EXACT silu
+tables = "tables.py:tables"
+
+[params]
+cin  = { type = "int", min = 1, max = 4096 }
+cout = { type = "int", min = 1, max = 4096 }
+h    = { type = "int", min = 1, max = 1024 }
+w    = { type = "int", min = 1, max = 126 }       # pitch P = w + 1 <= 127: a window spans rows b - 1 .. b + 1
+pad  = { type = "int", choices = [1], default = 1 }   # the cm plane's ring (pack.py's geometry reads it)
+act  = { type = "int", choices = [0, 1], default = 1 }   # identity, silu
+
+[derived]
+nb    = "ceil(((h + 2) * (w + 1) + 1) / 128)"     # rows a channel (x and y)
+nch   = "ceil(cin / 28)"                          # weight chunks (28 channels: R0 | R1)
+first = "cin - 28 * (ceil(cin / 28) - 1)"
+tap   = "halves(w, w - 1)"                        # P - 1, P - 2
+k511  = "halves(511, 251)"                        # the -1 tap's window; the chunk's loop bound
+nbs   = "halves(nb, nb + 1)"
+chs   = "halves(2 * ceil(cin / 28), 2 * ceil(cin / 28) - 1)"
+wia   = "halves(252 - 9 * (cin - 28 * (ceil(cin / 28) - 1)), act)"   # chunk 0's first weight index (the bias lane); act
+yn    = "cout * ceil(((h + 2) * (w + 1) + 1) / 128)"
+# every row index fits an LR (x read nb + 1 rows past its end)
+fits  = "1 / (1 + max(0, (cin + 1) * nb + 1 - 32767) + max(0, cout * nb - 32767) + max(0, 2 * cout * ceil(cin / 28) + 1 - 32767))"
+
+[inputs.x]
+shape = ["cin", "h", "w"]
+pack = "cm_plane"                        # pack.py: dwconv2d_cm's cm plane, pad 1
+
+[inputs.wb]
+shape = ["cout", "cin * 9 + 1"]          # torch's weight flattened, then the bias
+pack = "s1_weights"                      # pack.py: 2 rows a (o, chunk)
+
+[outputs.y]
+shape = ["cout", "h", "w"]
+pack = "cm_plane"                        # the pad ring is stored zero (test_conv2d_cm_s1)
+
+[scratch.m]                              # R_MASK slot 0 of each block; row nb = row 0
+shape = ["nb + 1", 128]
+bytes = "pack.py:mask_bits"
+
+[abi]
+x    = "CR2"
+wb   = "CR3"
+y    = "CR4"
+m    = "CR5"
+tap  = "CR6"
+k511 = "CR7"
+nbs  = "CR8"
+chs  = "CR9"
+wia  = "CR10"
+yn   = "CR11"
+
+[golden]
+reference = "reference.py:reference"
+tolerance = { fp32 = "FP32_LONG" }       # up to 9 cin + 1 fp32 ACC.ADD terms a lane
+
+[cases.default]                          # two weight chunks, a few blocks a channel
+cin = 30
+cout = 3
+h = 6
+w = 13
+generator = "gen.py:fan_in"
+
+[cases.wide]                             # P 127 (the widest window), act 0
+cin = 3
+cout = 2
+h = 3
+w = 126
+act = 0
+generator = "gen.py:fan_in"
+
+[cases.chunks]                           # three chunks (28 + 28 + 1), YOLO's 80 x 80 pitch
+cin = 57
+cout = 2
+h = 2
+w = 80
+generator = "gen.py:fan_in"
+
+[cases.small]                            # one block, one channel; 1 x 1 and 1-wide images
+cin = [1, 28]
+cout = 1
+h = [1, 4]
+w = [1, 2]
+generator = "gen.py:fan_in"
+
+[benchmark]
+per = "h"
+points = [
+    { cin = 64, cout = 80, h = 80, w = 80 },      # YOLOv8n Detect P3 cls conv 1
+    { cin = 80, cout = 80, h = 80, w = 80 },      # P3 cls conv 2
+    { cin = 128, cout = 80, h = 40, w = 40 },     # P4 cls conv 1
+    { cin = 80, cout = 80, h = 40, w = 40 },      # P4 cls conv 2
+]

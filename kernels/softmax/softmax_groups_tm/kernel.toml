@@ -1,0 +1,175 @@
+# softmax_groups_tm: softmax over contiguous groups of G lanes of token-major
+# rows (DreamerV3 categorical latents 32 x 32 with unimix, TD-MPC2 SimNorm
+# groups of 8, RVT-2's 9-neighbour upsampling, DreamerV3's 48 classes), FP32,
+# any G in 2 .. 128 (n = 128 // G whole groups a tile, no group straddling a
+# tile). G dividing 128: x / y row-major [rows, features]; any other G:
+# tile_packed = true, x / y as xt / yt, tiles of n whole groups (pack.py;
+# its padding lanes are dropped). One binary for every shape,
+# G and unimix: the path is a run-time branch on CR13.H (softmax_groups_tm.asm).
+# y = softmax_G(c' x) / mix_keep + mix_floor, c' = exp2_scale / log2(e).
+[kernel]
+op = "softmax_groups"
+formats = ["fp32"]                        # exp2 / reciprocal ACTIVATE.EXACT
+tables = "tables.py:tables"
+
+[params]
+rows      = { type = "int", min = 1, max = 65536 }        # samples (tokens)
+features  = { type = "int", min = 1, max = 16384 }        # a multiple of group
+group     = { type = "int", min = 2, max = 128 }          # G 8 / 16 XOR, >= 17 AGG, the rest SEG
+exp2_scale = { type = "float", default = 1.4426950216293335 }   # fp32(log2(e)): a plain softmax
+mix_keep  = { type = "float", default = 1.0 }             # 1 / (1 - unimix)
+mix_floor = { type = "float", default = 0.0 }             # unimix / group
+spread    = { type = "float", default = 4.0 }             # generator only: x ~ N(0, spread)
+tile_packed = { type = "bool", default = false }          # true exactly when G does not divide 128 (else refused)
+
+[derived]
+n      = "128 // group"                   # whole groups a tile
+ct     = "ceil(features / (n * group))"   # tiles a row (ceil(features / 128) when G divides 128)
+tiles  = "rows * ct"
+agg    = "min(1, group // 17)"            # G >= 17: the AGG path
+xor    = "(1 - agg) * (1 - min(1, 128 % group)) * min(1, group // 8)"   # G 8 / 16: the butterfly
+seg    = "1 - agg - xor"                  # the other G <= 15: the segmented scan
+lev    = "1 + min(1, group // 3) + min(1, group // 5) + min(1, group // 9)"   # SEG: ceil(log2 G)
+cap    = "64 * (1 - agg) + (128 // n) * agg"   # tiles a batch
+gsel   = "halves(group, (1 - seg) * n + seg * (16 + lev))"   # .H the path code
+dsg   = "halves(ds(group), ds(128, 1, 1, 2))"   # .L AGG over G lanes, .H pad -inf (max)
+
+# The shapes refuse a layout that does not match G (division by zero):
+# tile_packed must be true exactly when 128 % G != 0.
+[inputs.x]                                # G dividing 128: row r * ct + t holds features 128 t ..
+shape = ["rows", "features // (1 - min(1, 128 % group))"]
+when = "not tile_packed"
+
+[inputs.xt]                               # other G: tile t lanes 0 .. n G - 1 = groups n t ..
+shape = ["rows", "features // min(1, 128 % group)"]   # n t + n - 1, zero past them (pack.py)
+pack = "group_tiles"
+when = "tile_packed"
+
+[outputs.y]                               # x's layout, also e between the exp and the norm pass
+shape = ["rows", "features // (1 - min(1, 128 % group))"]
+when = "not tile_packed"
+
+[outputs.yt]                              # xt's layout; the padding lanes are dropped (pack.py)
+shape = ["rows", "features // min(1, 128 % group)"]
+pack = "group_tiles"
+when = "tile_packed"
+
+[scratch.lv]
+shape = [128, 128]                        # XOR levels: A rows 0 .. 63, B rows 64 .. 127
+
+[scratch.stat]
+shape = [2, 128]                          # row 0 c max (AGG lanes), row 1 reciprocal sums
+
+[scratch.masks]
+shape = [2, 128]
+bytes = "masks.py:mask_rows"
+
+[scratch.ones]
+shape = [1, 128]
+fill = 1.0
+
+[abi]
+x          = { register = "CR2", when = "not tile_packed" }
+xt         = { register = "CR2", when = "tile_packed" }
+y          = { register = "CR3", when = "not tile_packed" }
+yt         = { register = "CR3", when = "tile_packed" }
+lv         = "CR4"
+stat       = "CR5"
+masks      = "CR6"
+ones       = "CR7"
+exp2_scale = "CR8"
+mix_keep   = "CR9"
+mix_floor  = "CR10"
+tiles      = "CR11"
+cap        = "CR12"
+gsel       = "CR13"
+dsg        = "CR14"
+
+[golden]
+reference = "reference.py:reference"
+tolerance = { fp32 = "TRANSCENDENT" }     # exp2 and a reciprocal
+
+[cases.default]                           # DreamerV3 categorical: 32 x 32, unimix 0.01, 4 envs
+rows = 4
+features = 1024
+group = 32
+mix_keep = 1.0101009607315063             # fp32(1 / 0.99)
+mix_floor = 0.0003124999930150807         # fp32(0.01 / 32)
+generator = "gen.py:logits"
+
+[cases.simnorm]                           # TD-MPC2 SimNorm: 512 = 64 x 8, a few trajectories
+rows = [1, 5]
+features = 512
+group = 8
+generator = "gen.py:logits"
+
+[cases.groups]                            # every G, a straddled last tile (features % 128 != 0), batches > 1
+rows = [3, 70]
+features = [128, 384]
+group = [8, 16, 32, 64, 128]
+generator = "gen.py:logits"
+
+[cases.part_tile]                         # features 96 / 160: the last tile part-filled
+rows = 3
+features = [96, 160]
+group = [16, 32]
+generator = "gen.py:logits"
+
+[cases.large_logits]                      # spread 200: exp2 would overflow without the group max
+rows = 2
+features = 256
+group = [8, 32, 128]
+spread = 200.0
+generator = "gen.py:logits"
+
+[cases.temperature]                       # exp2_scale = 2 log2(e): softmax(2 x)
+rows = 2
+features = 256
+group = [8, 64]
+exp2_scale = 2.885390043258667
+generator = "gen.py:logits"
+
+[cases.odd_groups]                        # G not dividing 128: SEG (3, 9, 5), AGG n = 2 / 3 / 5 / 7 (48, 40, 24, 18)
+rows = 3
+features = 720                            # a multiple of every G here
+group = [3, 5, 9, 18, 24, 40, 48]
+tile_packed = true
+generator = "gen.py:logits"
+
+[cases.seg_two]                           # G 2 on SEG (L = 1), row-major, a part last tile
+rows = 3
+features = 720
+group = 2
+generator = "gen.py:logits"
+
+[cases.rvt2_upsample]                     # RVT-2 convex upsampling: softmax over 9 neighbours, 64 pixels
+rows = 4
+features = 576
+group = 9
+tile_packed = true
+generator = "gen.py:logits"
+
+[cases.dreamer48]                         # DreamerV3 32 x 48 categoricals, unimix 0.01, 2 envs
+rows = 2
+features = 1536
+group = 48
+mix_keep = 1.0101009607315063
+mix_floor = 0.00020833333837799728       # fp32(0.01 / 48)
+tile_packed = true
+generator = "gen.py:logits"
+
+[cases.mppi]                              # TD-MPC2 MPPI batch: 563 x 512 SimNorm
+rows = 563
+features = 512
+group = 8
+generator = "gen.py:logits"
+tier = "nightly"
+
+[benchmark]
+per = "rows"
+points = [
+    { rows = 16, features = 1024, group = 32 },
+    { rows = 563, features = 512, group = 8, mix_keep = 1.0, mix_floor = 0.0 },
+    { rows = 64, features = 512, group = 16, mix_keep = 1.0, mix_floor = 0.0 },
+    { rows = 64, features = 512, group = 128, mix_keep = 1.0, mix_floor = 0.0 },
+]

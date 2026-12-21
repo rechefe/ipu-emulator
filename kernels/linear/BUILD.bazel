@@ -1,6 +1,22 @@
-# The linear family (E07-21): fully_connected, a folder kernel. pack.py,
-# beside it, holds the weights' transpose (data, loaded by path).
+# The linear family (E07-21): folder kernels fully_connected, gemm_tm
+# (token-major linears: seeds, activations, gated input, channel-major K/V),
+# gemv_act (small-batch linears with input / output activations),
+# pointnet_layer (DP3's per-point Linear + LayerNorm + ReLU), pfn_pillar
+# (PointPillars' pillar feature net), patchify_tm (ViT patch rows, on-chip
+# im2col), gather_rows (row gather / scatter by host-known indices) and
+# onehot_gather (the one-hot of on-chip indices, gemm_tm's x for a table
+# lookup). pack.py, beside them, holds fully_connected's weight transpose
+# (data, loaded by path). The family tests run kernels in chains:
+# test_pointnet_chain.py (pointnet_layer -> the pooling family's
+# maxpool_points (FAMILY_DEPS) -> gemv_act, 100 points; the 512-point chain is
+# test_full_pointnet_chain.py, :tests_nightly; pointnet_chain.py is their
+# shared chain), test_patch_embed_chain.py (patchify_tm -> gemm_tm) and
+# test_token_embed_chain.py (gather_rows -> gemm_tm). So :tests
+# routes through the whole tree.
 
 load("//kernels:defs.bzl", "ipu_kernel_family")
 
-ipu_kernel_family()
+ipu_kernel_family(
+    tests_size = "large",
+    tests_tree = True,
+)
