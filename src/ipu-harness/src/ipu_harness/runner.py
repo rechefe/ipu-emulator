@@ -224,6 +224,10 @@ class RunResult:
             peak.
         outputs: Each output's values, unpacked.
         raw_outputs: Each output region's XMEM bytes, before unpacking.
+        raw_metadata: Each output region's metadata words, one per row, in NX8
+            (empty in FP32, which has none).
+        plan: The checked case the run used (``None`` if the user quit the
+            debugger), so a caller does not plan it a second time.
         comparisons: Each output held to its golden; empty without one.
         fault: The fault the run stopped on, if it faulted.
         alias_profile: The run's ``AliasProfile``, when it was profiled.
@@ -256,6 +260,10 @@ class RunResult:
     raw_outputs: Mapping[str, bytes]
     comparisons: tuple[Comparison, ...]
     fault: RunFault | None
+    raw_metadata: Mapping[str, tuple[int, ...]] = field(
+        default_factory=lambda: MappingProxyType({})
+    )
+    plan: CasePlan | None = None
     alias_profile: AliasProfile | None = None
     quit: bool = False
     halted: bool = True
@@ -818,6 +826,7 @@ def run_kernel(
         if t.role == "output"
     }
     raw = {name: data.data for name, data in regions.items()}
+    metadata = {name: data.metadata for name, data in regions.items() if data.metadata is not None}
     outputs = {
         name: unpack(tensors[name], data.data, plan, data.metadata)
         for name, data in regions.items()
@@ -845,6 +854,8 @@ def run_kernel(
         mac_utilization=ran.mac_utilization,
         outputs=MappingProxyType(outputs),
         raw_outputs=MappingProxyType(raw),
+        raw_metadata=MappingProxyType(metadata),
+        plan=plan,
         comparisons=comparisons,
         fault=fault,
         alias_profile=ran.profile,
