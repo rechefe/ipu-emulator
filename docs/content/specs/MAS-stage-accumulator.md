@@ -2,53 +2,42 @@
 
 ## 1. Purpose
 
-The Accumulator (ACC) stage owns `R_ACC`, the 128-element accumulator
-register, and combines each cycle's multiply result (`MULT_RES`, produced by
-the MULT stage) into it. It is the third stage in the execute chain
-(CTRL → MULT → **ACC** → AAQ → STORE) and produces:
+The Accumulator (ACC) stage owns `R_ACC`, a register of 128 FP32 elements, and
+combines each cycle's multiply result (`mult_res`, from the MULT stage) into
+it. It is the third stage of the pipeline: CTRL → MULT → **ACC** → AaQ
+([IPU ARCH 6.1](ARCH-ipu-top.md#61-stages)). This MAS implements the
+[Accumulator Stage ARCH](ARCH-stage-acc.md).
 
-- The updated 128-element `R_ACC`, forwarded to the AaQ stage.
-- `aaq_vliw_bus` and `str_vliw_bus`, forwarded unchanged to the AAQ stage.
+Depending on `op`, ACC:
 
-Depending on the mnemonic, ACC either runs a per-element elementwise
-reduction against `MULT_RES` (`ACC.ADD`/`MAX`/`SUB`), decimates and
-reorders `MULT_RES` into a sub-range of `R_ACC` (`ACC.STRIDE`), reduces
-all active `MULT_RES` elements to a single `R_ACC` word (`AGG.SUM`/`AGG.MAX`),
-or scatters `MULT_RES` elements into `R_ACC` via `LRDn` index pairs (`ACC.RESHAPE`).
+- **Accumulates:** sets `R_ACC` to `mult_res`, or adds, subtracts or takes the
+  maximum, element by element (`ACC.SET`, `ACC.ADD`, `ACC.SUB`, `ACC.MAX`).
+- **Strides:** writes a predetermined pattern of `mult_res` (every second
+  column and/or row) into a range of `R_ACC` (`ACC.STRIDE`).
+- **Aggregates:** reduces the first `valid_elements` elements of `mult_res` to
+  one value, sum or maximum, in one `R_ACC` element (`AGG.SUM`, `AGG.MAX` and
+  their `.FIRST` variants).
+- **Reshapes:** copies up to 8 elements of `mult_res` to arbitrary `R_ACC`
+  elements (`ACC.RESHAPE`).
+- **Bypasses:** sends `mult_res` to `data_out`; `R_ACC` keeps its value
+  (`BYPASS`).
+
+ACC has two pipeline stages and produces, at `T+2`:
+
+- `data_out`: `R_ACC`, or `mult_res` in a `BYPASS` cycle, to the AaQ stage.
+- `aaq_bus`: the AAQ slot, passed through unchanged.
+- `cause`: sticky flags for arithmetic events and out-of-range operands.
 
 ## 2. Block Diagram
 
-```mermaid
-flowchart LR
-    mult_stage:::blue
-    acc_stage:::blue
-    aaq_stage:::blue
-    MULTRES(["mult_res 128x32bit"]):::yellow
-    OP(["acc_vliw_bus (op + resolved operands)"]):::yellow
-    RACC[("R_ACC 128x32bit")]:::purple
-    OUT(["r_acc 128x32bit"]):::red
+![ACC pipeline: Stage 1, a register column at T+1, Stage 2, and R_ACC with a register column at T+2](assets/acc-pipeline.svg)
 
-    mult_stage -->|128x32| MULTRES
-    MULTRES --> RACC
-    OP --> RACC
-    RACC -->|read-modify-write| RACC
-    RACC --> OUT
-    OUT --> aaq_stage
-    mult_stage -->|aaq_vliw_bus, str_vliw_bus| acc_stage
-    acc_stage -->|aaq_vliw_bus, str_vliw_bus| aaq_stage
-
-    subgraph LEGEND["Legend"]
-        L_blue["Stages"]:::blue
-        L_purple[("ACC Internal State")]:::purple
-        L_yellow(["Input Data"]):::yellow
-        L_red(["Output Data"]):::red
-    end
-
-    classDef blue fill:#4a80c4,stroke:#2a5090,color:#fff
-    classDef purple fill:#7b5ea7,stroke:#5a3d8a,color:#fff
-    classDef yellow fill:#e6b800,stroke:#b38a00,color:#000
-    classDef red fill:#c0392b,stroke:#922b21,color:#fff
-```
+ACC has two pipeline stages (section 4). Each yellow column is one register
+level. The `T+2` column holds `R_ACC` (state, read and written by stage 2),
+the `data_out` register, the `aaq_bus` register and the sticky `cause`
+register. The output mux sits in stage 2: it chooses between `R_ACC_next`
+(the write line to `R_ACC`) and `mult_res` after the `T+1` register, so
+`data_out` is sampled and `R_ACC` is not on the output path.
 
 ## 3. Interfaces
 
@@ -62,16 +51,18 @@ This section follows the [Accumulator Stage ARCH](ARCH-stage-acc.md).
 ### 3.0 Black Box Diagram
 
 ```
-                     ┌──────────────────────────┐
-          clk  ─────>│                          │
-        rst_n  ─────>│                          │
-           op  ─────>│                          │
-     operands  ─────>│        ACC Stage         ├────> data_out  [127:0][31:0]
-     mult_res  ─────>│  (owns R_ACC, 128x32bit) │
-      aaq_bus  ─────>│                          ├────> aaq_bus   [AAQ_BUS_W-1:0]
-                     │                          ├────> cause     [CAUSE_W-1:0]
-                     └──────────────────────────┘
+              ┌──────────────────┐
+     clk ────>│                  │
+   rst_n ────>│                  │
+      op ────>│                  │
+operands ────>│    ACC Stage     ├──> data_out
+mult_res ────>│   (owns R_ACC,   │
+ aaq_bus ────>│   128 x 32-bit)  ├──> aaq_bus
+              │                  ├──> cause
+              └──────────────────┘
 ```
+
+The widths of each signal are in sections 3.1 and 3.2.
 
 ### 3.1 Inputs
 
@@ -161,8 +152,37 @@ ACC takes from it the fields that the opcode needs:
 | `[19:18]` | `vertical_stride` | Immediate | `0` = `OFF`, `1` = `ON`, `2` = `ON_INV`. `3` is reserved: ACC treats it as `2` (`ON_INV`) and sets `V_STRIDE_RESERVED`. |
 | `[22:20]` | `offset` | Immediate | `0`-`7`: the first written `R_ACC` element is `offset x 16` (`0`, `16`, ..., `112`). |
 
-`ACC.STRIDE` writes `N` elements (`32`, `64` or `128`) from `offset x 16`. If
-`offset x 16 + N` is above 128, ACC drops the elements past `R_ACC[127]`
+**Row padding.** A row is at least 16 elements. With `num_partitions = 8`
+(rows of 16) and `horizontal_stride` = `ON` or `ON_INV`, each kept row has
+only 8 elements. ACC pads each such row to 16: the 8 kept elements, then 8
+elements of `0`. This is the only case that needs padding: with
+`num_partitions` = 1, 2 or 4, a row after `horizontal_stride` is 64, 32 or
+16 elements.
+
+**One row.** With `num_partitions = 1`, `input data` is a single row (row 0),
+and `vertical_stride` has no effect: ACC keeps row 0 for `OFF`, `ON` and
+`ON_INV`. This is why `N` does not change with `vertical_stride` in the
+`num_partitions = 1` column below.
+
+`ACC.STRIDE` writes `N` elements from `offset x 16`, padding included:
+
+| `horizontal_stride` | `vertical_stride` | `N` (`num_partitions` = 2, 4) | `N` (`num_partitions` = 8) | `N` (`num_partitions` = 1) |
+|---------------------|-------------------|-----|-----|-----|
+| `OFF` | `OFF` | 128 | 128 | 128 |
+| `ON` / `ON_INV` | `OFF` | 64 | 128: 8 rows of 8 + 8 padding | 64 |
+| `OFF` | `ON` / `ON_INV` | 64 | 64 | 128 |
+| `ON` / `ON_INV` | `ON` / `ON_INV` | 32 | 64: 4 rows of 8 + 8 padding | 64 |
+
+For example, `num_partitions = 8` with both strides `ON` and `offset = 0`
+writes the even columns of row 0 to `R_ACC[0..7]`, `0` to `R_ACC[8..15]`,
+the even columns of row 2 to `R_ACC[16..23]`, `0` to `R_ACC[24..31]`, and so
+on up to `R_ACC[63]`.
+
+> **Note:** the ARCH text (section 7.3) describes only the packed case. Its `N`
+> table and its example (32 elements for `num_partitions = 8` with both
+> strides on) do not include this padding.
+
+If `offset x 16 + N` is above 128, ACC drops the elements past `R_ACC[127]`
 and sets `STRIDE_OVERFLOW` (section 3.3). For example, `offset = 7` with
 `N = 64` writes `kept[0..15]` to `R_ACC[112..127]` and drops `kept[16..63]`.
 
@@ -218,7 +238,7 @@ wired to the controller that reads it.
 | `[3]` | `V_STRIDE_RESERVED` | `ACC.STRIDE` with `vertical_stride = 3`. ACC uses `2` (`ON_INV`). |
 | `[4]` | `NUMBER_IDX_ABOVE_8` | `ACC.RESHAPE` with `number_idx` of `9`-`15`. ACC uses `8`. |
 | `[5]` | `OP_RESERVED` | `op` of `12`-`15`. ACC runs a `NOP`. |
-| `[6]` | `STRIDE_OVERFLOW` | `ACC.STRIDE` with `offset x 16 + N` above 128. ACC drops the elements past `R_ACC[127]`. |
+| `[6]` | `STRIDE_OVERFLOW` | `ACC.STRIDE` with `offset x 16 + N` above 128, `N` including row padding (section 3.1.2). ACC drops the elements past `R_ACC[127]`. |
 
 **`ACC_OVERFLOW`.** A value is `±inf` when its exponent is `0xFF` and its
 mantissa is `0`. ACC compares the inputs with the result:
@@ -261,30 +281,39 @@ ACC ORs the 128 element checks into the one bit. A `NaN` that arrives in
 ## 4. Datapath and Timing
 
 ACC has two pipeline stages. An instruction that enters at cycle `T` updates
-`R_ACC` and drives `data_out`, `aaq_bus` and `cause` at `T+2`. The AGG tree is
-the longest path, so it is split across the two stages.
+`R_ACC` and drives `data_out`, `aaq_bus` and `cause` at `T+2`.
+
+Stage 1 works only on the instruction's inputs (`op`, `operands`,
+`mult_res`). Stage 2 does everything that reads or writes `R_ACC`.
 
 > **TBD:** the number of stages may change after synthesis.
 
-![ACC pipeline: Stage 1, a register column at T+1, Stage 2, and R_ACC with a register column at T+2](assets/acc-pipeline.svg)
-
-Each yellow column is one register level. The `T+2` column has two special
-registers: `R_ACC`, and the sticky `cause` register. The other lines
-(`mult_res` and `op == BYPASS` for the output mux, and `aaq_bus`) pass through
-one plain register per column.
+The pipeline is drawn in section 2.
 
 ### 4.1 Stages
 
 | Stage | Cycle | Work |
 |-------|-------|------|
-| 1 | `T` → `T+1` | Everything that depends only on `mult_res` and `operands`: levels 1-4 of the AGG tree (128 → 8 partial results, masked to the first `valid_elements` elements), the element selection of `ACC.STRIDE`, the 8-element gather of `ACC.RESHAPE`, the decode of `op` and the operand checks for `cause`. |
-| 2 | `T+1` → `T+2` | Levels 5-7 of the AGG tree (8 → 1). Everything that reads `R_ACC`: `ACC.ADD`, `ACC.SUB` and `ACC.MAX` (128 FP32 units); adding the tree result to `R_ACC[dest_slot]` for `AGG.SUM` and `AGG.MAX`. Then the write to `R_ACC`, including the `ACC.SET`, `ACC.STRIDE` and `ACC.RESHAPE` writes, and the arithmetic events for `cause`. |
+| 1 | `T` → `T+1` | Decode of `op` and `operands`. The operand checks (section 3.3): each replaces an out-of-range value with a legal one and raises its `cause` bit. AGG: masking to the first `valid_elements` elements, and levels 1-5 of the tree (128 → 4 partial results). |
+| 2 | `T+1` → `T+2` | AGG: levels 6-7 of the tree (4 → 1), and, for `AGG.SUM` and `AGG.MAX`, the combine with `R_ACC[dest_slot]`. `ACC.SET`, `ACC.ADD`, `ACC.SUB` and `ACC.MAX` (128 FP32 units). The element selection of `ACC.STRIDE` and the 8-element copy of `ACC.RESHAPE`. The write to `R_ACC`, and the arithmetic events for `cause`. |
 
 **Every read of `R_ACC` is in stage 2.** ACC starts one instruction per cycle,
 so the next instruction reaches stage 2 one cycle after this one writes
-`R_ACC`. It reads the updated value, and ACC needs no forwarding. The AGG tree
-therefore does not include `R_ACC[dest_slot]`: the running variants add it in
-stage 2, after level 7.
+`R_ACC`. It reads the updated value, and ACC needs no forwarding. This is why
+the AGG tree does not include `R_ACC[dest_slot]`: the running variants add it
+in stage 2, after level 7.
+
+**The AGG tree shares the `mult_res` register.** The 4 partial results of
+levels 1-5 cross the stage boundary in elements `0`-`3` of the `T+1` `mult_res`
+register, in place of `mult_res[0..3]`. This is safe because in an AGG
+instruction stage 2 does not use `mult_res`: only the tree result and
+`R_ACC[dest_slot]`. Any other instruction carries `mult_res` unchanged.
+
+**`ACC.STRIDE` and `ACC.RESHAPE` select their elements in stage 2.**
+`mult_res` reaches stage 2 in any case, for `ACC.SET`/`ADD`/`SUB`/`MAX`.
+Selecting from it in stage 2 carries only the instruction's fields across the
+stage boundary, not the selected elements. The selection runs in parallel with
+the FP32 units, so it does not lengthen stage 2.
 
 **AGG masking.** The tree always has 128 inputs. Element `i` enters as
 `mult_res[i]` when `i < min(valid_elements, 128)`, and as the identity value
@@ -317,15 +346,23 @@ gives `NaN`, `inf` wins and `-inf` loses (section 7.2).
 
 ### 4.2 Output
 
-`data_out` is a 2:1 mux after the registers:
+`data_out` is a register of its own in the `T+2` column. A 2:1 mux in stage 2
+feeds it:
 
 ```text
-data_out = bypass_q2 ? mult_res_q2 : R_ACC
+data_out <= bypass_q1 ? mult_res_q1 : R_ACC_next
 ```
 
-`bypass_q2` (`op == BYPASS`) and `mult_res_q2` are delayed by two register
-levels, so `data_out` is aligned with `R_ACC` at `T+2`. In a `NOP` or a
-`BYPASS` cycle `R_ACC` keeps its value.
+- `R_ACC_next` is the write line to `R_ACC`: the value `R_ACC` takes at the
+  end of stage 2. In a `NOP` or a `BYPASS` cycle `R_ACC` keeps its value, so
+  `R_ACC_next` is the current `R_ACC`.
+- `mult_res_q1` and `bypass_q1` (`op == BYPASS`) are `mult_res` and the
+  `BYPASS` bit after the `T+1` register.
+
+`data_out` is sampled: it comes from a register, not from logic after `R_ACC`.
+`R_ACC` is not on the output path; it is state that stage 2 reads and writes.
+`data_out` and `R_ACC` hold the same value at `T+2`, except in a `BYPASS`
+cycle.
 
 `aaq_bus` passes through two register levels, unchanged.
 
@@ -351,12 +388,18 @@ cause <= cause | {stage 2 events, stage 1 events from T+1}
 |----------|-------------|
 | `R_ACC` | `0` (all 128 elements) |
 | `cause` | `0` |
-| The delayed `op` and `op == BYPASS` bits, at `T+1` and `T+2` | `NOP`, not `BYPASS` |
-| The data registers: the delayed `mult_res`, the `T+1` tree partial results and the stage 1 data | Not reset |
+| The `op` and `op == BYPASS` bits at `T+1` | `NOP`, not `BYPASS` |
+| `data_out` | Not reset |
+| The data registers: `mult_res` at `T+1` (which carries the AGG tree partial results in an AGG instruction, section 4.1) and the stage 1 data | Not reset |
 
 The data registers need no reset: their values are not used until an
 instruction reaches them, and the reset `op` bits make the first cycles
 `NOP`s.
+
+`data_out` needs no reset either. In a `NOP` cycle its mux selects
+`R_ACC_next`, which is the reset `R_ACC` (`0`), so `data_out` is `0` from the
+first clock edge after reset. Before that edge its value is undefined, and
+the AaQ stage must not use it.
 
 ## 5. Disclaimers
 
@@ -418,6 +461,11 @@ by [`sv_package.py`](../../../src/ipu-gen/src/ipu_gen/sv_package.py).
 | [`ACC.RESHAPE`](#75-accreshape-reshape) | Copy chosen `input data` elements to chosen `R_ACC` elements. |
 | [`BYPASS`](#76-bypass-bypass) | Send `input data` to `output data`. |
 
+Sections 7.1-7.6 are the ARCH text. Each one ends with a **Hardware Mapping**
+subsection: how the instruction maps to the decisions of this MAS (`op` code,
+`operands` bits, pipeline stage, `cause` bits and edge cases). In the ARCH
+text, `input data` is `mult_res` and `output data` is `data_out` (section 3).
+
 ---
 
 ### 7.1 `NOP`: No Operation
@@ -439,6 +487,16 @@ None.
 ```text
 NOP;;
 ```
+
+#### Hardware Mapping
+
+| Topic | In hardware |
+|-------|-------------|
+| `op` | `0` (section 3.1.1). A reserved `op` (`12`-`15`) also runs as `NOP` and sets `OP_RESERVED`. |
+| `operands` | Don't-care. |
+| Stages | No work. `R_ACC` is not written. |
+| `data_out` | `R_ACC`, its value from before the `NOP`, at `T+2` (section 4.2). |
+| `cause` | None (except `OP_RESERVED` for a reserved `op`). |
 
 ---
 
@@ -491,6 +549,19 @@ is any value that is not NaN. `f` is a finite value. `±inf` is `inf` or `-inf`.
 ACC.SET;;            // first partial product of a dot product
 ACC.ADD;;            // add the next ones
 ```
+
+#### Hardware Mapping
+
+| Topic | In hardware |
+|-------|-------------|
+| `op` | `ACC.SET` = `1`, `ACC.ADD` = `2`, `ACC.SUB` = `3`, `ACC.MAX` = `4` (section 3.1.1). |
+| `operands` | Don't-care. |
+| Stage | All in stage 2 (section 4.1). The read of `R_ACC[i]` and the write are in the same stage, so back-to-back instructions need no forwarding. |
+| `ACC.SET` | Writes `mult_res[i]` to every element. No arithmetic. |
+| `ACC.ADD` | 128 IEEE-754 FP32 adders, one per element (section 4.1). |
+| `ACC.SUB` | The same adders, with the sign bit of `mult_res[i]` flipped. |
+| `ACC.MAX` | 128 FP32 comparators, not adders: `NaN` gives `NaN`, `inf` wins, `-inf` loses. |
+| `cause` | `ACC.ADD`, `ACC.SUB`: `ACC_OVERFLOW` and `NAN_RESULT`, one check per element, ORed into one bit each (section 3.3). `ACC.SET`, `ACC.MAX`: none. |
 
 ---
 
@@ -563,6 +634,22 @@ even columns of rows 0, 2, 4 and 6 are kept: 32 elements, written to
 ACC.STRIDE CR3.L, on, on, 0;;
 ```
 
+#### Hardware Mapping
+
+| Topic | In hardware |
+|-------|-------------|
+| `op` | `5` (section 3.1.1). |
+| `ds` | `operands[15:0]`. ACC uses `num_partitions` = `ds[9:8]`, code `0`-`3`, all legal: rows = `1 << code`, elements per row = `128 >> code`. |
+| `horizontal_stride` | `operands[17:16]`: `0` = `OFF`, `1` = `ON`, `2` = `ON_INV`. `3` is treated as `ON_INV` and sets `H_STRIDE_RESERVED`. |
+| `vertical_stride` | `operands[19:18]`, the same codes. `3` is treated as `ON_INV` and sets `V_STRIDE_RESERVED`. |
+| `offset` | `operands[22:20]`: the code `0`-`7`, which is `offset / 16`. The first written element is `code << 4`. |
+| One row | With `num_partitions = 1`, `vertical_stride` is ignored: row 0 is kept for every code (section 3.1.2). |
+| Row padding | The note above, in hardware: with `num_partitions = 8` and `horizontal_stride` on, each kept row of 8 is written as 8 elements and 8 `0`s. `N` doubles: 128 instead of 64, or 64 instead of 32. The ARCH `N` table and example describe only the packed case (section 3.1.2). |
+| `offset + N > 128` | The ARCH rule "`offset + N` is at most 128" is not trusted. ACC writes the elements up to `R_ACC[127]`, drops the rest and sets `STRIDE_OVERFLOW`. `N` includes the row padding. |
+| Stages | Stage 1: the operand checks above. Stage 2: the element selection from `mult_res` and the write (section 4.1). |
+| Write | One write enable per `R_ACC` element. The elements outside the written range keep their values. |
+| Arithmetic events | None. |
+
 ---
 
 ### 7.4 `AGG.SUM`, `AGG.MAX`: Aggregate
@@ -609,6 +696,18 @@ cases. `AGG.MAX` and `AGG.MAX.FIRST` follow the `ACC.MAX` special cases
 ```text
 AGG.SUM.FIRST LR0, CR3.L;;      // R_ACC[LR0 % 128] = sum of the first valid_elements elements
 ```
+
+#### Hardware Mapping
+
+| Topic | In hardware |
+|-------|-------------|
+| `op` | `AGG.SUM` = `6`, `AGG.SUM.FIRST` = `7`, `AGG.MAX` = `8`, `AGG.MAX.FIRST` = `9` (section 3.1.1). |
+| `ds` | `operands[15:0]`. ACC uses `valid_elements` = `ds[7:0]`. `n = min(valid_elements, 128)`; a value above 128 sets no `cause` bit. |
+| `dest_slot` | `operands[22:16]`: the 7 LSBs of the `LR` value, `0`-`127`. CTRL drops the upper bits. This matches the ARCH example `R_ACC[LR0 % 128]`. |
+| Masking | Stage 1. Element `i` enters the tree as `mult_res[i]` when `i < n`, otherwise as `0` (SUM) or `-inf` (MAX). So `AGG.MAX.FIRST` with `n = 0` writes `-inf`, and `AGG.SUM.FIRST` writes `0`. |
+| Tree | Stage 1: levels 1-5 (128 → 4). Stage 2: levels 6-7 (4 → 1). SUM uses FP32 adders, MAX uses comparators. The 4 partial results cross to stage 2 in elements `0`-`3` of the `T+1` `mult_res` register (section 4.1). |
+| Running variants | `AGG.SUM` and `AGG.MAX` combine the tree result with `R_ACC[dest_slot]` in stage 2, after level 7. The `.FIRST` variants do not read `R_ACC`. |
+| `cause` | `AGG.SUM`, `AGG.SUM.FIRST`: `ACC_OVERFLOW` and `NAN_RESULT` on the final result only, against the masked inputs (and `R_ACC[dest_slot]` for `AGG.SUM`). An overflow inside the tree is not checked. `AGG.MAX`, `AGG.MAX.FIRST`: none. |
 
 ---
 
@@ -686,6 +785,27 @@ Elements `k = 6, 7` are skipped. The figure has one column per `k`.
 ACC.RESHAPE LRD0, LRD2, 6;;      // copy elements 0-5 of the index lists
 ```
 
+#### Hardware Mapping
+
+| Topic | In hardware |
+|-------|-------------|
+| `op` | `10` (section 3.1.1). |
+| `source` | `operands[55:0]`: 8 indices of 7 bits. `source[k]` = `operands[7k+6:7k]`. |
+| `dest` | `operands[111:56]`: 8 indices of 7 bits. `dest[k]` = `operands[56+7k+6:56+7k]`. |
+| `number_idx` | `operands[115:112]`, an unsigned integer (`4'b1000` = `8`). CTRL resolves the immediate or the `LR`. `9`-`15` are treated as `8` and set `NUMBER_IDX_ABOVE_8`: `n = number_idx[3] ? 8 : number_idx[2:0]`. |
+| Stages | Stage 1: the `number_idx` check. Stage 2: the 8-element copy and the write (section 4.1). |
+| Equal `dest[k]` | The higher `k` wins: per `R_ACC` element, a priority mux with `k = 7` highest. |
+| Arithmetic events | None: the copy moves raw words. |
+
+**The `LRD` layout in hardware.** ACC does not see the `LRD`. CTRL converts
+it: from each byte it sends bits `[6:0]` and drops bit `[7]`.
+
+| In the `LRD` (64 bits) | In `operands` (what ACC receives) |
+|------------------------|-----------------------------------|
+| `source` `LRD[8k+6:8k]`, byte `k` without bit 7 | `source[k]` = `operands[7k+6:7k]` |
+| `dest` `LRD[8k+6:8k]`, byte `k` without bit 7 | `dest[k]` = `operands[56+7k+6:56+7k]` |
+| `LRD[8k+7]` | Not sent. A participating index of 128 or more is F-5, which CTRL detects\* (section 3.1). |
+
 ---
 
 ### 7.6 `BYPASS`: Bypass
@@ -714,3 +834,13 @@ for i in 0..127:
 ```text
 BYPASS;;      // send the multiply result to the AaQ stage
 ```
+
+#### Hardware Mapping
+
+| Topic | In hardware |
+|-------|-------------|
+| `op` | `11` (section 3.1.1). |
+| `operands` | Don't-care. |
+| Stages | No work. `R_ACC` is not written. |
+| `data_out` | The 2:1 mux in stage 2 selects `mult_res` after the `T+1` register, and the `data_out` register samples it at `T+2` (section 4.2). In the next cycle `data_out` shows `R_ACC` again. |
+| `cause` | None. |
