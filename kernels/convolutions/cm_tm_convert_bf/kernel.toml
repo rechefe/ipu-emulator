@@ -1,0 +1,151 @@
+# cm_tm_convert_bf: cm_tm_convert (stride 1) by a butterfly transpose, FP32:
+# log2(C2) mask + R_CYCLIC-window swap stages of the plane's blocks in ws,
+# then one word a pixel (cm -> tm) or a pad copy + gather first (tm -> cm).
+# 0.13 to 0.20 cycles an element at the RT-1 / NoMaD shapes against
+# cm_tm_convert's 1 to 1.27. Stride 2 stays on cm_tm_convert.
+# One binary for every shape and both directions (cm_tm_convert_bf.asm).
+[kernel]
+op = "cm_tm_convert"
+cost = -1                                # wins over cm_tm_convert wherever it applies (stride 1, last tile >= 5)
+formats = ["fp32"]
+tables = "tables.py:tables"
+
+[params]
+channels = { type = "int", min = 5, max = 4096 }   # the last 128-channel tile >= 5 (tiles_ok)
+h        = { type = "int", min = 1, max = 1024 }
+w        = { type = "int", min = 1, max = 1024 }
+pad      = { type = "int", min = 0, max = 3, default = 1 }
+stride   = { type = "int", choices = [1], default = 1 }
+to_cm    = { type = "bool", default = false }
+
+[derived]
+ct     = "ceil(channels / 128)"
+nl     = "channels - 128 * (ct - 1)"
+c2l    = "8 + 8 * min(1, max(0, nl - 8)) + 16 * min(1, max(0, nl - 16)) + 32 * min(1, max(0, nl - 32)) + 64 * min(1, max(0, nl - 64))"
+nb     = "ceil(((h + 2 * pad) * (w + pad) + pad) / 128)"
+q0     = "pad * (w + pad) + pad"
+nbp    = "halves(nb, pad * nb)"
+ctp    = "halves(ct, pad)"
+qw     = "halves(pad * (w + pad) + pad, pad + w - 1)"
+hm     = "halves(h, 0)"
+hm_cm  = "halves(h, 1)"
+arl    = "(nl - c2l / 2) * nb"
+q0nb   = "(pad * (w + pad) + pad) * nb"
+cw     = "halves(c2l, w - 1)"
+ws_rows = "(128 * (ct - 1) + c2l) * nb + nb"
+tp_rows = "128 * nb + 128"
+tiles_ok  = "1 / (1 + max(0, 5 - nl))"                             # refused: a last tile under 5 channels
+fits      = "1 / (1 + max(0, q0 + w + pad * nb + nb - 32767))"      # 16-bit halves
+
+[inputs.x_cm]
+shape = ["channels", "h", "w"]
+pack = "cm_plane"                        # pack.py: nb rows a channel, pad ring zero
+when = "not to_cm"
+
+[inputs.x_tm]
+shape = ["h", "w", "channels"]           # row (i w + j) ct + c // 128
+when = "to_cm"
+
+[outputs.y_tm]
+shape = ["h", "w", "channels"]
+when = "not to_cm"
+
+[outputs.y_cm]
+shape = ["channels", "h", "w"]
+pack = "cm_plane"                        # the pad ring is stored zero (test_cm_tm_convert_bf)
+when = "to_cm"
+
+[scratch.z]                              # R0 = 0: the zero rows, the gather's low half
+shape = [1, 128]
+fill = 0.0
+
+[scratch.ws]                             # the swap stages' rows, (tb +) r nb + blk; + nb prefetch rows
+shape = ["ws_rows", 128]
+
+[scratch.tp]                             # tm -> cm: the plane in tm rows, one a q; + 128 prefetch rows
+shape = ["tp_rows", 128]
+when = "to_cm"
+
+[scratch.tp_none]                        # cm -> tm: CR6 is bound, never read
+shape = [1, 128]
+when = "not to_cm"
+
+[scratch.bm]                             # R_MASK rows: 0 every lane, 1 lanes < n (last tile), 2 + i stage i
+shape = [9, 128]
+bytes = "pack.py:stage_masks"
+
+[abi]
+x_cm  = { register = "CR2", when = "not to_cm" }
+x_tm  = { register = "CR2", when = "to_cm" }
+y_tm  = { register = "CR3", when = "not to_cm" }
+y_cm  = { register = "CR3", when = "to_cm" }
+z     = "CR4"
+ws    = "CR5"
+tp    = { register = "CR6", when = "to_cm" }
+tp_none = { register = "CR6", when = "not to_cm" }
+bm    = "CR7"
+nbp   = "CR8"
+ctp   = "CR9"
+qw    = "CR10"
+hm    = { register = "CR11", when = "not to_cm" }
+hm_cm = { register = "CR11", when = "to_cm" }
+arl   = "CR12"
+q0nb  = "CR13"
+cw    = "CR14"
+
+[golden]
+reference = "reference.py:reference"
+tolerance = { fp32 = "EXACT" }           # every element moved through x 1.0 (+ exact zeros)
+
+[cases.default]                          # cm -> tm, one tile (C2 8, 3 dup channels), two blocks a channel
+channels = 5
+h = 5
+w = 7
+
+[cases.to_cm]                            # tm -> cm, the same shape
+channels = 5
+h = 5
+w = 7
+to_cm = true
+
+[cases.c2_32]                            # C2 32, pad 2: several groups a block
+channels = 24
+h = 4
+w = 9
+pad = 2
+to_cm = [false, true]
+
+[cases.c2_64]                            # C2 64 (16 dup channels), pad 3, several blocks a channel
+channels = 40
+h = 12
+w = 12
+pad = 3
+to_cm = [false, true]
+
+[cases.tiles]                            # 133 channels: a full tile (gcopy, C2 128) and a 5-channel one
+channels = 133
+h = 2
+w = 3
+to_cm = [false, true]
+
+[cases.wide]                             # rows wider than a block
+channels = 6
+h = 3
+w = 150
+to_cm = [false, true]
+
+[cases.flush]                            # no ring, the plane ends on a block edge
+channels = 16
+h = 2
+w = 64
+pad = 0
+to_cm = [false, true]
+
+[benchmark]
+per = "h"
+points = [
+    { channels = 24, h = 150, w = 150 },                   # RT-1
+    { channels = 40, h = 150, w = 150 },
+    { channels = 32, h = 48, w = 48 },                     # NoMaD
+    { channels = 144, h = 24, w = 24 },
+]

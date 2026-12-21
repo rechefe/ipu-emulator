@@ -1,0 +1,169 @@
+# conv1d_tm_c64: time-major Conv1d for cout <= 64, two output steps an
+# accumulator row (lanes 0-63 step t, 64-127 step t + 1), FP32. conv1d_tm's
+# layouts in and out (a drop-in), ku = k + stride union taps a pair instead
+# of 2 k: NoMaD's / Diffusion Policy's 64-channel UNet blocks at 1.7x.
+# y[t, o] = b[o] + SUM_{i, kk} w[o, i, kk] * x[t*stride + kk - pad, i], zero
+# padding. One binary for every shape: every count is a CR (conv1d_tm_c64.asm).
+[kernel]
+op = "conv1d"
+formats = ["fp32"]
+tables = "tables.py:tables"              # the clipped tap ranges decide the walks
+cost = -1                                # beats conv1d_tm on every shape it accepts (test_conv1d_tm_c64)
+
+[params]
+cin    = { type = "int", min = 1, max = 4096 }   # input channels, in the lanes of x
+cout   = { type = "int", min = 1, max = 64 }     # output channels: two steps share a row
+t_in   = { type = "int", min = 1, max = 512 }    # input time steps, one row (tile) each
+k      = { type = "int", min = 2, max = 7 }      # taps; stride < k (s_ok)
+stride = { type = "int", min = 1, max = 4, default = 1 }
+pad    = { type = "int", min = 0, max = 6, default = 0 }    # pad < k (pad_ok)
+
+[derived]
+t_out   = "(t_in + 2 * pad - k) // stride + 1"
+ku      = "k + stride"                               # a pair's union taps
+npairs  = "(t_out + 1) // 2"
+xend    = "t_in - (t_out % 2) * max(0, t_in - (t_out - 1) * stride + pad - k)"   # odd t_out: the last pair stops at its lower step's window
+ct_in   = "ceil(cin / 128)"
+pad_ok  = "1 / (1 + max(0, pad - k + 1))"            # refused (not whole) unless pad < k
+s_ok    = "1 / (1 + max(0, stride - k + 1))"         # refused unless the two windows overlap
+two_ok  = "1 / (1 + max(0, 2 - t_out))"              # refused at t_out = 1: no pair to share
+ctl     = "ct_in - 1"                                # last x tile of a tap
+lbl     = "cin - 128 * (ct_in - 1) - 2"              # its lanes - 2 (the inner loop's bound)
+steps   = "halves(2 * stride * ct_in, 2 * stride * cin)"   # per pair: x rows, weight rows
+xlim    = "halves(ku * ct_in - 1, xend * ct_in - 1)" # a pair's x span - 1, the last x row read
+start   = "halves((65536 - pad * ct_in) % 65536, pad * cin)"   # tlo = -pad: xb, wn
+pairs   = "halves(npairs, t_out % 2)"                # LOW: pairs; HIGH: odd t_out
+ds_qf   = "halves(ds(128), case_qf)"                 # LOW: every lane; HIGH: QF (FP32 ignores it)
+
+[inputs.x]
+shape = ["t_in", "cin"]                  # row t * ct_in + it, zero past cin (conv1d_tm's)
+
+[inputs.w]
+shape = ["cout", "cin", "k"]             # torch's Conv1d weight; stored rows (d, i), d < ku
+pack = "conv1d_tm_c64_weights"           # pack.py: lane j w[j, i, d], lane 64 + j w[j, i, d - stride]
+
+[inputs.b]
+shape = ["cout"]                         # one row, lanes o and 64 + o
+pack = "conv1d_tm_c64_bias"
+
+[outputs.y]
+shape = ["t_out", "cout"]                # row t, lanes past cout 0 (conv1d_tm's)
+
+[scratch.pb]                             # the pair row, stored and reloaded into R_CYCLIC slot 1
+shape = [1, 128]
+
+[scratch.lanes]                          # the R_MASK image: slot 1 lanes 0..63
+shape = [1, 128]
+bytes = "gen.py:lane_masks"
+
+[abi]
+x      = "CR2"
+w      = "CR3"
+b      = "CR4"
+y      = "CR5"
+ctl    = "CR6"
+lbl    = "CR7"
+steps  = "CR8"
+xlim   = "CR9"
+start  = "CR10"
+pairs  = "CR11"
+pb     = "CR12"
+lanes  = "CR13"
+ds_qf  = "CR15"
+
+[golden]
+reference = "reference.py:reference"
+tolerance = { fp32 = "FP32_LONG" }       # up to k * cin fp32 ACC.ADD terms a lane
+
+[cases.default]                          # NoMaD / Diffusion Policy down0 ResBlock conv: 64 -> 64, k 5, T 8
+cin = 64
+cout = 64
+t_in = 8
+k = 5
+pad = 2
+generator = "gen.py:fan_in"
+
+[cases.nomad_up1]                        # NoMaD up1's first conv: cat(128, 128 skip) -> 64 at T 4
+cin = 256
+cout = 64
+t_in = 4
+k = 5
+pad = 2
+generator = "gen.py:fan_in"
+
+[cases.nomad_t4]                         # up1's 64 -> 64 at T 4
+cin = 64
+cout = 64
+t_in = 4
+k = 5
+pad = 2
+generator = "gen.py:fan_in"
+
+[cases.action_in]                        # down0's first conv: action dim 2 -> 64
+cin = 2
+cout = 64
+t_in = 8
+k = 5
+pad = 2
+generator = "gen.py:fan_in"
+
+[cases.downsample]                       # Downsample1d: k 3, stride 2, pad 1, T 8 -> 4
+cin = 64
+cout = 64
+t_in = 8
+k = 3
+stride = 2
+pad = 1
+generator = "gen.py:fan_in"
+
+[cases.dp_t16]                           # Diffusion Policy-like: 64 ch at T 16
+cin = 64
+cout = 64
+t_in = 16
+k = 5
+pad = 2
+generator = "gen.py:fan_in"
+
+[cases.odd]                              # odd t_out: the last pair's upper half dropped
+cin = [7, 129]
+cout = [5, 64]
+t_in = 7
+k = 3
+pad = 1
+generator = "gen.py:fan_in"
+
+[cases.strides]                          # stride 2 and 3, no pad and full pad
+cin = 130
+cout = 40
+t_in = [9, 12]
+k = 4
+stride = [2, 3]
+pad = [0, 3]
+generator = "gen.py:fan_in"
+
+[cases.wide_taps]                        # k > T: pairs clipped at both ends
+cin = 33
+cout = 17
+t_in = 3
+k = 7
+pad = [3, 6]
+generator = "gen.py:fan_in"
+
+[cases.small]                            # one lane, k 2, two steps
+cin = 1
+cout = 1
+t_in = 3
+k = 2
+pad = [0, 1]
+generator = "gen.py:fan_in"
+
+[benchmark]
+per = "t_in"
+points = [
+    { cin = 64,  cout = 64, t_in = 8,  k = 5, pad = 2 },
+    { cin = 64,  cout = 64, t_in = 4,  k = 5, pad = 2 },
+    { cin = 256, cout = 64, t_in = 4,  k = 5, pad = 2 },
+    { cin = 2,   cout = 64, t_in = 8,  k = 5, pad = 2 },
+    { cin = 64,  cout = 64, t_in = 8,  k = 3, stride = 2, pad = 1 },
+    { cin = 64,  cout = 64, t_in = 16, k = 5, pad = 2 },
+]

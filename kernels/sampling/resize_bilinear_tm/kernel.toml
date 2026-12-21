@@ -1,0 +1,145 @@
+# resize_bilinear_tm: torch F.interpolate(mode="bilinear") to (h_out, w_out),
+# align_corners 0 or 1, on a token-major image (a pixel a row, channels in
+# the lanes, ceil(channels / 128) tiles a pixel), FP32. Separable, a pass
+# pair an output row: vertical T[ix] = wy0 x[uc, ix] + wy1 x[uc + 1, ix]
+# (2 words a T row), then horizontal y[ox] = wa T[u] + wb T[u + 1] (2 words
+# an output), u stepped by a Bresenham counter, the two taps resident in
+# R_CYCLIC. ~2 + 2 w_in / w_out words an output tile: 3 at scale 2. Weights
+# are tables (tables.py); one binary for every shape (resize_bilinear_tm.asm).
+[kernel]
+op = "resize_bilinear"
+formats = ["fp32"]
+tables = "tables.py:tables"
+
+[params]
+channels      = { type = "int", min = 1, max = 1024 }
+h_in          = { type = "int", min = 2, max = 1024 }
+w_in          = { type = "int", min = 2, max = 1024 }
+h_out         = { type = "int", min = 2, max = 4096 }   # any (down too)
+w_out         = { type = "int", min = 2, max = 4096 }   # >= w_in (w_up)
+align_corners = { type = "int", choices = [0, 1], default = 0 }
+
+[derived]
+ct     = "ceil(channels / 128)"
+w_up   = "1 / (1 + max(0, w_in - w_out))"               # refused unless w_out >= w_in: at most one step a column
+a      = "align_corners * (w_in - 1) + (1 - align_corners) * 2 * w_in"
+d      = "align_corners * (w_out - 1) + (1 - align_corners) * 2 * w_out"
+b      = "(1 - align_corners) * (w_in - w_out)"          # <= 0
+m0     = "b // d + 1"                                    # 0 or 1: T' index of the first left tap
+rem0   = "b - d * (b // d)"
+ay     = "align_corners * (h_in - 1) + (1 - align_corners) * 2 * h_in"
+dy     = "align_corners * (h_out - 1) + (1 - align_corners) * 2 * h_out"
+by     = "(1 - align_corners) * (h_in - h_out)"
+nch    = "ceil(w_out / 63)"                              # horizontal weight rows (63 outputs each)
+n0     = "w_out - 63 * (ceil(w_out / 63) - 1)"           # the first, short chunk
+nv     = "w_in * ceil(channels / 128)"                   # x rows an input row
+wct    = "w_out * ceil(channels / 128)"                  # y rows an output row
+st0    = "(1 - m0) * ceil(channels / 128) - 1"           # T' store pointer, pre-increment
+kx0    = "(w_in + 3) * ceil(channels / 128)"
+ky0    = "(w_in + 3) * ceil(channels / 128) + ceil(w_out / 63) + 1"
+srows  = "(w_in + 3) * ceil(channels / 128) + ceil(w_out / 63) + 1 + h_out"
+fits   = "1 / (1 + max(0, srows - 32767, wct - 32767, 2 * h_in + 2 * w_out - 32767))"   # 16-bit halves
+ct_a   = "halves(ct, a)"
+nd_dma = "halves(65536 - d, d - a)"                      # LOW: -D (sign-extended); HIGH: D - A
+r_st   = "halves(rem0, (65536 + st0) % 65536)"
+lims   = "halves(2 * n0 - 1, (65536 + st0 + nv - 2) % 65536)"   # LOW: first chunk's limit; HIGH: v_loop's
+kc_uc  = "halves(kx0 + nch - 1, h_in - 2)"
+nv_wct = "halves(nv, wct)"
+ay_dy  = "halves(ay, dy)"
+by_ky  = "halves((65536 + by) % 65536, ky0)"
+kx_end = "halves(kx0, ky0 + h_out)"
+ds_qf  = "halves(ds(128), case_qf)"
+
+[inputs.x]
+shape = ["h_in", "w_in", "channels"]     # row (h * w_in + w) * ct + it, zero past channels
+
+[outputs.y]
+shape = ["h_out", "w_out", "channels"]   # the same layout
+
+[scratch.s]                              # T', the weight rows (tables.py)
+shape = ["srows", 128]
+bytes = "tables.py:scratch"
+
+[abi]
+x      = "CR2"
+y      = "CR3"
+s      = "CR4"
+ct_a   = "CR5"
+nd_dma = "CR6"
+r_st   = "CR7"
+lims   = "CR8"
+kc_uc  = "CR9"
+nv_wct = "CR10"
+ay_dy  = "CR11"
+by_ky  = "CR12"
+kx_end = "CR13"
+ds_qf  = "CR15"
+
+[golden]
+reference = "reference.py:reference"
+# Measured over the cases: the vertical pass is rounded to FP32 before the
+# horizontal one (sample_descriptors_separable's note).
+tolerance = { fp32 = "FP32_ORDER" }
+
+[cases.default]                          # x2, align_corners 0 (torch's default)
+channels = 64
+h_in = 5
+w_in = 6
+h_out = 10
+w_out = 12
+
+[cases.align]                            # x2, align_corners 1: DPT RefineNet's (irregular steps)
+channels = 64
+h_in = 5
+w_in = 6
+h_out = 10
+w_out = 12
+align_corners = 1
+
+[cases.dpt_size]                         # DPT's size= upsample 19 -> 37 at fewer rows
+channels = 32
+h_in = 4
+w_in = 19
+h_out = 7
+w_out = 37
+align_corners = [0, 1]
+
+[cases.chunks]                           # w_out > 63: chunked weights, odd scale 1.75
+channels = 32
+h_in = 3
+w_in = 40
+h_out = 5
+w_out = 70
+align_corners = [0, 1]
+
+[cases.tiles]                            # 2 and 3 channel tiles, a partial tile
+channels = [200, 300]
+h_in = 3
+w_in = 3
+h_out = [6, 4]
+w_out = [7, 5]
+align_corners = [0, 1]
+
+[cases.identity_columns]                 # w_out = w_in (align 0: u(w_out) = w_in, the slack row), rows down
+channels = 16
+h_in = 6
+w_in = 4
+h_out = 3
+w_out = 4
+align_corners = [0, 1]
+
+[cases.two_by_two]                       # the smallest input, odd up
+channels = 16
+h_in = 2
+w_in = 2
+h_out = 9
+w_out = 3
+align_corners = [0, 1]
+
+[benchmark]
+per = "h_out"
+points = [
+    { channels = 64, h_in = 19, w_in = 19, h_out = 37, w_out = 37, align_corners = 1 },
+    { channels = 64, h_in = 37, w_in = 37, h_out = 74, w_out = 74, align_corners = 1 },
+    { channels = 32, h_in = 296, w_in = 296, h_out = 518, w_out = 518, align_corners = 1 },
+]

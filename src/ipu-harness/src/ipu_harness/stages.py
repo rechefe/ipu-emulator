@@ -37,9 +37,13 @@ from ipu_harness._plugins import load_file
 from ipu_harness.abi import apply, check_cr_reads, register_writes
 from ipu_harness.assembly import AssemblyCache, assemble_program
 from ipu_harness.debug import DebugHook, debug_run
+from ipu_harness.kernel_start import start_kernel, start_rng
 from ipu_harness.manifest import KernelManifest, check_abi
 from ipu_harness.params import CasePlan
 from ipu_harness.placement import Placement
+from ipu_harness.table_bases import check_table_bases
+from ipu_harness.table_ids import TableBinder
+from ipu_harness.tables import TableRecorder, TableReport, check, combine
 from ipu_isa.geometry import LANES
 
 __all__ = [
@@ -65,12 +69,26 @@ class StageOptions:
         break_on_entry: With ``debug``, stop each stage before its first word.
         trace: Where each stage writes its trace, as ``<stem>.<i>.jsonl``
             beside this path (one trace per program), or ``None``.
+        tables: Record each stage's XMEM accesses and hold them to the
+            kernel's ``[tables.stage<N>]`` (:mod:`ipu_harness.tables`).
+        case: The case's name, which seeds each stage's kernel start.
+        fresh: The first stage is the first kernel on its model (no mask to
+            keep).
+        step: The chain step, which seeds each stage's kernel start.
+        binder: The table-ID binder of the run (a chain step's resident inputs
+            hint their IDs); ``None``: a fresh one. A tensor keeps its ID
+            across the stages.
     """
 
     max_cycles: int | None = None
     debug: DebugHook | None = None
     break_on_entry: bool = False
     trace: Path | None = None
+    tables: bool = False
+    case: str = ""
+    fresh: bool = True
+    step: int = 0
+    binder: TableBinder | None = None
 
 
 @dataclass(frozen=True)
@@ -86,6 +104,8 @@ class StageRun:
         rendered: The program's rendered text, for a fault report.
         stats: The model's statistics for the stage alone (``load_program``
             clears them), or ``None`` (a hand-made record).
+        tables: Its tables against the kernel's declarations, when
+            ``StageOptions.tables`` asked.
     """
 
     program: str
@@ -94,6 +114,7 @@ class StageRun:
     mult_identity_lane_ops: int
     rendered: str
     stats: Stats | None = None
+    tables: TableReport | None = None
 
 
 @dataclass(frozen=True)
@@ -105,15 +126,23 @@ class StagesRun:
             ``result`` is a fault.
         result: The last stage's run (its status ends the kernel's run);
             ``None`` when the user quit the debugger in a stage.
+        plan: The case, for the tables report.
     """
 
     stages: tuple[StageRun, ...]
     result: RunResult | None
+    plan: CasePlan | None = None
 
     @property
     def cycles(self) -> int:
         """The words every stage retired."""
         return sum(stage.cycles for stage in self.stages)
+
+    @property
+    def tables(self) -> TableReport | None:
+        """Every stage's tables as one report (``None``: not recorded)."""
+        reports = [(f"stage{i}", s.tables) for i, s in enumerate(self.stages, 1) if s.tables]
+        return combine(self.plan, reports) if reports and self.plan is not None else None
 
     @property
     def mac_utilization(self) -> float:
@@ -182,7 +211,7 @@ class StageContext(Protocol):
             params: Template values besides the case's parameters, derived
                 values, ``format`` and ``shapes`` (``elements_in_row``).
             abi: Names to registers, as ``[abi]`` binds them
-                (``{"x": "CR2"}``): each name is a tensor (its region base),
+                (``{"x": "CR2"}``): each name is a tensor (its table ID),
                 a parameter or a derived value. ``None``: the kernel's
                 ``[abi]``.
             ds: ``CR15.L``'s DS half (``ipu_isa.cr_halves.ds``), unless
@@ -235,6 +264,7 @@ def _assemble_stage(
     bindings = manifest.abi if abi is None else check_abi(manifest, abi, where=f"stage {program}")
     assembled = assemble_program(plan, path, cache, params=params, abi=bindings)
     check_cr_reads(manifest, assembled.rendered, abi=bindings, name=path.name)
+    check_table_bases(manifest, assembled.rendered, abi=bindings, name=path.name)
     return bindings, assembled
 
 
@@ -246,6 +276,7 @@ class _Stages:
     model: ReferenceModel
     cache: AssemblyCache
     options: StageOptions
+    binder: TableBinder
     runs: list[StageRun] = field(default_factory=list)
     last: RunResult | None = None
     quit: bool = False
@@ -268,10 +299,23 @@ class _Stages:
 
         model = self.model
         model.load_program(assembled.words)
-        # No table of its own: the kernel's [abi], offsets included (register_writes
-        # applies a tensor's [abi] offset only to the kernel's own bindings).
+        start_kernel(
+            model,
+            start_rng(
+                self.manifest.name,
+                self.options.case,
+                step=self.options.step,
+                stage=len(self.runs),
+            ),
+            keep_mask=self.manifest.keeps_mask,
+            fresh=self.options.fresh and not self.runs,
+        )
         own = None if abi is None else bindings
-        apply(model, register_writes(self.plan, self.placement, abi=own, ds=ds))
+        table_set = self.binder.bind(bindings)
+        writes = register_writes(self.plan, self.placement, abi=own, ds=ds, tables=table_set)
+        model.bind_tables(table_set.storage)
+        apply(model, writes)
+        recorder = TableRecorder(model) if self.options.tables else None
 
         options = self.options
         limit = options.max_cycles if max_cycles is None else max_cycles
@@ -288,6 +332,19 @@ class _Stages:
         else:
             result = model.run(limit)
         stats = model.stats()
+        tables = None
+        if recorder is not None:
+            recorder.stop()
+            launch = {w.index: w.value for w in writes if w.bank == "cr"}
+            tables = check(
+                self.plan,
+                self.placement,
+                launch,
+                recorder.accesses,
+                stage=f"stage{len(self.runs) + 1}",
+                abi=bindings,
+                ids=table_set.ids,
+            )
         self.runs.append(
             StageRun(
                 program,
@@ -296,6 +353,7 @@ class _Stages:
                 stats.mult_identity_lane_ops,
                 assembled.rendered,
                 stats,
+                tables,
             )
         )
         self.last = result
@@ -354,8 +412,15 @@ def run_stages(
             wrong (see :meth:`StageContext.run_stage`).
     """
     manifest = plan.manifest
+    options = options or StageOptions()
     stages = _Stages(
-        manifest, plan, placement, model, cache or AssemblyCache(), options or StageOptions()
+        manifest,
+        plan,
+        placement,
+        model,
+        cache or AssemblyCache(),
+        options,
+        options.binder or TableBinder(plan, placement),
     )
     try:
         load_hook(manifest)(stages)
@@ -363,7 +428,7 @@ def run_stages(
         pass
     if not stages.runs:
         raise ConfigurationError(f"{manifest.name}: the stages hook ran no stage")
-    return StagesRun(tuple(stages.runs), stages.last)
+    return StagesRun(tuple(stages.runs), stages.last, plan)
 
 
 @dataclass

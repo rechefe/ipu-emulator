@@ -1,0 +1,121 @@
+# conv_transpose2d_tm: pixel-major (token-major) ConvTranspose2d with kernel =
+# stride (k x k, stride k, no padding), FP32: PointPillars' neck deconvs (k2,
+# k4), Depth Anything's DPT reassemble (4x4 s4, 2x2 s2), SAM 2's mask-decoder
+# upscaling (2x2 s2). Each output pixel (k y + dy, k x + dx) is one input pixel
+# times one (dy, dx) weight slice, written one pixel a row at its upsampled
+# position directly (no 1x1-to-k^2-cout GEMM + pixel-shuffle regroup). One
+# binary for every shape and activation (conv_transpose2d_tm.asm).
+[kernel]
+op = "conv_transpose2d"
+formats = ["fp32"]
+tables = "tables.py:tables"              # the run-repeated walks
+
+[params]
+cin  = { type = "int", min = 1, max = 4096 }     # input channels, in the lanes of x
+cout = { type = "int", min = 1, max = 4096 }     # output channels, in the lanes of y
+h_in = { type = "int", min = 1, max = 1024 }
+w_in = { type = "int", min = 1, max = 1024 }
+k    = { type = "int", min = 1, max = 8 }        # kernel = stride (padding 0, output_padding 0)
+act  = { type = "int", choices = [0, 1], default = 0 }   # 0 none, 1 relu (BN folded into w, b)
+
+[derived]
+h_out  = "k * h_in"
+w_out  = "k * w_in"
+ct_in  = "ceil(cin / 128)"
+ct_out = "ceil(cout / 128)"
+p      = "k * ct_out"                             # y rows an input pixel spans in one output row
+in_last = "cin - 128 * (ct_in - 1)"
+ct     = "halves(ct_in, ct_in - 1)"               # LOW: x rows a pixel; HIGH: last x tile
+lp     = "halves((in_last + 65534) % 65536, p)"   # LOW: last tile lanes - 2 (sign-extended); HIGH: p
+wpm1   = "w_in * p - 1"                           # y rewind to the next run's first row
+pm1    = "p - 1"                                  # y step at a group end; the first group end's run
+xrow   = "w_in * ct_in"                           # x rows an input row
+xlast0 = "(w_in - 1) * ct_in"                     # the first row's last pixel
+lastb  = "k * k * ct_out - 1"                     # the last run of an input row
+yend   = "h_out * w_out * ct_out - p"             # y's pre-offset pointer after the last row
+mode   = "halves(ds(128), act)"                   # LOW: every lane; HIGH: act
+fits   = "1 / (1 + max(0, k * ct_out - 32767))"   # p is a 16-bit half
+
+[inputs.x]
+shape = ["h_in", "w_in", "cin"]          # row (h * w_in + w) * ct_in + t, zero past cin
+
+[inputs.w]
+shape = ["cin", "cout", "k", "k"]        # torch's ConvTranspose2d weight
+pack = "conv_transpose2d_tm_weights"     # pack.py: rows ((dy k + dx) ct_out + ot) cin + i
+
+[inputs.b]
+shape = ["cout"]
+pack = "conv_transpose2d_tm_bias"        # pack.py: k^2 copies, row (dy k + dx) ct_out + ot
+
+[outputs.y]
+shape = ["h_out", "w_out", "cout"]       # row (Y * w_out + X) * ct_out + ot: one pixel a row
+
+[abi]
+x      = "CR2"
+w      = "CR3"
+b      = "CR4"
+y      = "CR5"
+ct     = "CR6"
+lp     = "CR7"
+cin    = "CR8"
+wpm1   = "CR9"
+pm1    = "CR10"
+xrow   = "CR11"
+xlast0 = "CR12"
+lastb  = "CR13"
+yend   = "CR14"
+mode   = "CR15"
+
+[golden]
+reference = "reference.py:reference"
+tolerance = { fp32 = "FP32_LONG" }
+
+[cases.default]                          # PointPillars neck deconv 128 -> 128 k2 s2 (a 6x5 crop of 124x108)
+cin = 128
+cout = 128
+h_in = 6
+w_in = 5
+k = 2
+act = 1
+generator = "gen.py:fan_in"
+
+[cases.k4]                               # PointPillars neck deconv 256 -> 128 k4 s4 (a crop of 62x54), 2 x tiles
+cin = 256
+cout = 128
+h_in = 3
+w_in = 4
+k = 4
+act = 1
+generator = "gen.py:fan_in"
+
+[cases.dpt]                              # Depth Anything reassemble: 48 -> 48 4x4 s4, 96 -> 96 2x2 s2
+cin = [48, 96]
+cout = [48, 96]
+h_in = 3
+w_in = 2
+k = [2, 4]
+generator = "gen.py:fan_in"
+
+[cases.sam2]                             # SAM 2 mask decoder: 256 -> 64 2x2 s2, 64 -> 32 2x2 s2
+cin = [256, 64]
+cout = [64, 32]
+h_in = 2
+w_in = 3
+k = 2
+generator = "gen.py:fan_in"
+
+[cases.odd]                              # part-filled tiles both sides, 2 cout tiles, k 3, a 1-wide row
+cin = [1, 130]
+cout = [1, 200]
+h_in = [1, 2]
+w_in = [1, 3]
+k = [1, 3]
+act = [0, 1]
+generator = "gen.py:fan_in"
+
+[benchmark]
+per = "h_in"
+points = [
+    { cin = 128, cout = 128, h_in = 124, w_in = 108, k = 2, act = 1 },
+    { cin = 256, cout = 128, h_in = 62,  w_in = 54,  k = 4, act = 1 },
+]

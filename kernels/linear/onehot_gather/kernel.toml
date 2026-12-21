@@ -1,0 +1,68 @@
+# onehot_gather: x[t, v] = relu(1 - (v - idx[t])^2), the exact one-hot of
+# on-chip (XMEM) integer-valued float indices over V classes, FP32: gemm_tm's
+# x for a gather of a small table (x @ table = table[idx]). One binary for
+# every shape (onehot_gather.asm).
+[kernel]
+op = "onehot"
+formats = ["fp32"]
+
+[params]
+tokens  = { type = "int", min = 1, max = 128 }       # indices: one idx row
+classes = { type = "int", min = 1, max = 2048 }      # V: exact below 2^24 partial sums
+
+[derived]
+cv   = "ceil(classes / 128)"
+c_cv = "halves(cv, 65536 - cv)"
+c_t  = "halves(65535, 127)"                 # .L -1, .H 127
+c_n  = "halves(128, tokens - 1)"
+
+[inputs.idx]
+shape = ["tokens"]
+
+[outputs.x]
+shape = ["tokens", "classes"]            # gemm_tm's x: row t cv + j
+
+[scratch.q]
+shape = [1, 128]                         # -idx^2
+
+[scratch.consts]
+shape = ["2 * cv + 1", 128]
+bytes = "pack.py:consts"
+
+[abi]
+idx    = "CR2"
+x      = "CR3"
+q      = "CR4"
+consts = "CR5"
+c_cv   = "CR6"
+c_t    = "CR7"
+c_n    = "CR8"
+
+[tables]
+idx = {}
+q = {}
+consts = {}
+x = { repetitions = "cv - (cv - 1) * max(0, 2 - tokens)" }   # tile-major stores, one pass a class tile
+
+[golden]
+reference = "reference.py:reference"     # integer products and sums below 2^24: EXACT
+
+[cases.default]                          # DreamerV3: 32 latents x 32 classes
+tokens = 32
+classes = 32
+generator = "gen.py:indices"
+
+[cases.bins]                             # RT-1: 11 action dims x 256 bins; 3 tiles; one token
+tokens = [11, 1]
+classes = [256, 300]
+generator = "gen.py:indices"
+
+[cases.full]                             # every lane of idx, V 512
+tokens = 128
+classes = 512
+generator = "gen.py:indices"
+
+[cases.out_of_range]                     # idx = V or -1: zero rows
+tokens = 9
+classes = 130
+generator = "gen.py:out_of_range"

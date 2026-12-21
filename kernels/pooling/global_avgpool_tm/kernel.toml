@@ -1,0 +1,59 @@
+# global_avgpool_tm: y[c] = mean over the pixels of x[p, c] on a pixel-major
+# [H * W, C] map (conv2d_tm's layout, channels in the lanes), FP32: the
+# squeeze of squeeze-excite (EfficientNet MBConv in RT-1) and a CNN's global
+# average pool. One binary for every shape (global_avgpool_tm.asm).
+[kernel]
+op = "global_avgpool"
+formats = ["fp32"]
+tables = "tables.py:tables"              # x is walked tile-outer
+
+[params]
+pixels   = { type = "int", min = 1, max = 32767 }  # H * W
+channels = { type = "int", min = 1, max = 4096 }
+
+[derived]
+tiles = "ceil(channels / 128)"
+dims  = "halves(tiles, pixels)"          # LOW tiles, HIGH pixels
+fits  = "1 / (1 + max(0, pixels * tiles - 524288))"   # refused (not whole) past 2^19 rows of x
+ds_qf = "halves(ds(128), case_qf)"       # LOW: every lane; HIGH: the case's QF (FP32 ignores it)
+
+[inputs.x]
+shape = ["pixels", "channels"]           # row p * tiles + j, zero past channels
+
+[outputs.y]
+shape = [1, "channels"]                  # tiles rows (gemm_tm's x for one token)
+
+[scratch.inv]                            # 1 / pixels in every lane (R0)
+shape = [1, 128]
+fill = "1 / pixels"
+
+[abi]
+x     = "CR2"
+y     = "CR3"
+inv   = "CR4"
+dims  = "CR5"
+ds_qf = "CR15"
+
+[golden]
+reference = "reference.py:reference"
+tolerance = { fp32 = "FP32_LONG" }       # a pixels-term fp32 sum a lane
+
+[cases.default]                          # RT-1 EfficientNet-B3: a 19 x 19 MBConv SE over 288 channels
+pixels = 361
+channels = 288
+
+[cases.shapes]                           # one pixel, two, odd; one lane, a tile, a tail
+pixels = [1, 2, 3, 49]
+channels = [1, 128, 200]
+
+[benchmark]
+per = "pixels"
+points = [
+    { pixels = 22500, channels = 40 },     # RT-1 EfficientNet-B3 (300 x 300) SE maps: stage 1, 150 x 150
+    { pixels = 5625,  channels = 144 },    # stage 2, 75 x 75
+    { pixels = 1444,  channels = 288 },    # stage 3, 38 x 38
+    { pixels = 361,   channels = 576 },    # stages 4 / 5, 19 x 19
+    { pixels = 361,   channels = 816 },
+    { pixels = 100,   channels = 1392 },   # stages 6 / 7, 10 x 10
+    { pixels = 100,   channels = 2304 },
+]

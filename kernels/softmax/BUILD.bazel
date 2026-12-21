@@ -1,7 +1,10 @@
-# The softmax family (E07-11): five folder kernels, one per shape regime
-# (rows: n = 128, n < 128 slot-packed, n > 128 chunked; columns: width >= 65
-# chunked, width <= 64 slot-packed). The registry routes a softmax query
-# (rows, n or width, dim) to the cheapest that takes it. gen.py and
+# The softmax family (E07-11): five folder kernels of op softmax, one per
+# shape regime (rows: n = 128, n < 128 slot-packed, n > 128 chunked; columns:
+# width >= 65 chunked, width <= 64 slot-packed); the registry routes a softmax
+# query (rows, n or width, dim) to the cheapest that takes it. Two more
+# folder kernels with ops of their own: softmax_groups_tm (softmax over
+# contiguous groups of G lanes of token-major rows, with unimix) and
+# spatial_softmax_tm (SpatialSoftmax keypoints on a pixel-major map). gen.py and
 # scratch.py, beside the kernels, are their shared case generators and
 # scratch rows (data, loaded by path); the slot layouts are
 # ipu_kernels.softmax.pack and the layer adapters ipu_kernels.softmax.layers.

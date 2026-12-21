@@ -1,0 +1,85 @@
+# maxpool2d_cm_cps: channel-major MaxPool2d(3, stride 2, padding 1), FP32,
+# from an image [c, 2 h, 4 w] held as 8 phase sub-images (pack.py to_sub:
+# the ResNet stem lays its output out this way, the host ordering its
+# patches) straight into conv2d_cm_cps's column-phase-split cm planes of the
+# pooled [c, h, 2 w] image (pad 1, the rings stored 0). The ResNet-50 stem
+# pool between pwconv2d_cm (the stem) and conv2d_cm_cps (layer1), with no
+# layout conversion. One binary for every shape (maxpool2d_cm_cps.asm).
+[kernel]
+op = "maxpool2d_cm_cps"
+formats = ["fp32"]
+tables = "tables.py:tables"
+
+[params]
+c   = { type = "int", min = 1, max = 4096 }
+h   = { type = "int", min = 1, max = 1024 }    # output rows (the image is 2 h tall)
+w   = { type = "int", min = 1, max = 126 }     # output columns a phase (the image is 4 w wide); P = w + 1 <= 127
+pad = { type = "int", choices = [1], default = 1 }   # y's ring (pack.py's geometry reads it)
+
+[derived]
+nb   = "ceil(((h + 2) * (w + 1) + 1) / 128)"   # y rows a plane
+nbx  = "ceil((h + 1) * (w + 1) / 128)"         # x frame rows a sub-image
+k1   = "halves(128, 256)"
+k2   = "halves(384, 127 - w)"                   # 384 | 128 - P
+k3   = "halves(127, 383 - w)"                   # 127 | 384 - P
+k4   = "halves(383, 382 - w)"                   # 383 | 383 - P
+lims = "halves(ceil((h + 1) * (w + 1) / 128) - 1, c * ceil(((h + 2) * (w + 1) + 1) / 128) - 1)"
+kx   = "halves(ceil(((h + 2) * (w + 1) + 1) / 128) - ceil((h + 1) * (w + 1) / 128), 0)"
+fits = "1 / (1 + max(0, 2 * c * ceil(((h + 2) * (w + 1) + 1) / 128) - 32767))"   # y's rows fit a CR half
+
+[inputs.x]
+shape = ["c", "8 * nbx", 128]            # an image [c, 2 h, 4 w] as 8 sub-images (pack.py to_sub)
+pack = "cm_plane"                        # pwconv2d_cm's plane at pad 0: the stem's output
+
+[outputs.y]
+shape = ["2 * c", "h", "w"]              # [p c + j, i, m] = pooled[j, i, 2 m + p] (conv2d_cm_cps's x)
+pack = "cm_plane"                        # the pad rings are stored zero (test_maxpool2d_cm_cps)
+
+[scratch.m]                              # R_MASK slot 0 of each y row; row nb = row 0
+shape = ["nb + 1", 128]
+bytes = "pack.py:mask_bits"
+
+[abi]
+x    = "CR2"
+y    = "CR3"
+m    = "CR4"
+k1   = "CR5"
+k2   = "CR6"
+k3   = "CR7"
+k4   = "CR8"
+lims = "CR9"
+kx   = "CR10"
+
+[golden]
+reference = "reference.py:reference"
+tolerance = { fp32 = "EXACT" }           # a max of exact copies
+
+[cases.default]                          # nb = nbx + 1 (an all-ring last row), several rows a plane
+c = 3
+h = 11
+w = 30
+generator = "gen.py:signed"
+
+[cases.flush]                            # nb = nbx: no all-ring row
+c = 2
+h = 12
+w = 20
+generator = "gen.py:signed"
+
+[cases.small]                            # one frame row; 1-row and 1-column images
+c = [1, 2]
+h = [1, 2]
+w = [1, 2]
+generator = "gen.py:signed"
+
+[cases.wide]                             # P 127 (the widest window)
+c = 2
+h = 3
+w = 126
+generator = "gen.py:signed"
+
+[cases.resnet]                           # the stem's 64 channels on a small image
+c = 64
+h = 5
+w = 9
+generator = "gen.py:signed"

@@ -1,0 +1,174 @@
+# gemv_act: small-batch linear with an input and an output activation
+# (DP3 / Diffusion Policy: diffusion step encoder, FiLM cond encoders, obs
+# encoder MLPs), FP32.
+# y[b, o] = act_out(bias[o] + SUM_i w[o, i] * act_in(x[b, i])), act in
+# {0 none, 1 relu, 2 mish}. One binary for every shape and activation pair:
+# every count and both activations are CRs (gemv_act.asm).
+[kernel]
+op = "linear_act"
+formats = ["fp32"]                       # ACTIVATE.EXACT mish
+
+[params]
+batch        = { type = "int", min = 1, max = 64 }       # rows of x and y
+in_features  = { type = "int", min = 1, max = 4096 }     # in the lanes of x
+out_features = { type = "int", min = 1, max = 32768 }    # in the lanes of y (12 cond encoders: 28672)
+act_in       = { type = "int", choices = [0, 1, 2], default = 0 }   # 0 none, 1 relu, 2 mish
+act_out      = { type = "int", choices = [0, 1, 2], default = 0 }
+
+[derived]
+ct_in   = "ceil(in_features / 128)"
+ct_out  = "ceil(out_features / 128)"
+ctl     = "ct_in - 1"                                    # last ax tile of a batch row
+lbl     = "in_features - 128 * (ct_in - 1) - 2"          # its lanes - 2 (the last loop's bound)
+ctl_out = "ct_out - 1"
+ylast   = "batch * ct_out - 1"
+xlast   = "batch * ct_in - 1"
+acts    = "halves(act_in, act_out)"
+ds_qf   = "halves(ds(128), case_qf)"                     # LOW: every lane; HIGH: QF (FP32 ignores it)
+
+[inputs.x]
+shape = ["batch", "in_features"]         # row b * ct_in + it, zero past in
+
+[inputs.w]
+shape = ["out_features", "in_features"]  # torch's Linear weight; stored rows (ot, i)
+pack = "gemv_weights"                    # pack.py: lane o % 128 of row ot * in + i
+
+[inputs.b]
+shape = ["out_features"]                 # ceil(out / 128) rows, lane o % 128
+
+[outputs.y]
+shape = ["batch", "out_features"]        # row b * ct_out + ot
+
+[scratch.ax]
+shape = ["batch", "in_features"]         # act_in(x), x's layout
+
+[abi]
+x       = "CR2"
+w       = "CR3"
+b       = "CR4"
+y       = "CR5"
+ax      = "CR6"
+acts    = "CR7"
+ct_in   = "CR8"
+ctl     = "CR9"
+lbl     = "CR10"
+ctl_out = "CR11"
+ylast   = "CR12"
+xlast   = "CR13"
+ds_qf   = "CR15"
+
+# x: read once (the act_in pass). ax: written once, then read once per
+# output tile, a batch row's ct_in rows each time (a step back of ct_in - 1);
+# with batch > 1 the first read restarts below the last write. w: one walk per batch
+# row; its last prefetch reads the spare row past it. b: one walk per batch
+# row plus the restart's row 0; the batch row's last tile end loads the row
+# past it.
+[tables]
+x  = {}
+ax = { repetitions = "min(batch, 2)", jump_back = "ct_in - 1" }
+w  = { repetitions = "batch", overhead_rows = 1 }
+b  = { repetitions = "batch + 1", overhead_rows = 1 }
+y  = {}
+
+[golden]
+reference = "reference.py:reference"
+tolerance = { fp32 = "FP32_LONG" }       # up to 4096 fp32 ACC.ADD terms a lane, then mish
+
+[cases.default]                          # a DP3 FiLM cond encoder: Mish(cond) -> Linear 384 -> 2*512
+batch = 1
+in_features = 384
+out_features = 1024
+act_in = 2
+generator = "gen.py:fan_in"
+
+[cases.cond_encoders]                    # the other two widths (2C = 2048, 4096)
+batch = 1
+in_features = 384
+out_features = [2048, 4096]
+act_in = 2
+generator = "gen.py:fan_in"
+
+[cases.cond_concat]                      # all 12 cond encoders as one call (pack.concat_linears)
+batch = 1
+in_features = 384
+out_features = 28672
+act_in = 2
+generator = "gen.py:fan_in"
+tier = "nightly"
+
+[cases.step_encoder_1]                   # diffusion step encoder: Linear 128 -> 512, Mish
+batch = 1
+in_features = 128
+out_features = 512
+act_out = 2
+generator = "gen.py:fan_in"
+
+[cases.step_encoder_2]                   # then Linear 512 -> 128
+batch = 1
+in_features = 512
+out_features = 128
+generator = "gen.py:fan_in"
+
+[cases.state_mlp_1]                      # obs encoder state_mlp: Linear 24 -> 64, ReLU (batch 2)
+batch = 2
+in_features = 24
+out_features = 64
+act_out = 1
+generator = "gen.py:fan_in"
+
+[cases.state_mlp_2]                      # then Linear 64 -> 64
+batch = 2
+in_features = 64
+out_features = 64
+generator = "gen.py:fan_in"
+
+[cases.final_projection]                 # obs encoder final_projection.0: Linear 256 -> 64 (batch 2)
+batch = 2
+in_features = 256
+out_features = 64
+generator = "gen.py:fan_in"
+
+[cases.acts]                             # every activation pair, a straddled input tile, batch 3
+batch = 3
+in_features = 129
+out_features = 130
+act_in = [0, 1, 2]
+act_out = [0, 1, 2]
+generator = "gen.py:fan_in"
+
+[cases.edges]                            # one lane, a straddled tile, both sides
+batch = [1, 2]
+in_features = [1, 129]
+out_features = [1, 129]
+act_in = 1
+act_out = 2
+generator = "gen.py:fan_in"
+
+[cases.long]                             # a long reduction, a tail of one lane, an odd tile count
+batch = 2
+in_features = 4096
+out_features = 257
+act_in = 2
+act_out = 1
+generator = "gen.py:fan_in"
+
+[cases.concat_small]                     # three linears on one input as one call (pack.concat_linears)
+batch = 1
+in_features = 384
+out_features = 768
+act_in = 2
+generator = "gen.py:concat"
+
+[benchmark]
+per = "batch"
+points = [
+    { batch = 1, in_features = 384, out_features = 1024,  act_in = 2, act_out = 0 },
+    { batch = 1, in_features = 384, out_features = 2048,  act_in = 2, act_out = 0 },
+    { batch = 1, in_features = 384, out_features = 4096,  act_in = 2, act_out = 0 },
+    { batch = 1, in_features = 384, out_features = 28672, act_in = 2, act_out = 0 },
+    { batch = 1, in_features = 128, out_features = 512,   act_in = 0, act_out = 2 },
+    { batch = 1, in_features = 512, out_features = 128,   act_in = 0, act_out = 0 },
+    { batch = 2, in_features = 24,  out_features = 64,    act_in = 0, act_out = 1 },
+    { batch = 2, in_features = 64,  out_features = 64,    act_in = 0, act_out = 0 },
+    { batch = 2, in_features = 256, out_features = 64,    act_in = 0, act_out = 0 },
+]

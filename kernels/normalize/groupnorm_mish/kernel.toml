@@ -1,0 +1,170 @@
+# groupnorm_mish: GroupNorm + Mish (+ optional FiLM), the DP3 / Diffusion
+# Policy Conv1dBlock epilogue, FP32. One binary for every shape and both
+# film values: every count is a CR, film is a run-time branch.
+# Cycles: 24 + 4 C + 3 G + 2 S + 7 tiles + 2 [tiles > 1] + film (2 C + 4
+# tiles), S the group x 128-channel tile segments; T (in the lanes) costs
+# nothing. MULT is busy 97-99% of the words at DP3's shapes. test_cycles.py
+# pins both against the emulator.
+[kernel]
+op = "groupnorm_mish"
+formats = ["fp32"]                       # ACTIVATE.EXACT mish
+tables = "tables.py:tables"              # the XMEM tables: work is read only with film
+
+[params]
+channels = { type = "int", min = 1, max = 4096 }   # C, one XMEM row each
+T        = { type = "int", min = 1, max = 128 }    # time steps, in the lanes
+groups   = { type = "int", min = 1, max = 64 }     # G; channels % groups == 0 (cpg below)
+eps      = { type = "float", default = 9.999999747378752e-06 }   # 1e-5 as FP32 holds it (a CR constant must encode exactly)
+film     = { type = "bool", default = false }      # y = scale * mish(z) + bias
+
+[derived]
+cpg    = "channels / groups"             # channels per group: refused unless whole
+tiles  = "ceil(channels / 128)"          # 128-channel blocks (rows of gamma .. bias)
+dims_c = "halves(channels, cpg)"         # LOW channels, HIGH cpg
+ds_qf  = "halves(ds(128), case_qf)"      # LOW: every lane; HIGH: the case's QF (FP32 ignores it)
+
+[inputs.x]
+shape = ["channels", "T"]                # row c = channel c, lanes past T zero
+range = [-3.0, 3.0]
+
+[inputs.gamma]
+shape = ["channels"]                     # ceil(channels / 128) rows, lane c % 128
+range = [0.5, 1.5]
+
+[inputs.beta]
+shape = ["channels"]
+range = [-0.5, 0.5]
+
+# FiLM's rows are always passed (ignored without film): the program reads
+# their CRs in its film branch, and one binary needs them bound in every case.
+[inputs.scale]
+shape = ["channels"]
+range = [0.5, 1.5]
+
+[inputs.bias]
+shape = ["channels"]
+range = [-0.5, 0.5]
+
+[outputs.y]
+shape = ["channels", "T"]
+
+# Constant and per-group rows; filled with 1/n (n = cpg * T) so row 0 is the
+# 1/n row. The program writes rows 1..5 (ones, gsum, mu, inv, nmi), then the
+# per-channel A (tiles rows) and B (tiles rows); the last row is the last
+# block change's B prefetch.
+[scratch.aux]
+shape = ["7 + 2 * tiles", 128]
+fill = "groups / (channels * T)"
+
+# Segment lane masks (group x 128-channel tile intersections): masks.py.
+[scratch.masks]
+shape = ["groups + tiles", 128]
+bytes = "masks.py:segment_masks"
+
+# film only: mish(z) of the current 128-channel block.
+[scratch.work]
+shape = [128, 128]
+
+[abi]
+x        = "CR2"
+y        = "CR3"
+gamma    = "CR4"
+beta     = "CR5"
+scale    = "CR6"
+bias     = "CR7"
+aux      = "CR8"
+masks    = "CR9"
+work     = "CR10"
+dims_c   = "CR11"
+tiles    = "CR12"
+film     = "CR13"
+eps      = "CR14"
+ds_qf    = "CR15"
+
+[golden]
+reference = "reference.py:reference"
+tolerance = { fp32 = "TRANSCENDENT" }    # mish (libm softplus, tanh) over a rsqrt chain
+
+[cases.default]
+channels = 512
+T = 16
+groups = 8
+film = true
+generator = "gen.py:offset_groups"
+
+[cases.dp3]
+channels = [1024, 2048]
+T = 4
+groups = 8
+film = [false, true]
+generator = "gen.py:offset_groups"
+
+[cases.dp3_t8]
+channels = 1024
+T = 8
+groups = 8
+film = false
+
+[cases.small]
+channels = 26
+T = 16
+groups = 2
+film = [false, true]
+
+[cases.one_step]
+channels = 64
+T = 1
+groups = 8
+film = [false, true]
+
+[cases.edges]
+channels = [1, 129, 200]
+T = [128, 7]
+groups = 1
+film = true
+
+[cases.odd_groups]
+channels = 200
+T = 5
+groups = 8                               # cpg = 25: groups straddle the 128-channel blocks
+film = true
+generator = "gen.py:offset_groups"
+
+[cases.constant]
+channels = 32
+T = 16
+groups = 4
+film = false
+generator = "gen.py:constant_groups"     # var = 0: rsqrt(eps), z = beta
+
+[benchmark]
+per = "channels"
+points = [
+    { channels = 512,  T = 16, groups = 8, film = false },
+    { channels = 512,  T = 16, groups = 8, film = true },
+    { channels = 1024, T = 8,  groups = 8, film = false },
+    { channels = 1024, T = 8,  groups = 8, film = true },
+    { channels = 2048, T = 4,  groups = 8, film = false },
+    { channels = 2048, T = 4,  groups = 8, film = true },
+    { channels = 4096, T = 4,  groups = 8, film = false },
+]
+
+[cases.block_tails]
+channels = [2, 3, 130, 131, 257]         # last block of 2, 3 or 1 rows
+T = 3
+groups = 1
+film = [false, true]
+
+[cases.many_groups]
+channels = 128
+T = 16
+groups = [64, 32]                        # cpg = 2, 4: the most groups (lanes g, 64 + g)
+film = true
+generator = "gen.py:offset_groups"
+
+[cases.widest]
+channels = 4096
+T = 4
+groups = 8
+film = [false, true]
+generator = "gen.py:offset_groups"

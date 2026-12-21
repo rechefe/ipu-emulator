@@ -1,0 +1,184 @@
+# layernorm_rows: LayerNorm over the FEATURES, which ride the lanes, one
+# sample per row group (token-major), FP32, an activation in the store.
+# y[b, f] = act((x[b, f] - mu_b) * rsqrt(var_b + eps) * gamma[f] + beta[f]),
+# mu_b / var_b the mean and biased variance of sample b's features (two
+# passes). DP3 obs_encoder final_projection on kernels/linear/gemv_act's y,
+# SigLIP-style LN-768 over tokens; TD-MPC2 (LN -> Mish), HPT (LN -> SiLU).
+# One binary for every shape and act: every count is a CR, act a run-time
+# branch (layernorm_rows.asm).
+# Cycles: batch (7 T + 3) + T + 8 - [T = 1], T = ceil(features / 128), for
+# every act; test_layernorm_rows.py pins it against the emulator.
+[kernel]
+op = "layernorm_rows"                    # x [batch, features]; layernorm takes [channels, tokens]
+formats = ["fp32"]                       # D and G go through memory: FP32 rows; ACTIVATE.EXACT mish / silu
+
+[params]
+batch    = { type = "int", min = 1 }                 # samples (tokens), one row group each
+features = { type = "int", min = 1, max = 32768 }    # the normalized axis, in the lanes; every
+                                                     # count is a whole CR (tiles <= 256), only the
+                                                     # tail DS rides a half: no packing bound below 32768
+eps      = { type = "float", min = 0.0, default = 1e-5 }
+act      = { type = "int", choices = [0, 1, 2, 3, 4], default = 0 }   # 0 none, 1 relu, 2 mish, 3 silu, 4 gelu (exact erf; groupnorm_mish_tm's)
+
+[derived]
+tiles     = "ceil(features / 128)"
+tm1       = "tiles - 1"
+tm2       = "tiles - 2"                  # the tile loops' bound (body x (tiles - 1) + last)
+bm1       = "batch - 1"
+tail_act  = "halves(ds(features - 128 * (tiles - 1)), act)"    # LOW: the last tile's lanes; HIGH: act
+ds_qf     = "halves(ds(128), case_qf)"   # LOW: every lane; HIGH: QF (FP32 ignores it)
+
+[inputs.x]
+shape = ["batch", "features"]            # row b * tiles + j, zero past features (gemv_act's y)
+
+[inputs.gamma]
+shape = ["features"]                     # tiles rows, lane f % 128
+range = [0.5, 1.5]
+
+[inputs.beta]
+shape = ["features"]
+range = [-0.5, 0.5]
+
+[outputs.y]
+shape = ["batch", "features"]            # also G = D * gs between DG(b) and Y(b)
+
+[scratch.aux]
+shape = [2, 128]                         # 1/F, sqrt(F) (setup); then the mu row, inv'
+fill = "1 / features"
+
+[scratch.epsf]
+shape = [1, 128]
+fill = "eps * features"                  # the variance AGG's seed: S' = F * (var + eps)
+
+[scratch.drows]
+shape = ["tiles", 128]                   # D = x - mu of the sample in flight
+
+[scratch.gsr]
+shape = ["tiles", 128]                   # gs = gamma * sqrt(F), built once
+
+[abi]
+x         = "CR2"
+y         = "CR3"
+gamma     = "CR4"
+beta      = "CR5"
+aux       = "CR6"
+epsf      = "CR7"
+drows     = "CR8"
+gsr       = "CR9"
+tiles     = "CR10"
+tm1       = "CR11"
+tm2       = "CR12"
+bm1       = "CR13"
+tail_act  = "CR14"
+ds_qf     = "CR15"
+
+# x and y are streamed sample by sample, each sample's T rows read again
+# right after (M then DG; G stored, then read by V's last word and by Y,
+# then y written over it): a reach back of tiles - 1 rows, one traversal.
+# beta is walked once per sample (a single row when tiles = 1); drows twice
+# per sample (DG writes and reads it, V reads it again); aux's two rows
+# alternate (mu row, inv' row). gsr is written once, then read per sample
+# with its last two tiles swapped.
+[tables]
+x     = { jump_back = "tiles - 1" }
+gamma = {}
+beta  = { repetitions = "1 + (batch - 1) * min(tiles - 1, 1)" }
+y     = { jump_back = "tiles - 1" }
+aux   = { jump_back = 1 }
+epsf  = {}
+drows = { repetitions = "2 * batch" }
+gsr   = { jump_back = "tiles - 1" }
+
+[golden]
+reference = "reference.py:reference"
+tolerance = { fp32 = "FP32_LONG" }       # up to 32768-term fp32 sums, rsqrt; FP32_ORDER misses by ~1 ulp of O(3) terms at LN-768
+
+[cases.default]                          # DP3 obs_encoder final_projection: LayerNorm(64), batch 2
+batch = 2
+features = 64
+generator = "gen.py:offset"
+
+[cases.siglip]                           # LN-768, token-major (SigLIP's width)
+batch = 32
+features = 768
+generator = "gen.py:offset"
+
+[cases.siglip_1024]                      # the whole 1024-token sequence
+batch = 1024
+features = 768
+generator = "gen.py:offset"
+tier = "nightly"
+
+[cases.widths]                           # one lane, one whole tile, a one-lane tail, 3 tiles
+batch = [1, 3]
+features = [1, 128, 129, 300]
+generator = "gen.py:offset"
+
+[cases.tiles]                            # 2 tiles (no middle triple), many tiles
+batch = 5
+features = [256, 4096]
+generator = "gen.py:offset"
+
+[cases.wide]                             # GR00T N1.5 connector LN(4608), 36 tiles
+batch = 2
+features = 4608
+generator = "gen.py:offset"
+
+[cases.widest]                           # OpenVLA-OFT action head LN(28672), 224 tiles
+batch = 1
+features = 28672
+generator = "gen.py:offset"
+
+[cases.relu]                             # the relu copy of the V-M-Y block
+batch = [1, 4]
+features = [64, 129, 768]
+act = 1
+generator = "gen.py:offset"
+
+[cases.acts]                             # mish / silu / gelu copies: T = 1 (dg1 dispatch), 2, 3 tiles
+batch = 3
+features = [64, 256, 300]
+act = [2, 3, 4]
+generator = "gen.py:offset"
+
+[cases.tdmpc2]                           # TD-MPC2 Linear -> LN(512) -> Mish, 512 tokens scaled to 8
+batch = 8
+features = 512
+act = 2
+generator = "gen.py:offset"
+
+[cases.tdmpc2_512]                       # the whole 512 x 512
+batch = 512
+features = 512
+act = 2
+generator = "gen.py:offset"
+tier = "nightly"
+
+[cases.hpt]                              # HPT policy head LN -> SiLU (width 256)
+batch = 4
+features = 256
+act = 3
+generator = "gen.py:offset"
+
+[cases.constant]                         # var = 0: rsqrt(eps), y = beta
+batch = 3
+features = [64, 256, 300, 768]
+generator = "gen.py:constant"
+
+[cases.large_eps]                        # eps comparable to the variance
+batch = 4
+features = 200
+eps = 0.5
+
+[benchmark]
+per = "batch"
+points = [
+    { batch = 2,    features = 64 },
+    { batch = 1024, features = 768 },
+    { batch = 64,   features = 768 },
+    { batch = 64,   features = 128 },
+    { batch = 64,   features = 300 },
+    { batch = 16,   features = 4096 },
+    { batch = 2,    features = 4608 },
+    { batch = 1,    features = 28672 },
+]

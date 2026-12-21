@@ -1,0 +1,119 @@
+# rmsnorm: Llama-style RMSNorm over the channel axis, FP32 (physical-AI wave 1, K1).
+# y[c, t] = weight[c] * x[c, t] * rsqrt(mean_c x[c, t]^2 + eps). One binary for
+# every shape: channels, tiles and the block bound are CRs (rmsnorm.asm).
+# Cycles: 4 + tiles * (3 channels + 7 + 2 (B - 1) + [B > 1]), tiles =
+# ceil(tokens / 128), B = ceil(channels / 128); MULT is busy 99.1-99.4% of
+# the words at the default, expert and openvla shapes. test_rmsnorm.py pins
+# both against the emulator.
+[kernel]
+op = "rmsnorm"
+formats = ["fp32"]                       # ACTIVATE.EXACT (rsqrt, identity stores)
+
+[params]
+channels = { type = "int", min = 1, max = 4096 }   # the reduction axis, one row each
+tokens   = { type = "int", min = 1 }               # lanes, 128 a tile
+eps      = { type = "float", min = 0.0, default = 1e-5 }
+
+[derived]
+tiles = "ceil(tokens / 128)"
+lanes = "128"
+bend0 = "min(channels, 128)"             # end of the first 128-channel block
+qf    = "case_qf"                        # the case's QF half (0: FP32 ignores it)
+
+[inputs.x]
+shape = ["channels", "tokens"]           # row (c, t) at c * tiles + t, zero past tokens
+
+[inputs.weight]
+shape = ["channels"]                     # ceil(channels / 128) rows, zero past channels
+range = [0.5, 1.5]
+
+[outputs.y]
+shape = ["channels", "tokens"]
+
+[scratch.inv_c]
+shape = [1, 128]
+fill = "1 / channels"
+
+[scratch.eps_c]
+shape = [1, 128]
+fill = "eps * channels"
+
+[scratch.stat]
+shape = [1, 128]                         # running sum, then rsqrt(mean square + eps)
+
+[scratch.tmp]
+shape = [1, 128]                         # x[c] * w[c], one row in flight
+
+[abi]
+x        = "CR2"
+weight   = "CR3"
+y        = "CR4"
+stat     = "CR5"
+tmp      = "CR6"
+inv_c    = "CR7"
+eps_c    = "CR8"
+tiles    = "CR9"
+channels = "CR10"
+lanes    = "CR11"
+bend0    = "CR12"
+qf       = "CR14"
+
+# Per token tile x is walked twice (sum of squares, then the product), each
+# walk prefetching one row (channel = channels) past it: up to tiles rows past
+# the region. weight is walked once per tile, y written once per tile (with
+# one channel the tiles' single rows 0, 1, .. run forward: one repetition).
+[tables]
+x      = { repetitions = "2 * ceil(tokens / 128)", overhead_rows = "ceil(tokens / 128)" }
+weight = { repetitions = "ceil(tokens / 128)" }
+y      = { repetitions = "1 + min(channels - 1, 1) * (ceil(tokens / 128) - 1)" }
+stat   = {}
+tmp    = {}
+inv_c  = {}
+eps_c  = {}
+
+[golden]
+reference = "reference.py:reference"
+tolerance = { fp32 = "FP32_LONG" }       # a 4096-term fp32 sum and rsqrt
+
+[cases.default]                          # SmolVLA VLM width x prefix tokens
+channels = 960
+tokens = 241
+
+[cases.expert]                           # SmolVLA action expert
+channels = 720
+tokens = 50
+
+[cases.one_channel]
+channels = 1
+tokens = 129
+
+[cases.block_straddle]
+channels = 129
+tokens = 241
+
+[cases.tokens]
+channels = 200
+tokens = [1, 128, 129]
+
+[cases.openvla]
+channels = 4096
+tokens = 8
+
+[cases.no_eps]                           # eps = 0: the guarded rsqrt keeps padding at 0
+channels = 256
+tokens = 100
+eps = 0.0
+
+[cases.large_eps]                        # eps comparable to the mean square
+channels = 96
+tokens = 130
+eps = 0.25
+
+[benchmark]
+per = "channels"
+points = [
+    { channels = 960, tokens = 241 },
+    { channels = 720, tokens = 50 },
+    { channels = 4096, tokens = 8 },
+    { channels = 960, tokens = 128 },
+]

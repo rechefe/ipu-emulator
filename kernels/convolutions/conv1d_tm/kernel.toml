@@ -1,0 +1,187 @@
+# conv1d_tm: time-major Conv1d (DP3 / Diffusion Policy temporal UNet), FP32.
+# y[t, o] = b[o] + SUM_{i, kk} w[o, i, kk] * x[t*stride + kk - pad, i], zero
+# padding. One binary for every shape: every count is a CR (conv1d_tm.asm).
+[kernel]
+op = "conv1d"
+formats = ["fp32"]
+tables = "tables.py:tables"              # the clipped tap ranges decide the walks
+
+[params]
+cin    = { type = "int", min = 1, max = 4096 }   # input channels, in the lanes of x
+cout   = { type = "int", min = 1, max = 4096 }   # output channels, in the lanes of y
+t_in   = { type = "int", min = 1, max = 512 }    # input time steps, one row (tile) each
+k      = { type = "int", min = 1, max = 7 }      # taps (any size, odd or even)
+stride = { type = "int", min = 1, max = 4, default = 1 }
+pad    = { type = "int", min = 0, max = 6, default = 0 }    # pad < k (pad_ok)
+
+[derived]
+t_out   = "(t_in + 2 * pad - k) // stride + 1"
+ct_in   = "ceil(cin / 128)"
+ct_out  = "ceil(cout / 128)"
+pad_ok  = "1 / (1 + max(0, pad - k + 1))"            # refused (not whole) unless pad < k
+ctl     = "ct_in - 1"                                # last x tile of a tap
+lbl     = "cin - 128 * (ct_in - 1) - 2"              # its lanes - 2 (the inner loop's bound)
+steps   = "halves(stride * ct_in, stride * cin)"     # per output step: x rows, weight rows
+xlim    = "halves(k * ct_in - 1, t_in * ct_in - 1)"  # a step's x span - 1, the last x row
+start   = "halves((65536 - pad * ct_in) % 65536, pad * cin)"   # tlo = -pad: xb, wn
+wblock  = "k * cin"                                  # weight rows per output tile
+ctl_out = "ct_out - 1"
+ylast   = "t_out * ct_out - 1"
+ds_qf   = "halves(ds(128), case_qf)"                 # LOW: every lane; HIGH: QF (FP32 ignores it)
+
+[inputs.x]
+shape = ["t_in", "cin"]                  # row t * ct_in + it, zero past cin
+
+[inputs.w]
+shape = ["cout", "cin", "k"]             # torch's Conv1d weight; stored rows (ot, kk, i)
+pack = "conv1d_tm_weights"               # pack.py: lane o % 128 of row (ot*k + kk)*cin + i
+
+[inputs.b]
+shape = ["cout"]                         # ceil(cout / 128) rows, lane o % 128
+
+[outputs.y]
+shape = ["t_out", "cout"]                # row t * ct_out + ot
+
+[abi]
+x       = "CR2"
+w       = "CR3"
+b       = "CR4"
+y       = "CR5"
+ctl     = "CR6"
+lbl     = "CR7"
+steps   = "CR8"
+xlim    = "CR9"
+start   = "CR10"
+wblock  = "CR11"
+ctl_out = "CR12"
+ylast   = "CR13"
+ds_qf   = "CR15"
+
+[golden]
+reference = "reference.py:reference"
+tolerance = { fp32 = "FP32_LONG" }       # up to k * cin = 10240 fp32 ACC.ADD terms a lane
+
+[cases.default]                          # DP3 Conv1dBlock, 512 channels at T = 16
+cin = 512
+cout = 512
+t_in = 16
+k = 5
+pad = 2
+generator = "gen.py:fan_in"
+
+[cases.dp3_first]                        # the UNet's first block: action dim 26 -> 512
+cin = 26
+cout = 512
+t_in = 16
+k = 5
+pad = 2
+generator = "gen.py:fan_in"
+
+[cases.dp3_up_channels]                  # 512 -> 1024 at T = 8
+cin = 512
+cout = 1024
+t_in = 8
+k = 5
+pad = 2
+generator = "gen.py:fan_in"
+
+[cases.dp3_1024]
+cin = 1024
+cout = 1024
+t_in = 8
+k = 5
+pad = 2
+generator = "gen.py:fan_in"
+tier = "nightly"
+
+[cases.dp3_2048]                         # the mid blocks
+cin = 2048
+cout = 2048
+t_in = 4
+k = 5
+pad = 2
+generator = "gen.py:fan_in"
+tier = "nightly"
+
+[cases.downsample]                       # Downsample1d: k 3, stride 2, pad 1, T 16 -> 8
+cin = 512
+cout = 512
+t_in = 16
+k = 3
+stride = 2
+pad = 1
+generator = "gen.py:fan_in"
+
+[cases.residual_1x1]                     # the ResBlock's 1x1 residual conv
+cin = 512
+cout = 1024
+t_in = 8
+k = 1
+generator = "gen.py:fan_in"
+
+[cases.final_1x1]                        # the final conv: 512 -> action dim 26
+cin = 512
+cout = 26
+t_in = 16
+k = 1
+generator = "gen.py:fan_in"
+
+[cases.channels]                         # one lane, a straddled tile, both sides
+cin = [1, 129]
+cout = [1, 129]
+t_in = 6
+k = 5
+pad = 2
+generator = "gen.py:fan_in"
+
+[cases.one_step]                         # T = 1: only the centre tap is in range
+cin = 200
+cout = 130
+t_in = 1
+k = 5
+pad = 2
+generator = "gen.py:fan_in"
+
+[cases.strides]                          # odd T, stride 2 and 3, no pad and full pad
+cin = 130
+cout = 40
+t_in = [7, 9]
+k = 3
+stride = [2, 3]
+pad = [0, 2]
+generator = "gen.py:fan_in"
+
+[cases.even_taps]                        # an even k, asymmetric clipping
+cin = 64
+cout = 256
+t_in = 5
+k = [2, 4]
+pad = 1
+generator = "gen.py:fan_in"
+
+[cases.wide_taps]                        # k > T: steps clipped at both ends
+cin = 257
+cout = 64
+t_in = 3
+k = 7
+pad = [3, 6]
+generator = "gen.py:fan_in"
+
+[cases.single]                           # everything 1
+cin = 1
+cout = 1
+t_in = 1
+k = 1
+generator = "gen.py:fan_in"
+
+[benchmark]
+per = "t_in"
+points = [
+    { cin = 512,  cout = 512,  t_in = 16, k = 5, pad = 2 },
+    { cin = 26,   cout = 512,  t_in = 16, k = 5, pad = 2 },
+    { cin = 512,  cout = 1024, t_in = 8,  k = 5, pad = 2 },
+    { cin = 1024, cout = 1024, t_in = 8,  k = 5, pad = 2 },
+    { cin = 2048, cout = 2048, t_in = 4,  k = 5, pad = 2 },
+    { cin = 512,  cout = 512,  t_in = 16, k = 3, stride = 2, pad = 1 },
+    { cin = 512,  cout = 26,   t_in = 16, k = 1, pad = 0 },
+]

@@ -1,0 +1,106 @@
+# maxpool2d_tm: torch MaxPool2d(3, stride 2, padding 1) on a pixel-major image
+# (one pixel a row, channels in the lanes: gemm_tm's stem output), FP32. The
+# ResNet stem pool. channels <= 64 writes P64 (two output pixels a row, the
+# layout conv2d_tm_c64 reads), 64 < channels <= 128 one pixel a row. The
+# repack rides the pool: the upper pixel's taps are read through an R_CYCLIC
+# window 64 elements early. x_p64 = 1 reads x as P64 (conv2d_tm_c3's stem
+# output) at the same cycles. One binary for every shape (maxpool2d_tm.asm).
+[kernel]
+op = "maxpool2d_tm"
+formats = ["fp32"]
+tables = "tables.py:tables"              # three image rows walked per group
+
+[params]
+channels = { type = "int", min = 1, max = 128 }
+h_in     = { type = "int", min = 1, max = 1024 }
+w_in     = { type = "int", min = 1, max = 1024 }
+x_p64    = { type = "int", choices = [0, 1], default = 0 }  # 1: x is P64 (channels <= 64, w_in >= 2)
+
+[derived]
+g      = "2 - min(1, max(0, channels - 64))"         # output pixels a row
+h_out  = "(h_in - 1) // 2 + 1"
+w_out  = "(w_in - 1) // 2 + 1"
+groups = "(w_out + g - 1) // g"                      # output rows an image row
+cl     = "groups - 1"                                # the last group
+p64_ok = "1 / (1 + x_p64 * (max(0, channels - 64) + max(0, 2 - w_in)))"   # refused unless P64 fits
+fits   = "1 / (1 + max(0, h_in * w_in - 1048576))"  # refused (not whole) past 2^20 rows of x
+pitch  = "w_in - x_p64 * (w_in // 2)"                # x rows an image row: w_in, or ceil(w_in / 2) (P64)
+rc0    = "min(1, h_in - 1) * pitch"                  # the first output row's last image row
+w2x    = "2 * pitch"                                 # image rows an output row steps
+rbl    = "2 * (h_out - 1) * pitch"                   # the last output row's centre row
+hw     = "h_in * pitch"                              # the bottom clip: last row = h_in
+lims   = "halves(cl, groups)"                        # LOW: last group; HIGH: groups
+# Tap columns (one pixel a row), or with x_p64 the P64 rows of the same taps,
+# each kept in its half (a, m, e upper; b, d lower): a clipped tap becomes
+# an in-range one of the same half, the pad pixel's any in-range row.
+cols0  = "halves((1 - x_p64) * min(1, w_in - 1), (1 - x_p64) * min(2, w_in - 1) + x_p64 * min(1, pitch - 1))"
+colsm  = "halves((1 - x_p64) * min(3, w_in - 1) + x_p64 * min(1, w_in // 4), (1 - x_p64) * min(2 * g * cl + 1, w_in - 1) + x_p64 * (2 * cl - min(1, max(0, 4 * cl + 2 - w_in))))"
+colsl  = "halves((1 - x_p64) * min(4 * cl + 2, w_in - 1) + x_p64 * min(2 * cl + 1, pitch - 1), (1 - x_p64) * min(4 * cl + 3, w_in - 1) + x_p64 * (2 * cl + min(1, max(0, w_in - 4 * cl - 3))))"
+mode   = "g - 1"                                     # 1: P64 body
+ds_qf  = "halves(ds(128, 1, 1, 2), case_qf)"         # every lane, masked lanes -inf; QF
+p64    = "halves(x_p64, 64)"                         # LOW: the P64 body; HIGH: the upper half's window
+
+[inputs.x]
+shape = ["h_in", "w_in", "channels"]     # row h * w_in + w, lanes 0.., zero past channels; P64 (x_p64)
+pack = "pixels_in"
+
+[outputs.y]
+shape = ["h_out", "w_out", "channels"]   # P64 (channels <= 64) or one pixel a row
+pack = "pixels64"
+
+[scratch.lanes]                          # the R_MASK image: every lane / lanes 0..63 / 64..127
+shape = [1, 128]
+bytes = "gen.py:lane_masks"
+
+[abi]
+x     = "CR2"
+y     = "CR3"
+lanes = "CR4"
+rc0   = "CR5"
+w2x   = "CR6"
+rbl   = "CR7"
+hw    = "CR8"
+lims  = "CR9"
+cols0 = "CR10"
+colsm = "CR11"
+colsl = "CR12"
+mode  = "CR13"
+p64   = "CR14"
+ds_qf = "CR15"
+
+[golden]
+reference = "reference.py:reference"
+tolerance = { fp32 = "EXACT" }           # a max of exact copies
+
+[cases.default]                          # P64: odd height (bottom clip), odd output width (pad pixel)
+channels = 64
+h_in = 7
+w_in = 9
+
+[cases.widths]                           # every w_in mod 4 of the last group's clip, tiny images
+channels = 20
+h_in = [1, 2]
+w_in = [1, 2, 3, 4, 6, 7, 8]
+
+[cases.resnet]                           # even sides, the stem's 64 channels
+channels = 64
+h_in = 8
+w_in = 8
+
+[cases.wide]                             # one pixel a row (64 < channels <= 128)
+channels = [100, 128]
+h_in = 5
+w_in = [1, 6, 7]
+
+[cases.p64]                              # x P64 (conv2d_tm_c3's stem output): every w_in mod 4, odd h_in
+channels = [64, 20]
+h_in = 5
+w_in = [2, 3, 4, 5, 6, 7, 9]
+x_p64 = 1
+
+[benchmark]
+per = "h_in"
+points = [
+    { channels = 64, h_in = 38, w_in = 38 },
+    { channels = 64, h_in = 42, w_in = 42 },
+]

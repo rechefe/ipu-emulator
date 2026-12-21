@@ -1,0 +1,65 @@
+# attn_scores_dot: single-head attention scores for a WIDE head (head_dim
+# 512: Cosmos tokenizer's mid-block spatial attention), token-major Q and K,
+# FP32: s[i, keys] = q[i] . k[keys], keys in the lanes, in the dot
+# orientation: the query's 4 row tiles resident in R_CYCLIC, per key 4
+# MULT.RC.VV of the key's K tiles (streamed through R0 / R1) AGG.SUM'd into
+# the key's lane. The 4 partial dot products of a key land in one lane for
+# free, so no head split (4 x 128 + a partial-score add pass). Output in
+# attn_softmax_tm's rows (heads 1). One binary for every shape.
+[kernel]
+op = "attn_scores_dot"
+formats = ["fp32"]                       # ACTIVATE.EXACT identity stores
+tables = "tables.py:tables"
+
+[params]
+head_dim = { type = "int", choices = [512], default = 512 }   # 4 Q tiles = R_CYCLIC; 256: attn_scores_hd (same MACs)
+lq       = { type = "int", min = 1, max = 4096 }
+lk       = { type = "int", min = 1, max = 8192 }
+
+[derived]
+ktiles = "ceil(lk / 128)"
+np     = "ceil(lq / 2)"
+tl     = "halves(ktiles - 1, ktiles + 1)"
+jb     = "halves(127 - min(1, max(0, 2 - ktiles)) * (127 - (lk - 1) % 128), (lk - 1) % 128)"   # .L the first tile's last lane, .H the last tile's
+tq     = "halves(2 * ktiles, lq)"
+odd    = "lq % 2"
+ds_qf  = "halves(ds(128), case_qf)"
+
+[inputs.q]
+shape = ["lq", 512]                      # token-major, row i * 4 + j (gemm_tm)
+
+[inputs.k]
+shape = ["lk", 512]                      # token-major, row s * 4 + j (gemm_tm, no cm_out)
+
+[outputs.s]
+shape = ["np * ktiles * 2", 128]         # row (p * ktiles + kt) * 2 + m for query 2 p + m (attn_softmax_tm)
+
+[abi]
+q     = "CR2"
+k     = "CR3"
+s     = "CR4"
+tl    = "CR5"
+jb    = "CR6"
+tq    = "CR7"
+odd   = "CR8"
+ds_qf = "CR15"
+
+[golden]
+reference = "reference.py:reference"
+tolerance = { fp32 = "FP32_LONG" }       # a 512-term fp32 dot product (AGG lane order)
+
+[cases.default]                          # odd lq (phantom rows), a partial key tile
+lq = 5
+lk = 200
+generator = "gen.py:qk"
+
+[cases.shapes]                           # one / partial / full / three tiles, one key in the last tile
+lq = [1, 2]
+lk = [1, 37, 128, 257]
+generator = "gen.py:qk"
+
+[benchmark]
+per = "lq"
+points = [
+    { lq = 1024, lk = 1024 },            # Cosmos CV8x8x8 mid-block spatial attention (one frame)
+]

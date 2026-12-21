@@ -48,9 +48,10 @@
     NOTE: Jinja runs before comment stripping, so '#' comments must not
     contain Jinja delimiters -- the preprocessor would try to execute them.
 
-    The register-name block below names every register. The ones the harness
-    sets are kernel.toml's [abi] bindings (cr.<name>, lr.<name>); CR0 and CR1
-    are the hardwired 0 and 1, and the other LRs are the program's own.
+    The register-name block below names every register. The CRs the harness
+    sets are kernel.toml's [abi] bindings (cr.<name>); CR0 and CR1 are the
+    hardwired 0 and 1, and every LR is the program's own: it sets each one
+    before it reads it (a constant that is never written is read from a CR).
 
     Loop bounds (BLT.S reads the pre-ADD cycle-start value; the branch is taken
     while it is below the bound):
@@ -63,10 +64,10 @@
     Register names (Jinja2 preprocessor; pure source-level substitution)
     ---------------------------------------------------------------------------
 -#}
-{% set rc_slot0      = lr.rc_slot0  %}  {# const 0: R_CYCLIC index / mask_shift #}
-{% set key_stride    = lr.pv_stride  %}  {# 2 = P key stride and V channel stride (rows) #}
-{% set out_stride    = lr.out_row_stride  %}  {# 1 = output-row stride (rows) #}
-{% set group_step    = lr.group_query_off  %}  {# 1 = query-group offset within a key (rows) #}
+{% set rc_slot0      = "LR0"  %}  {# const 0: R_CYCLIC index / mask_shift; set below #}
+{% set key_stride    = cr.pv_stride  %}  {# 2 = P key stride and V channel stride (rows) #}
+{% set out_stride    = "CR1"  %}  {# 1 = output-row stride (rows): the hardwired 1 #}
+{% set group_step    = "CR1"  %}  {# 1 = query-group offset within a key (rows): the hardwired 1 #}
 {% set p_ptr         = "LR4"  %}  {# row offset into P (key-major) #}
 {% set key_index     = "LR5"  %}  {# contraction key index s -> selects V[s,t] #}
 {% set head_index    = "LR6"  %}  {# head counter h #}
@@ -102,7 +103,8 @@
     SET     {{ key_last }} {{ KEY_BOUND }};;
     ADD     {{ key_last }} {{ key_last }} {{ ONE }};;
 
-    SET     {{ v_ptr_lo }} {{ ZERO }};;                       # R0 source offset = 2*chan = 0 rows
+    SET     {{ v_ptr_lo }} {{ ZERO }};                        # R0 source offset = 2*chan = 0 rows
+    SET     {{ rc_slot0 }} {{ ZERO }};;                       # R_CYCLIC slot 0
     SET     {{ v_ptr_hi }} {{ V_HI_OFF }};;                   # R1 source offset = 2*chan + 1 = 1 row
     SET     {{ p_head_base }} {{ ZERO }};;                    # P head base = 0
     SET     {{ out_ptr }} {{ ZERO }};;                        # output offset = 0
@@ -122,22 +124,22 @@ t_loop:
 g_loop:
 
     # -- key loop: s = 0..255 over the 128-query group g -----------------------
-    # P[h,g,s] row = PBASE + h*512 + 2s + g.  data ptr p_ptr = start - 2.
-    SET     {{ p_ptr }}  {{ P_BASE }};;                       # PBASE
+    # P[h,g,s] row = PBASE + h*512 + 2s + g.  p_ptr = h*512 + 2s + g - 2 (P read through its own CR, P_BASE).
+    SET     {{ p_ptr }}  {{ ZERO }};;                         # offset 0 in P
     ADD     {{ p_ptr }}  {{ p_ptr }}  {{ p_head_base }};;     # + h*512
     ADD     {{ p_ptr }}  {{ p_ptr }}  {{ p_group_off }};;     # + g  -> P[h,g,s=0]
     SUB     {{ p_ptr }}  {{ p_ptr }}  {{ key_stride }};;      # - 2 startup (ADD +2 -> live s=0)
     SET     {{ key_index }}  {{ KEY_START }};;                # key index startup = -1 (ADD +1 -> s=0)
 
     # Prime s=0's P row (the MULT below consumes it from the cycle-start value).
-    LD.MULT.CYCLIC {{ p_ptr }} {{ ZERO }} {{ rc_slot0 }};
+    LD.MULT.CYCLIC {{ p_ptr }} {{ P_BASE }} {{ rc_slot0 }};
     ADD {{ p_ptr }} {{ p_ptr }} {{ key_stride }};
     ADD {{ key_index }} {{ key_index }} {{ ONE }};;
 
     # Peeled first key (s=0): ACC.ADD.FIRST seeds R_ACC.
     MULT.RC.VE {{ rc_slot0 }} {{ key_index }} 0 {{ rc_slot0 }} {{ DSTRUCT }} {{ cr.qf }}.L;
     ACC.ADD.FIRST;
-    LD.MULT.CYCLIC {{ p_ptr }} {{ ZERO }} {{ rc_slot0 }};
+    LD.MULT.CYCLIC {{ p_ptr }} {{ P_BASE }} {{ rc_slot0 }};
     ADD {{ p_ptr }} {{ p_ptr }} {{ key_stride }};
     BLT.S {{ key_index }} {{ key_last }} s_loop_pre;;
     B s_done;;
@@ -146,7 +148,7 @@ s_loop_pre:
 s_loop:
     MULT.RC.VE {{ rc_slot0 }} {{ key_index }} 0 {{ rc_slot0 }} {{ DSTRUCT }} {{ cr.qf }}.L;
     ACC.ADD;
-    LD.MULT.CYCLIC {{ p_ptr }} {{ ZERO }} {{ rc_slot0 }};
+    LD.MULT.CYCLIC {{ p_ptr }} {{ P_BASE }} {{ rc_slot0 }};
     ADD {{ p_ptr }} {{ p_ptr }} {{ key_stride }};
     BLT.S {{ key_index }} {{ key_last }} s_loop_pre;;
 s_done:

@@ -66,11 +66,13 @@ def has_case(kernel: str, case_name: str, fmt: str | None = None) -> bool:
     )
 
 
-def default_programs() -> list[tuple[str, str, int]]:
+def default_programs(limit: int | None = None) -> list[tuple[str, str, int]]:
     """Each kernel's default program, rendered: ``(name, text, words)``.
 
     The program ``:assemble_<name>`` writes (its first format), for every
-    kernel and template of the tree, sorted by name.
+    kernel and template of the tree, sorted by name. ``limit`` renders only
+    the first ``limit`` (rendering assembles, so the tiny budget's cost does
+    not grow with the tree).
     """
     import warnings
 
@@ -84,7 +86,7 @@ def default_programs() -> list[tuple[str, str, int]]:
     found = []
     with warnings.catch_warnings():
         warnings.filterwarnings("ignore", message=".*-only .* slot")
-        for manifest in manifests:
+        for manifest in manifests[:limit]:
             program = next(iter(programs_of(manifest).values()))
             found.append((manifest.name, program.rendered, len(program.words)))
     return found

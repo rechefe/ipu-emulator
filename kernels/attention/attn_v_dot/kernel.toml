@@ -1,0 +1,85 @@
+# attn_v_dot: single-head attention output for a WIDE head (head_dim 256 /
+# 384 / 512: Cosmos tokenizer's mid-block spatial attention, one head of
+# 512), FP32: o[i, c] = rv[i] SUM_s e[i, s] v[s, c], e and rv from
+# attn_softmax_tm (heads 1), V and O token-major (gemm_tm, no V^T): per
+# (query, O tile, key) one MULT.RC.VE of the key's V tile by e[i, s]. No head
+# split, so the same e serves every 128 channels. One binary for every shape.
+[kernel]
+op = "attn_v_dot"
+formats = ["fp32"]                       # ACTIVATE.EXACT identity stores
+tables = "tables.py:tables"
+
+[params]
+head_dim = { type = "int", choices = [256, 384, 512], default = 512 }
+lq       = { type = "int", min = 1, max = 4096 }
+lk       = { type = "int", min = 1, max = 8192 }
+
+[derived]
+ct     = "head_dim / 128"
+ktiles = "ceil(lk / 128)"
+np     = "ceil(lq / 2)"
+nbh    = "ceil(np / 64)"                  # rv rows (= ceil(lq / 128))
+tl     = "halves(ktiles - 1, ktiles + 1)"
+jb     = "halves((126 - min(1, max(0, 2 - ktiles)) * (127 - (lk - 1) % 128) + 65536) % 65536, ((lk - 1) % 128 + 65535) % 65536)"   # a half reads sign-extended: -1 = 65535
+ctt    = "halves(ct, 2 * ktiles)"
+spl    = "halves(lq * ct - 1, ct - 1)"
+nb     = "halves((nbh + 65534) % 65536, nbh)"
+qb     = "halves(127 - min(1, max(0, 2 - nbh)) * (127 - (lq - 1) % 128), (lq - 1) % 128)"
+ds_qf  = "halves(ds(128), case_qf)"
+
+[inputs.e]
+shape = ["np * ktiles * 2", 128]         # attn_softmax_tm's numerators (heads 1), pair-interleaved
+
+[inputs.rv]
+shape = ["nbh", 128]                     # row i // 128, lane i % 128: 1 / SUM e
+
+[inputs.v]
+shape = ["lk", "head_dim"]               # token-major, row s ct + j
+
+[outputs.o]
+shape = ["lq", "head_dim"]               # token-major, row i ct + j
+
+[scratch.st]                             # SUM_s e v before the rv scale, o's rows
+shape = ["lq * ct", 128]
+
+[abi]
+e     = "CR2"
+v     = "CR3"
+o     = "CR4"
+st    = "CR5"
+rv    = "CR6"
+tl    = "CR7"
+jb    = "CR8"
+ctt   = "CR9"
+spl   = "CR10"
+nb    = "CR11"
+qb    = "CR12"
+ds_qf = "CR15"
+
+[golden]
+reference = "reference.py:reference"
+tolerance = { fp32 = "FP32_LONG" }       # an lk-term fp32 sum, then * rv
+
+[cases.default]                          # odd lq, a partial key tile
+head_dim = 512
+lq = 5
+lk = 200
+generator = "gen.py:pv"
+
+[cases.shapes]                           # every head_dim; one key, full and partial tiles
+head_dim = [256, 384, 512]
+lq = [1, 2]
+lk = [1, 128, 257]
+generator = "gen.py:pv"
+
+[cases.many_queries]                     # 130 queries: two rv rows
+head_dim = 256
+lq = 130
+lk = 3
+generator = "gen.py:pv"
+
+[benchmark]
+per = "lq"
+points = [
+    { head_dim = 512, lq = 1024, lk = 1024 },   # Cosmos CV8x8x8 mid-block spatial attention (one frame)
+]

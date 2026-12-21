@@ -19,7 +19,7 @@ def measure(limit: int | None = None) -> dict:
     from ipu_as.lark_tree import assemble
     from ipu_bench.kernel_runs import default_programs
 
-    texts = [text for _, text, _ in default_programs()[:limit]]
+    texts = [text for _, text, _ in default_programs(limit)]
     if not texts:
         raise RuntimeError("no kernel programs found (is the kernel tree in the runfiles?)")
     with warnings.catch_warnings():

@@ -1,0 +1,99 @@
+# maxpool2d_tm_ct: max pooling on a pixel-major image of any channel count,
+# FP32. k = 3: torch MaxPool2d(3, stride 2, padding 1); k = 2: MaxPool2d(2,
+# stride 2) (DreamerV3's encoder pool). ct = ceil(channels / 128) rows a
+# pixel (conv2d_tm's layout for C > 128). maxpool2d_tm's sibling: that one
+# keeps P64 in/out for C <= 64 at its own cycles (every CR used there, and a
+# tile loop would cost words on its one-pixel-a-row path). One binary for
+# every shape (maxpool2d_tm_ct.asm).
+[kernel]
+op = "maxpool2d_tm_ct"
+formats = ["fp32"]
+tables = "tables.py:tables"              # each tile walks the output row's image rows
+
+[params]
+channels = { type = "int", min = 1, max = 2048 }
+h_in     = { type = "int", min = 1, max = 1024 }
+w_in     = { type = "int", min = 1, max = 1024 }
+k        = { type = "int", choices = [2, 3], default = 3 }   # 3: 3x3 s2 p1; 2: 2x2 s2 p0
+
+[derived]
+ct     = "ceil(channels / 128)"
+k3     = "k - 2"
+h_out  = "k3 * ((h_in - 1) // 2 + 1) + (1 - k3) * (h_in // 2)"
+w_out  = "k3 * ((w_in - 1) // 2 + 1) + (1 - k3) * (w_in // 2)"
+k2_ok  = "1 / (1 + (1 - k3) * (max(0, 2 - h_in) + max(0, 2 - w_in)))"   # refused: k = 2 needs both sides >= 2
+fits   = "1 / (1 + max(0, h_in * w_in * ct - 1048576))"               # refused past 2^20 rows of x
+pitch  = "w_in * ct"                                 # x rows an image row
+cl     = "w_out - 1"                                 # the last pixel
+rc0    = "k3 * min(1, h_in - 1) * pitch + (1 - k3) * pitch"   # row C: k = 3 the clamped third row; k = 2 the second
+w2x    = "2 * pitch"
+rbl    = "2 * (h_out - 1) * pitch"                   # the last output row's row B (k = 3) / A (k = 2)
+hw     = "h_in * pitch"                              # the bottom clip: row C = h_in
+lims   = "halves(cl, w_out)"
+cols   = "halves(min(1, w_in - 1) * ct, min(2 * cl + 1, w_in - 1) * ct)"   # LOW: first m; HIGH: last m
+cts    = "halves(ct, 2 * ct)"
+qstep  = "cl * ct"                                   # y rows an output row adds past the tile walk
+mode   = "k3"
+ds_qf  = "halves(ds(128, 1, 1, 2), case_qf)"         # every lane, mask -inf; QF
+
+[inputs.x]
+shape = ["h_in", "w_in", "channels"]     # row (h * w_in + w) * ct + t, zero past channels
+
+[outputs.y]
+shape = ["h_out", "w_out", "channels"]   # row (oh * w_out + ow) * ct + t
+
+[scratch.lanes]                          # the R_MASK image: every lane
+shape = [1, 128]
+bytes = "gen.py:lane_masks"
+
+[abi]
+x     = "CR2"
+y     = "CR3"
+lanes = "CR4"
+rc0   = "CR5"
+w2x   = "CR6"
+rbl   = "CR7"
+hw    = "CR8"
+lims  = "CR9"
+cols  = "CR10"
+cts   = "CR11"
+qstep = "CR12"
+mode  = "CR13"
+ds_qf = "CR15"
+
+[golden]
+reference = "reference.py:reference"
+tolerance = { fp32 = "EXACT" }           # a max of exact copies
+
+[cases.default]                          # DreamerV3 192 channels (2 tiles, the last part-filled), 2x2
+channels = 192
+h_in = 6
+w_in = 6
+k = 2
+
+[cases.k2]                               # odd sides drop a row / column (floor)
+channels = [96, 144, 288]
+h_in = [2, 5]
+w_in = [3, 4]
+k = 2
+
+[cases.k3]                               # every clip: tiny images, one tile and part-filled tiles
+channels = [100, 200]
+h_in = [1, 2, 5]
+w_in = [1, 2, 7]
+k = 3
+
+[cases.dreamer]                          # DreamerV3 encoder pools, scaled down (full size: test_dreamer_full_sizes_run_in_the_formula_cycles)
+channels = [96, 144, 192]
+h_in = 8
+w_in = 8
+k = 2
+
+[benchmark]
+per = "h_in"
+points = [
+    { channels = 96, h_in = 64, w_in = 64, k = 2 },
+    { channels = 144, h_in = 32, w_in = 32, k = 2 },
+    { channels = 192, h_in = 16, w_in = 16, k = 2 },
+    { channels = 192, h_in = 8, w_in = 8, k = 2 },
+]

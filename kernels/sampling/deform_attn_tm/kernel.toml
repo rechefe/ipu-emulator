@@ -1,0 +1,248 @@
+# deform_attn_tm: multi-scale deformable attention (the computation of
+# Deformable DETR's ms_deform_attn_core at <= 3 levels, RT-DETR's decoder
+# cross-attention, BEVFormer's TSA / SCA / decoder cross-attention), exact
+# bilinear sampling (grid_sample, align_corners=False, zero padding) as DENSE
+# separable tents: per (query, head, level) the points' x / y tents, the
+# rank-P sampling map S = sum_p w_p ty_p (x) tx_p row by row, packed into
+# 128-key tiles by shifted reads, then S . V^T lane dot products (attn_v_hd's
+# P.V). FP32 (ACTIVATE.EXACT).
+#
+# A TEMPLATE KERNEL: one program per (levels, points, ref_groups), which are
+# Jinja parameters (the point loop, the level loop and the coordinate phase
+# are unrolled for them); queries and the level shapes are CRs, so one
+# program serves every shape of a form. It is not one binary for every shape.
+#
+# LIMITS, refused at plan time: 8 heads x 32 channels (heads = 8 only);
+# levels 1 .. 3; points 1 .. 8 with levels x points <= 15 (lp_ok: element 255
+# of the coordinate row is the -1); boxes (ref_groups 0) need levels x points
+# >= 9 (box_ok: 2 offset rows a query); level shapes H <= 128, 16 <= W <= 128.
+# Stock Deformable DETR (4 levels x 4 points) is refused (levels <= 3).
+[kernel]
+op = "deform_attn"
+formats = ["fp32"]
+
+[params]
+queries = { type = "int", min = 1, max = 32767 }
+heads   = { type = "int", choices = [8] }                 # 8 x 32 channels
+levels  = { type = "int", min = 1, max = 3, default = 3 }  # value maps (BEVFormer TSA: the 2 BEV frames)
+points  = { type = "int", min = 1, max = 8, default = 4 }  # points a (head, level)
+# 0: RT-DETR boxes, ref (cx, cy, w, h), loc = c + off / points * wh / 2
+# (levels x points >= 9). g >= 1: Deformable DETR / BEVFormer points,
+# loc = ref[l g + p % g] + off / (W_l, H_l), ref (x, y) pairs [levels g]:
+# g = 4 is BEVFormer SCA's z-anchors, a pair a level TSA's shifted frames.
+ref_groups = { type = "int", min = 0, max = 4, default = 0 }
+h0      = { type = "int", min = 1, max = 128 }             # level shapes (rows, columns)
+w0      = { type = "int", min = 16, max = 128 }
+h1      = { type = "int", min = 1, max = 128, default = 1 }  # levels past `levels` are not read
+w1      = { type = "int", min = 16, max = 128, default = 16 }
+h2      = { type = "int", min = 1, max = 128, default = 1 }
+w2      = { type = "int", min = 16, max = 128, default = 16 }
+
+[derived]
+t0    = "ceil(h0 * w0 / 128)"                              # key tiles a level
+t1    = "ceil(h1 * w1 / 128)"
+t2    = "ceil(h2 * w2 / 128)"
+tt    = "ceil(h0 * w0 / 128) + min(1, levels - 1) * ceil(h1 * w1 / 128) + max(0, levels - 2) * ceil(h2 * w2 / 128)"
+lp_ok = "1 / (1 + max(0, levels * points - 15))"           # refused unless levels x points <= 15 (element 255 is the -1)
+box_ok = "1 / (1 + max(0, 9 - levels * points) * max(0, 1 - ref_groups))"   # boxes: refused unless levels x points >= 9 (2 offset rows a query)
+sb    = "5 + 6 * points + 138 * levels"                    # the S region's first work row
+cst_rows = "16 + min(1, ref_groups) * (2 + 4 * levels * ref_groups)"
+lv0   = "halves(w0, h0)"
+lv1   = "halves(w1, h1)"
+lv2   = "halves(w2, h2)"
+te    = "halves(ceil(h0 * w0 / 128), ceil(h0 * w0 / 128) + ceil(h1 * w1 / 128))"   # level tile ends
+tq    = "halves(tt, queries)"
+qs    = "halves(2, 5 + 6 * points + 138 * levels + 4 * tt)"   # quads; the S region's end row in work
+wrows = "6 + 6 * points + 138 * levels + 4 * tt"
+
+[inputs.off]                                               # sampling_offsets gemm_tm output, (h, l, p, xy)
+shape = ["queries", "16 * levels * points"]
+[inputs.ref]                                               # boxes (cx, cy, w, h) or (x, y) pairs (l, g), in [0, 1]
+shape = ["queries", "max(4 - 4 * min(1, ref_groups), 2 * levels * ref_groups)"]
+[inputs.attn]                                              # softmax'd weights (h, l, p): softmax_groups_tm, groups of levels x points
+shape = ["queries", "8 * levels * points"]
+[inputs.v]                                                 # value^T channel-major: row c tt + tile, level l from tile tb_l
+shape = [256, "tt * 128"]
+
+[outputs.out]                                              # token-major, heads contiguous at stride 32
+shape = ["queries", 256]
+
+[scratch.cst]                                              # tables.py: ones, tent coordinates, coordinate scales
+shape = ["cst_rows", 128]
+bytes = "tables.py:constants"
+
+[scratch.work]                                             # P, G, D, M, tents, zero row, C regions, S tiles
+shape = ["wrows", 128]
+
+[abi]
+off  = "CR2"
+ref  = "CR3"
+attn = "CR4"
+v    = "CR5"
+out  = "CR6"
+cst  = "CR7"
+work = "CR8"
+lv0  = "CR9"
+lv1  = "CR10"
+lv2  = "CR11"
+te   = "CR12"
+tq   = "CR13"
+qs   = "CR14"
+
+[tables]
+off  = {}
+ref  = {}
+attn = {}
+out  = {}
+v    = { whole_run = true }
+cst  = { whole_run = true }
+work = { whole_run = true }
+
+[golden]
+reference = "reference.py:reference"
+tolerance = { fp32 = "FP32_LONG" }
+
+[cases.default]                                            # small levels, a partial last tile each
+queries = 2
+heads = 8
+h0 = 6
+w0 = 20
+h1 = 3
+w1 = 16
+h2 = 2
+w2 = 17
+generator = "gen.py:inputs"
+
+[cases.wide]                                               # W = 128 (every row a tile), tall level
+queries = 1
+heads = 8
+h0 = 3
+w0 = 128
+h1 = 9
+w1 = 40
+h2 = 1
+w2 = 16
+generator = "gen.py:inputs"
+
+[cases.rtdetr]                                             # RT-DETR-R18 at 640: 80 / 40 / 20
+queries = 1
+heads = 8
+h0 = 80
+w0 = 80
+h1 = 40
+w1 = 40
+h2 = 20
+w2 = 20
+generator = "gen.py:inputs"
+
+[cases.bev_tsa]                                            # BEVFormer TSA: 2 frames (levels) x 4 points, a ref a frame, small BEV
+queries = 2
+heads = 8
+levels = 2
+points = 4
+ref_groups = 1
+h0 = 7
+w0 = 19
+h1 = 7
+w1 = 19
+generator = "gen.py:inputs"
+
+[cases.bev_sca]                                            # BEVFormer SCA: 1 level x 8 points, 4 z-anchor refs, a camera 15 x 25
+queries = 2
+heads = 8
+levels = 1
+points = 8
+ref_groups = 4
+h0 = 15
+w0 = 25
+generator = "gen.py:inputs"
+
+[cases.bev_dec]                                            # BEVFormer decoder cross-attention: 1 level x 4 points (BEV cut to 9 x 21)
+queries = 2
+heads = 8
+levels = 1
+points = 4
+ref_groups = 1
+h0 = 9
+w0 = 21
+generator = "gen.py:inputs"
+
+[cases.odd_points]                                         # 3 levels x 3 points, 2 ref groups (pad words, 2 offset rows)
+queries = 1
+heads = 8
+levels = 3
+points = 3
+ref_groups = 2
+h0 = 5
+w0 = 30
+h1 = 2
+w1 = 16
+h2 = 3
+w2 = 20
+generator = "gen.py:inputs"
+
+[cases.five_points]                                        # 2 levels x 5 points, boxes (the 2-term second group)
+queries = 1
+heads = 8
+levels = 2
+points = 5
+h0 = 4
+w0 = 33
+h1 = 3
+w1 = 16
+generator = "gen.py:inputs"
+
+[cases.one_point]                                          # 1 level x 1 point (static A row, a pad word a row)
+queries = 1
+heads = 8
+levels = 1
+points = 1
+ref_groups = 1
+h0 = 6
+w0 = 24
+generator = "gen.py:inputs"
+
+[cases.seven_points]                                       # 2 levels x 7 points, 3 ref groups (2 offset rows, 4-term second group)
+queries = 1
+heads = 8
+levels = 2
+points = 7
+ref_groups = 3
+h0 = 5
+w0 = 26
+h1 = 3
+w1 = 18
+generator = "gen.py:inputs"
+
+[cases.six_points]                                         # 2 levels x 6 points, boxes (a pad word in the second group)
+queries = 1
+heads = 8
+levels = 2
+points = 6
+h0 = 4
+w0 = 40
+h1 = 2
+w1 = 64
+generator = "gen.py:inputs"
+
+[cases.bevformer_tsa]                                      # BEVFormer-tiny TSA at its shape: 2 BEV frames 50 x 50, 4 points
+queries = 1
+heads = 8
+levels = 2
+points = 4
+ref_groups = 1
+h0 = 50
+w0 = 50
+h1 = 50
+w1 = 50
+generator = "gen.py:inputs"
+
+[cases.bevformer_sca]                                      # BEVFormer-tiny SCA at its shape: a camera 15 x 25, 8 points, 4 z-anchors
+queries = 1
+heads = 8
+levels = 1
+points = 8
+ref_groups = 4
+h0 = 15
+w0 = 25
+generator = "gen.py:inputs"

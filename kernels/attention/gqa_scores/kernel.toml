@@ -1,0 +1,200 @@
+# gqa_scores: masked grouped-query attention scores, key-major, FP32
+# (physical-AI wave 2, W2-A). s[h, s, i] = scale * SUM_c q[h, c, i] k[h // group, s, c]
+# + m[s, i]. One binary for every shape, both masked values and both packings:
+# every count is a CR, masked and the packing run-time branches (gqa_scores.asm).
+# With pack_heads = 1 and lq <= 64, hpr heads of a KV group share one lane row
+# (lane slot m at m * lq): s holds blocks = kv_heads * units blocks of lk rows
+# and width = hpr * lq lanes. Feeds softmax_columns (width >= 65) /
+# softmax_columns_packed (width <= 64) per block, then gqa_attn_v.
+[kernel]
+op = "gqa_scores"
+formats = ["fp32"]                     # ACTIVATE.EXACT identity stores
+tables = "tables.py:tables"            # the XMEM tables: the walks interleave a group's heads and depend on masked
+
+[params]
+heads     = { type = "int", min = 1, max = 64 }     # query heads (SmolVLA 15)
+kv_heads  = { type = "int", min = 1, max = 64 }     # KV heads (SmolVLA 5); heads % kv_heads == 0 (group)
+head_dim  = { type = "int", min = 3, max = 128 }    # one K row per key
+lq        = { type = "int", min = 1, max = 1024 }   # queries, in the lanes
+lk        = { type = "int", min = 1, max = 4096 }   # keys, one score row each
+scale     = { type = "float", default = 0.125 }     # 1 / sqrt(head_dim) at head_dim 64
+masked    = { type = "bool", default = true }       # add m; false: m is not read (not passed)
+mask_kind = { type = "str", choices = ["prefix", "self", "cross", "random"], default = "random" }   # generator only
+# 1: pack the heads of a KV group side by side in the lanes when lq <= 64; 0:
+# one head a row (the unpacked layout). An int, not a bool: it enters the
+# derived expressions (hpr), which read int parameters only.
+pack_heads = { type = "int", choices = [0, 1], default = 1 }
+
+[derived]
+group    = "heads / kv_heads"                     # refused unless whole
+hpr       = "1 + pack_heads * (max(1, min(group, 128 // lq)) - 1)"   # heads per packed row
+units     = "ceil(group / hpr)"                    # packed rows (score blocks) per kv head
+hlast     = "group - (units - 1) * hpr"            # heads in a group's last unit
+blocks    = "kv_heads * units"                     # score blocks of lk rows
+width     = "hpr * lq"                             # lanes of a block row (lq unpacked)
+tiles     = "ceil(width / 128)"                    # 1 whenever hpr > 1
+packed    = "min(1, hpr - 1)"
+tq_cb     = "halves(tiles, head_dim - 3)"          # LOW: Q / mask row stride; HIGH: c-loop bound
+gk        = "halves(units - 1, kv_heads - 1)"      # LOW: u-loop bound; HIGH: g-loop bound
+# pass 1 packed mid-loop limits 128 - (hk - 3) * lq of a full / a last unit
+# (0 = unpacked / a one-head last unit)
+lims      = "halves(packed * (128 - (hpr - 3) * lq), packed * min(1, hlast - 1) * (128 - (hlast - 3) * lq))"
+lk_lq     = "halves(lk, packed * lq)"              # LOW: keys; HIGH: lane slot stride, 0 = unpacked
+head_rows = "lk * tiles"                           # rows of one unit's scores
+q_rewind  = "units * head_dim * tiles - 1"         # rows of one kv group's qs, - 1
+ds_qf     = "halves(ds(128), case_qf)"             # LOW: every lane; HIGH: the case's QF (FP32 ignores it)
+
+[inputs.q]
+shape = ["heads * head_dim", "lq"]                 # row (h * head_dim + c) * tiles + t
+
+[inputs.k]
+shape = ["kv_heads", "lk", "head_dim"]             # row g * lk + s, channels in the lanes
+
+[inputs.m]
+shape = ["lk", "lq"]                               # row s * tiles + t: 0 or -1e30
+when = "masked"
+
+[outputs.s]
+shape = ["blocks", "lk", "width"]                  # row (u * lk + s) * tiles + t, slot m = head g * group + k * hpr + m
+
+[scratch.qs]                                       # scale * q packed, row (u * head_dim + c) * tiles + t; then the packed mask
+shape = ["blocks * head_dim * tiles + packed * lk", 128]
+
+# Without a mask CR4 names this one-row stand-in: the masked nest, which the
+# plain run never reaches, still loads through CR4 (one binary for both).
+[scratch.no_mask]
+shape = [1, 128]
+when = "not masked"
+
+[abi]
+q         = "CR2"
+k         = "CR3"
+m         = { register = "CR4", when = "masked" }
+no_mask   = { register = "CR4", when = "not masked" }
+s         = "CR5"
+qs        = "CR6"
+scale     = "CR7"
+tq_cb     = "CR8"
+gk        = "CR9"
+lims      = "CR10"
+head_rows = "CR11"
+q_rewind  = "CR12"
+lk_lq     = "CR13"
+masked    = "CR14"
+ds_qf     = "CR15"
+
+[golden]
+reference = "reference.py:reference"
+tolerance = { fp32 = "FP32_ORDER" }    # a head_dim-term fp32 dot product (scale = 2^-3 is exact) plus 0 or -1e30
+
+[cases.default]                        # SmolVLA prefix, one KV group: 241 x 241, bidirectional + padding + state
+heads = 3
+kv_heads = 1
+head_dim = 64
+lq = 241
+lk = 241
+mask_kind = "prefix"
+generator = "gen.py:qkm"
+
+[cases.expert_self]                    # action expert self-attention: 50 queries over 241 prefix + 50 action keys
+heads = 6
+kv_heads = 2
+head_dim = 64
+lq = 50
+lk = 291
+mask_kind = "self"
+generator = "gen.py:qkm"
+
+[cases.expert_cross]                   # action expert cross-attention: 50 queries over the 241 prefix keys
+heads = 3
+kv_heads = 1
+head_dim = 64
+lq = 50
+lk = 241
+mask_kind = "cross"
+generator = "gen.py:qkm"
+
+[cases.expert_unpacked]                # pack_heads = 0 forces one head a row at lq = 50
+heads = 3
+kv_heads = 1
+head_dim = 64
+lq = 50
+lk = 241
+mask_kind = "cross"
+pack_heads = 0
+generator = "gen.py:qkm"
+
+# Head packing over lq (group 3: hpr 2 at 50, 3 at 42 and 33, 2 at 64, 1 at
+# 65, 3 at 1) and over the group (1 .. 5: one-head, two-head and full last
+# units, a mid loop of 2 heads at group 4, lq 30), masked and plain.
+[cases.pack_lq]
+heads = 6
+kv_heads = 2
+head_dim = 8
+lq = [50, 42, 33, 64, 65, 1]
+lk = 37
+masked = [true, false]
+generator = "gen.py:qkm"
+
+[cases.pack_group]
+heads = [2, 4, 6, 8, 10]
+kv_heads = 2
+head_dim = 6
+lq = [50, 42, 30]
+lk = 5
+masked = [true, false]
+generator = "gen.py:qkm"
+
+[cases.unmasked]                       # the plain nest, two groups, tiles straddling 128
+heads = 4
+kv_heads = 2
+head_dim = 64
+lq = 129
+lk = 130
+masked = false
+generator = "gen.py:qkm"
+
+[cases.mha]                            # group 1: every head its own KV
+heads = 3
+kv_heads = 3
+head_dim = 5
+lq = 128
+lk = 2
+masked = [true, false]
+generator = "gen.py:qkm"
+
+[cases.tiny]                           # one of everything, smallest head_dim
+heads = 1
+kv_heads = 1
+head_dim = 3
+lq = 1
+lk = 1
+masked = [true, false]
+generator = "gen.py:qkm"
+
+[cases.wide]                           # head_dim 128, three query tiles, a group of 4
+heads = 4
+kv_heads = 1
+head_dim = 128
+lq = 257
+lk = 3
+generator = "gen.py:qkm"
+
+[cases.smolvla_prefix]                 # the full model call (15 q heads over 5 KV heads)
+heads = 15
+kv_heads = 5
+head_dim = 64
+lq = 241
+lk = 241
+mask_kind = "prefix"
+generator = "gen.py:qkm"
+tier = "nightly"
+
+[benchmark]
+per = "heads"
+points = [
+    { heads = 15, kv_heads = 5, head_dim = 64, lq = 241, lk = 241 },
+    { heads = 15, kv_heads = 5, head_dim = 64, lq = 50, lk = 291, mask_kind = "self" },
+    { heads = 15, kv_heads = 5, head_dim = 64, lq = 50, lk = 241, mask_kind = "cross" },
+    { heads = 15, kv_heads = 5, head_dim = 64, lq = 32, lk = 241, mask_kind = "cross" },
+]

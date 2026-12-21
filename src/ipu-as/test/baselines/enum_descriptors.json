@@ -45,7 +45,9 @@
     [9, "RECIPROCAL"],
     [10, "RSQRT"],
     [11, "SILU"],
-    [12, "WINDOW"]
+    [12, "WINDOW"],
+    [13, "MISH"],
+    [14, "GELU_TANH"]
   ],
   "break_inst_opcode": [
     [0, "BREAK"],

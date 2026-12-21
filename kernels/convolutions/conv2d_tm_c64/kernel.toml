@@ -1,0 +1,242 @@
+# conv2d_tm_c64: conv2d_tm for 64-channel images, FP32. cin <= 64 read packed
+# two pixels a row (P64); cout <= 64 written the same way, two output pixels
+# an accumulator row (g = 2), so a ResNet 64-channel stage stays packed;
+# 64 < cout <= 128 written one pixel a row (conv2d_tm's layout: the stage's
+# exit). One binary for every shape, activation and residual setting: every
+# count is a CR (conv2d_tm_c64.asm).
+[kernel]
+op = "conv2d"
+formats = ["fp32"]
+tables = "tables.py:tables"              # the clipped windows decide the walks
+
+[params]
+cin      = { type = "int", min = 1, max = 64 }
+cout     = { type = "int", min = 1, max = 128 }
+h_in     = { type = "int", min = 1, max = 1024 }
+w_in     = { type = "int", min = 1, max = 1024 }
+kh       = { type = "int", min = 1, max = 7 }
+kw       = { type = "int", min = 1, max = 7 }
+sh       = { type = "int", min = 1, max = 4, default = 1 }
+sw       = { type = "int", min = 1, max = 4, default = 1 }      # g = 1 (cout > 64): even (gs_ok)
+ph       = { type = "int", min = 0, max = 6, default = 0 }      # ph < kh (pad_ok)
+pw       = { type = "int", min = 0, max = 6, default = 0 }      # pw < kw
+act      = { type = "int", choices = [0, 1, 2], default = 0 }  # 0 none, 1 relu, 2 silu
+residual = { type = "bool", default = false }                  # y = act(conv + b + r)
+# The layouts, which a routing query must give (conv2d_tm takes x and y one
+# pixel a row): x P64; y P64 when cout <= 64, else one pixel a row (y_ok).
+x_p64    = { type = "int", choices = [1], default = 1, query_required = true }
+y_p64    = { type = "int", choices = [0, 1], default = 1, query_required = true }
+
+[derived]
+g       = "2 - min(1, max(0, cout - 64))"                    # output pixels a row: 2 when cout <= 64
+y_ok    = "1 / (1 + max(y_p64 - g + 1, g - 1 - y_p64))"      # refused unless y_p64 = (cout <= 64)
+h_out   = "(h_in + 2 * ph - kh) // sh + 1"
+w_out   = "(w_in + 2 * pw - kw) // sw + 1"
+groups  = "(w_out + g - 1) // g"                             # output rows an image row
+w2      = "(w_in + 1) // 2"                                  # x rows an image row
+kwu     = "kw + (g - 1) * sw"                                # the group's union window width
+par     = "pw % 2"                                           # the window's first pixel's half
+aw      = "par + kwu"
+d1      = "(aw - 1) // 2"                                    # x rows an unclipped segment spans - 1
+xre     = "w2 - 1 - d1"                                      # right clip: e = xr0 - xre
+xrr     = "(w_in - aw + 64) // 2 - 32"                       # the last unclipped xr0 (floor)
+xr00    = "0 - (pw + 1) // 2"                                # the first group's xr0
+pad_ok  = "1 / (1 + max(0, ph - kh + 1) + max(0, pw - kw + 1))"   # refused (not whole) unless pad < k
+gs_ok   = "1 / (1 + (g * sw) % 2)"                           # refused unless g sw is even
+fits    = "1 / (1 + max(0, (h_in + kh + 2) * w2 - 32767))"   # 16-bit halves
+geo     = "halves(w2, 64 * kwu)"                             # LOW: pitch; HIGH: weight rows a kernel row
+grp     = "halves(g * sw // 2, (xr00 + (groups - 1) * (g * sw // 2) + 65536) % 65536)"   # LOW: xr0 step; HIGH: last xr0
+segc    = "halves(64 * par, (d1 + 65535) % 65536)"           # LOW: first lane; HIGH: d1 - 1
+jr      = "halves((w2 - d1 + 65536) % 65536, (xrr + 65536) % 65536)"   # LOW: segment jump; HIGH: xrr
+rc      = "halves((xre + 65536) % 65536, (64 * (2 * xre + aw - w_in) + 65536) % 65536)"   # LOW: xre; HIGH: 64 c0
+lims    = "halves(64 * ((aw - 1) % 2) + 62, 64 * ((w_in - 1) % 2) + 62)"   # LOW / HIGH: last lane - 1
+rows    = "halves(sh * w2, (((h_out - 1) * sh - ph) * w2 + 65536) % 65536)"   # LOW: vrow step; HIGH: last vrow
+start   = "halves((65536 - ph * w2) % 65536, (xr00 + 65536) % 65536)"          # LOW: vrow0; HIGH: xr00
+vert    = "halves(((kh - 1) * w2 + d1 + 65535) % 65536, ((h_in - kh) * w2 + 65536) % 65536)"   # LOW: vlr - vrow; HIGH: bottom
+mode_nr = "halves(ds(128), act)"                             # LOW: every lane; HIGH: the copy
+mode_r  = "halves(ds(128), act + 3)"
+
+[inputs.x]
+shape = ["h_in", "w_in", "cin"]          # P64: row h * w2 + w // 2, lanes 64 (w % 2) + i
+pack = "pixels64"
+
+[inputs.wb]
+shape = ["cout", "cin * kh * kw + 1"]    # torch's weight flattened, then the bias (conv2d_tm's)
+pack = "conv2d_tm_c64_weights"           # pack.py: the bias row, then (dh, union column, i)
+
+[inputs.r]
+shape = ["h_out", "w_out", "cout"]       # the residual (shortcut), y's layout
+pack = "pixels64"
+when = "residual"
+
+[outputs.y]
+shape = ["h_out", "w_out", "cout"]       # P64 (cout <= 64) or one pixel a row
+pack = "pixels64"
+
+# Placeholder: the one binary names CR4 in every case; without a residual a
+# 1-row region no executed word reads.
+[scratch.no_r]
+shape = [1, 128]
+when = "not residual"
+
+[abi]
+x       = "CR2"
+wb      = "CR3"
+r       = { register = "CR4", when = "residual" }
+no_r    = { register = "CR4", when = "not residual" }
+y       = "CR5"
+geo     = "CR6"
+grp     = "CR7"
+segc    = "CR8"
+jr      = "CR9"
+rc      = "CR10"
+lims    = "CR11"
+rows    = "CR12"
+start   = "CR13"
+vert    = "CR14"
+mode_nr = { register = "CR15", when = "not residual" }
+mode_r  = { register = "CR15", when = "residual" }
+
+[golden]
+reference = "reference.py:reference"
+tolerance = { fp32 = "FP32_LONG" }       # up to kh * kw * 64 = 3136 fp32 ACC.ADD terms a lane
+
+[cases.default]                          # a ResNet-18 basic block's second conv: 64 ch, + shortcut, ReLU
+cin = 64
+cout = 64
+h_in = 6
+w_in = 6
+kh = 3
+kw = 3
+ph = 1
+pw = 1
+act = 1
+residual = true
+generator = "gen.py:fan_in"
+
+[cases.odd]                              # odd widths: the pad pixel in x and y, part-filled lanes
+cin = 7
+cout = 5
+h_in = 4
+w_in = 5
+kh = 3
+kw = 3
+ph = 1
+pw = 1
+act = 2
+generator = "gen.py:fan_in"
+
+[cases.resnet_down]                      # layer2.0 conv1: 3x3 s2 p1, 64 -> 128 (g = 1) ...
+cin = 64
+cout = 128
+h_in = 5
+w_in = 6
+kh = 3
+kw = 3
+sh = 2
+sw = 2
+ph = 1
+pw = 1
+act = 1
+y_p64 = 0                                # y one pixel a row (cout > 64)
+generator = "gen.py:fan_in"
+
+[cases.resnet_shortcut]                  # ... and its 1x1 s2 downsample
+cin = 64
+cout = 128
+h_in = 5
+w_in = 6
+kh = 1
+kw = 1
+sh = 2
+sw = 2
+y_p64 = 0                                # y one pixel a row (cout > 64)
+generator = "gen.py:fan_in"
+
+[cases.part_g1]                          # 64 < cout < 128, + r, odd input width, stride 4
+cin = 20
+cout = 100
+h_in = 3
+w_in = 7
+kh = 2
+kw = 5
+sw = 4
+pw = 2
+residual = true
+y_p64 = 0                                # y one pixel a row (cout > 64)
+generator = "gen.py:fan_in"
+
+[cases.dreamer]                          # k4 s2 p1, 32 -> 64 SiLU: union 6 wide
+cin = 32
+cout = 64
+h_in = 6
+w_in = 8
+kh = 4
+kw = 4
+sh = 2
+sw = 2
+ph = 1
+pw = 1
+act = 2
+generator = "gen.py:fan_in"
+
+[cases.corners]                          # k 7 on a 3x4 image, full pad: every group clipped on all sides
+cin = 2
+cout = 3
+h_in = 3
+w_in = [4, 3]
+kh = 7
+kw = 7
+ph = [3, 6]
+pw = 3
+generator = "gen.py:fan_in"
+
+[cases.one_pixel]                        # 1x1 image, 3x3 p1: only the centre tap is in range
+cin = 5
+cout = 7
+h_in = 1
+w_in = 1
+kh = 3
+kw = 3
+ph = 1
+pw = 1
+residual = true
+generator = "gen.py:fan_in"
+
+[cases.rect]                             # rectangular kernels / strides, an even pad
+cin = 9
+cout = 13
+h_in = 5
+w_in = 7
+kh = [1, 3]
+kw = 5
+sh = [1, 2]
+sw = [1, 3]
+pw = 2
+generator = "gen.py:fan_in"
+
+[cases.nopad]                            # no pad, an even kernel, g = 2 at stride 2
+cin = 9
+cout = 13
+h_in = 4
+w_in = [7, 8]
+kh = 3
+kw = 2
+sw = 2
+generator = "gen.py:fan_in"
+
+[cases.single]                           # everything 1
+cin = 1
+cout = 1
+h_in = 1
+w_in = 1
+kh = 1
+kw = 1
+generator = "gen.py:fan_in"
+
+[benchmark]
+per = "h_in"
+points = [
+    { cin = 64, cout = 64,  h_in = 8, w_in = 8, kh = 3, kw = 3, ph = 1, pw = 1, act = 1, residual = true },
+    { cin = 64, cout = 128, h_in = 8, w_in = 8, kh = 3, kw = 3, sh = 2, sw = 2, ph = 1, pw = 1, act = 1, residual = false },
+]

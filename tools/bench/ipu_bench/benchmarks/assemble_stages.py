@@ -25,7 +25,8 @@ def measure(repeat: int, limit: int | None = None) -> dict:
     root = bench_assemble.find_root()
     programs = bench_assemble.load_programs(root)
     with tempfile.TemporaryDirectory(prefix="ipu-bench-") as tmp:
-        for name, text, words in default_programs():
+        rest = None if limit is None else max(0, limit - len(programs))
+        for name, text, words in default_programs(rest):
             path = Path(tmp, name + ".asm")
             path.write_text(text)
             programs.append(bench_assemble.Program(name, str(path), None, words))

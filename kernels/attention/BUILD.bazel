@@ -4,11 +4,14 @@
 # never hands one chain's scores to the other chain's consumer. gen.py, beside the
 # kernels, is their shared case generator (data, loaded by path). The family
 # tests use the softmax family's kernels (FAMILY_DEPS), so :tests routes
-# through the whole tree.
+# through the whole tree. :tests is sharded (as mobilevit's): the model and
+# layer chains each take about a minute or more in the emulator, and one
+# shard of all of them timed out.
 
 load("//kernels:defs.bzl", "ipu_kernel_family")
 
 ipu_kernel_family(
+    tests_shard_count = 4,
     tests_size = "large",
     tests_tree = True,
 )
