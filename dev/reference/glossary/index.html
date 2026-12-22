@@ -1353,6 +1353,8 @@
       
         
       
+        
+      
     
     
     
@@ -1586,6 +1588,34 @@
   
   
   
+    <li class="md-nav__item">
+      <a href="../../kernels/golden-vectors/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Golden vectors
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
     
     
       
@@ -1626,7 +1656,7 @@
         
           
         
-        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_4_6_8" >
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_4_6_9" >
         
           
           <div class="md-nav__link md-nav__container">
@@ -1648,14 +1678,14 @@
             </a>
             
               
-              <label class="md-nav__link " for="__nav_4_6_8" id="__nav_4_6_8_label" tabindex="0">
+              <label class="md-nav__link " for="__nav_4_6_9" id="__nav_4_6_9_label" tabindex="0">
                 <span class="md-nav__icon md-icon"></span>
               </label>
             
           </div>
         
-        <nav class="md-nav" data-md-level="3" aria-labelledby="__nav_4_6_8_label" aria-expanded="false">
-          <label class="md-nav__title" for="__nav_4_6_8">
+        <nav class="md-nav" data-md-level="3" aria-labelledby="__nav_4_6_9_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4_6_9">
             <span class="md-nav__icon md-icon"></span>
             
   
@@ -3292,6 +3322,15 @@ The IPU's external memory, addressed in rows.
 <p><strong>Row</strong>:
 The XMEM unit one vector occupies: 128 elements, so 128 bytes and a metadata word in NX8 and 512 bytes in FP32.
 <em>Avoid</em>: word, chunk, line (for XMEM units)</p>
+<p><strong>Cache Unit</strong>:
+The block that moves rows between external DRAM and XMEM so the IPU can run continuously (spec: <code>cache-unit.md</code>). A program names a table by its table ID and a row offset; the Cache Unit decides which rows are in XMEM.</p>
+<p><strong>CRM (Cache Replacement Management)</strong>:
+The part of the Cache Unit that prefetches table rows, writes them back and replaces them in XMEM (spec: <code>ARCH-crm.md</code>). The crm kernels (<code>kernels/crm/</code>) are its golden vectors.</p>
+<p><strong>Table</strong>:
+A region a program reaches through a table ID held in a CR and a row offset in an LR. It has a first row and a row count, and <code>kernel.toml</code> declares how the program walks it (<code>repetitions</code>, <code>jump_back</code>).
+<em>Avoid</em>: buffer (for a table), cache line</p>
+<p><strong>Scratchpad table</strong>:
+A table the program writes and reads back in any order within one kernel. Its rows stay in XMEM until the kernel ends, so it must fit the banks XMEM has left after the kernel's other tables (a bank is 1024 rows; a kernel that streams one input and one output through a bank each leaves 14 of the 16). A table larger than those banks is a read or write table, not a scratchpad table.</p>
 <p><strong>LR (loop register)</strong>:
 One of LR0–LR15, the 32-bit scalar registers that Control-stage instructions compute with: loop counters, row indices, addresses.</p>
 <p><strong>CR (configuration register)</strong>:

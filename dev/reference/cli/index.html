@@ -1533,6 +1533,8 @@
       
         
       
+        
+      
     
     
     
@@ -1766,6 +1768,34 @@
   
   
   
+    <li class="md-nav__item">
+      <a href="../../kernels/golden-vectors/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Golden vectors
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
     
     
       
@@ -1806,7 +1836,7 @@
         
           
         
-        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_4_6_8" >
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_4_6_9" >
         
           
           <div class="md-nav__link md-nav__container">
@@ -1828,14 +1858,14 @@
             </a>
             
               
-              <label class="md-nav__link " for="__nav_4_6_8" id="__nav_4_6_8_label" tabindex="0">
+              <label class="md-nav__link " for="__nav_4_6_9" id="__nav_4_6_9_label" tabindex="0">
                 <span class="md-nav__icon md-icon"></span>
               </label>
             
           </div>
         
-        <nav class="md-nav" data-md-level="3" aria-labelledby="__nav_4_6_8_label" aria-expanded="false">
-          <label class="md-nav__title" for="__nav_4_6_8">
+        <nav class="md-nav" data-md-level="3" aria-labelledby="__nav_4_6_9_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4_6_9">
             <span class="md-nav__icon md-icon"></span>
             
   
@@ -5394,6 +5424,42 @@ To run other values, add a case (<a href="../../how-to/write-a-kernel/">Write a 
 <td>fp32</td>
 </tr>
 <tr>
+<td><code>crm_repeat_2x</code></td>
+<td><code>default</code></td>
+<td><code>m=2</code>, <code>k=128</code>, <code>stride=128</code>, <code>tiles=256</code></td>
+<td>e4</td>
+</tr>
+<tr>
+<td><code>crm_repeat_fits</code></td>
+<td><code>default</code></td>
+<td><code>m=3</code>, <code>k=128</code>, <code>stride=128</code>, <code>tiles=20</code></td>
+<td>e4, fp32</td>
+</tr>
+<tr>
+<td><code>crm_repeat_spills</code></td>
+<td><code>default</code></td>
+<td><code>m=2</code>, <code>k=128</code>, <code>stride=128</code>, <code>tiles=129</code></td>
+<td>e4, fp32</td>
+</tr>
+<tr>
+<td><code>crm_stream_2x</code></td>
+<td><code>default</code></td>
+<td><code>m=1</code>, <code>k=128</code>, <code>stride=96</code>, <code>tiles=341</code></td>
+<td>e4</td>
+</tr>
+<tr>
+<td><code>crm_stream_matmul</code></td>
+<td><code>default</code></td>
+<td><code>m=1</code>, <code>k=128</code>, <code>stride=96</code>, <code>tiles=171</code></td>
+<td>e4, fp32</td>
+</tr>
+<tr>
+<td><code>crm_strided_pages</code></td>
+<td><code>default</code></td>
+<td><code>m=1</code>, <code>k=128</code>, <code>stride=2048</code>, <code>tiles=9</code></td>
+<td>e4, fp32</td>
+</tr>
+<tr>
 <td><code>deform_attn_tm</code></td>
 <td><code>default</code></td>
 <td><code>queries=2</code>, <code>heads=8</code>, <code>h0=6</code>, <code>w0=20</code>, <code>h1=3</code>, <code>w1=16</code>, <code>h2=2</code>, <code>w2=17</code></td>
@@ -6682,6 +6748,24 @@ To run other values, add a case (<a href="../../how-to/write-a-kernel/">Write a 
 <td><code>cosmos_l0</code></td>
 <td><code>channels=(128, 256)</code>, <code>T=20480</code>, <code>groups=32</code>, <code>act=3</code>, <code>eps=9.999999974752427e-07</code></td>
 <td>fp32</td>
+</tr>
+<tr>
+<td><code>handoff</code></td>
+<td><code>default</code></td>
+<td><code>rows=16512</code>, <code>s=2.0</code>, <code>u=-0.5</code></td>
+<td>fp32, e4</td>
+</tr>
+<tr>
+<td><code>handoff</code></td>
+<td><code>twice</code></td>
+<td><code>rows=32768</code>, <code>s=2.0</code>, <code>u=-0.5</code></td>
+<td>e4</td>
+</tr>
+<tr>
+<td><code>handoff</code></td>
+<td><code>fits</code></td>
+<td><code>rows=1024</code>, <code>s=2.0</code>, <code>u=-0.5</code></td>
+<td>e4</td>
 </tr>
 <tr>
 <td><code>identity</code></td>
@@ -8170,6 +8254,18 @@ To run other values, add a case (<a href="../../how-to/write-a-kernel/">Write a 
 <td><code>single_score</code></td>
 <td><code>count=1</code>, <code>threshold=0.0</code>, <code>temperature=1.0</code></td>
 <td>fp32</td>
+</tr>
+<tr>
+<td><code>scratchpad</code></td>
+<td><code>default</code></td>
+<td><code>rows=14336</code>, <code>step=4099</code>, <code>s=2.0</code>, <code>u=-0.5</code></td>
+<td>e4</td>
+</tr>
+<tr>
+<td><code>scratchpad</code></td>
+<td><code>fits</code></td>
+<td><code>rows=1024</code>, <code>step=409</code>, <code>s=2.0</code>, <code>u=-0.5</code></td>
+<td>fp32, e4</td>
 </tr>
 <tr>
 <td><code>se_cm</code></td>

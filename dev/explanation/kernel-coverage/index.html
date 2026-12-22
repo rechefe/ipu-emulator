@@ -1347,6 +1347,8 @@
       
         
       
+        
+      
     
     
     
@@ -1577,6 +1579,34 @@
   
   
   
+    <li class="md-nav__item">
+      <a href="../../kernels/golden-vectors/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Golden vectors
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
     
     
       
@@ -1617,7 +1647,7 @@
         
           
         
-        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_4_6_8" >
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_4_6_9" >
         
           
           <div class="md-nav__link md-nav__container">
@@ -1639,14 +1669,14 @@
             </a>
             
               
-              <label class="md-nav__link " for="__nav_4_6_8" id="__nav_4_6_8_label" tabindex="0">
+              <label class="md-nav__link " for="__nav_4_6_9" id="__nav_4_6_9_label" tabindex="0">
                 <span class="md-nav__icon md-icon"></span>
               </label>
             
           </div>
         
-        <nav class="md-nav" data-md-level="3" aria-labelledby="__nav_4_6_8_label" aria-expanded="false">
-          <label class="md-nav__title" for="__nav_4_6_8">
+        <nav class="md-nav" data-md-level="3" aria-labelledby="__nav_4_6_9_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4_6_9">
             <span class="md-nav__icon md-icon"></span>
             
   
@@ -3376,7 +3406,7 @@ query the kernel computes wrongly. These tests guard it:</p>
 <h2 id="current-coverage">Current coverage<a class="headerlink" href="#current-coverage" title="Permanent link">&para;</a></h2>
 <p>Generated from <code>default_registry()</code> when the docs are built; it is the report
 <code>bazel run //kernels:query</code> prints.</p>
-<p>175 kernels, 87 operations.</p>
+<p>183 kernels, 90 operations.</p>
 <table>
 <thead>
 <tr>
@@ -3828,6 +3858,62 @@ query the kernel computes wrongly. These tests guard it:</p>
 <td><code>//kernels/convolutions/conv_transpose2d_tm</code></td>
 <td>fp32</td>
 <td></td>
+</tr>
+<tr>
+<td><code>crm_handoff</code></td>
+<td><code>handoff</code></td>
+<td><code>//kernels/crm/handoff</code></td>
+<td>fp32, e4</td>
+<td></td>
+</tr>
+<tr>
+<td><code>crm_scratchpad</code></td>
+<td><code>scratchpad</code></td>
+<td><code>//kernels/crm/scratchpad</code></td>
+<td>fp32, e4</td>
+<td></td>
+</tr>
+<tr>
+<td><code>crm_window_matmul</code></td>
+<td><code>crm_repeat_2x</code></td>
+<td><code>//kernels/crm:crm_repeat_2x</code></td>
+<td>e4</td>
+<td>w of 32768 rows (twice XMEM), read 2 times</td>
+</tr>
+<tr>
+<td><code>crm_window_matmul</code></td>
+<td><code>crm_repeat_fits</code></td>
+<td><code>//kernels/crm:crm_repeat_fits</code></td>
+<td>e4, fp32</td>
+<td>w of 2560 rows (3 banks), read 3 times</td>
+</tr>
+<tr>
+<td><code>crm_window_matmul</code></td>
+<td><code>crm_repeat_spills</code></td>
+<td><code>//kernels/crm:crm_repeat_spills</code></td>
+<td>e4, fp32</td>
+<td>w of 16512 rows, read 2 times</td>
+</tr>
+<tr>
+<td><code>crm_window_matmul</code></td>
+<td><code>crm_stream_2x</code></td>
+<td><code>//kernels/crm:crm_stream_2x</code></td>
+<td>e4</td>
+<td>w of 32768 rows (twice XMEM), read once in rising order, jump_back 32</td>
+</tr>
+<tr>
+<td><code>crm_window_matmul</code></td>
+<td><code>crm_stream_matmul</code></td>
+<td><code>//kernels/crm:crm_stream_matmul</code></td>
+<td>e4, fp32</td>
+<td>w of 16448 rows, read once in rising order, jump_back 32</td>
+</tr>
+<tr>
+<td><code>crm_window_matmul</code></td>
+<td><code>crm_strided_pages</code></td>
+<td><code>//kernels/crm:crm_strided_pages</code></td>
+<td>e4, fp32</td>
+<td>w of 16512 rows: the first 129 rows of every other 1024-row page</td>
 </tr>
 <tr>
 <td><code>deform_attn</code></td>

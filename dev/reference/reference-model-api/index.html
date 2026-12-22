@@ -1549,6 +1549,8 @@
       
         
       
+        
+      
     
     
     
@@ -1782,6 +1784,34 @@
   
   
   
+    <li class="md-nav__item">
+      <a href="../../kernels/golden-vectors/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Golden vectors
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
     
     
       
@@ -1822,7 +1852,7 @@
         
           
         
-        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_4_6_8" >
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_4_6_9" >
         
           
           <div class="md-nav__link md-nav__container">
@@ -1844,14 +1874,14 @@
             </a>
             
               
-              <label class="md-nav__link " for="__nav_4_6_8" id="__nav_4_6_8_label" tabindex="0">
+              <label class="md-nav__link " for="__nav_4_6_9" id="__nav_4_6_9_label" tabindex="0">
                 <span class="md-nav__icon md-icon"></span>
               </label>
             
           </div>
         
-        <nav class="md-nav" data-md-level="3" aria-labelledby="__nav_4_6_8_label" aria-expanded="false">
-          <label class="md-nav__title" for="__nav_4_6_8">
+        <nav class="md-nav" data-md-level="3" aria-labelledby="__nav_4_6_9_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4_6_9">
             <span class="md-nav__icon md-icon"></span>
             
   
@@ -3320,7 +3350,7 @@ A cocotb testbench resets the model, loads a program, sets registers and
 XMEM, steps it one word at a time and compares each commit record with what
 the RTL retired. <a href="../../how-to/reference-model-cocotb/">How-to: use the reference model from
 cocotb</a> walks through a testbench.</p>
-<p>API version <strong><code>2.2.0</code></strong> (<code>ipu_emu.reference.API_VERSION</code>); commit record schema <code>1.1.0</code>, trace header schema <code>1.0.0</code>.</p>
+<p>API version <strong><code>2.3.0</code></strong> (<code>ipu_emu.reference.API_VERSION</code>); commit record schema <code>1.1.0</code>, trace header schema <code>1.0.0</code>.</p>
 <p>The <a href="#api">API</a>, <a href="#commit-record-schema">schema</a> and <a href="#faults">fault</a> sections
 of this page are generated from the code and the schema files, so they always
 match the version above.</p>
@@ -3377,7 +3407,12 @@ a separate promise.</p>
   CR (<code>LD.LUT</code>, <code>ACTIVATE.QUANTIZE</code>, <code>ACTIVATE.EXACT</code>) holds a table ID 0-15,
   and an ID that is not bound or an offset past the table's rows faults F-6.
   With none bound, the reset state, a CR holds a flat row as before. 2.2.0
-  also added the field <code>XmemAccess.storage_row</code> (default <code>None</code>).
+  also added the field <code>XmemAccess.storage_row</code> (default <code>None</code>); 2.3.0
+  changed no signature: <code>bind_tables()</code> accepts an NX8 table whose rows pass
+  row 16383, up to the end of the allocation, which 2.2.0 refused, and
+  refuses a table of more than 2^20 rows (the offset is 20 bits). A flat row
+  is still held to 16383 in NX8, and a table reaching past the allocation is
+  still refused.
   Nothing earlier changed.</li>
 </ul>
 <p><code>debug_run()</code> is the one escape hatch for tools such as the debugger: its
@@ -3446,7 +3481,7 @@ writes, it counts the trace's records, as the schema says.</p>
 <h3 id="the-model">The model<a class="headerlink" href="#the-model" title="Permanent link">&para;</a></h3>
 <p><code>ipu_emu.reference</code>: the names in its <code>__all__</code> (<code>TraceWriter</code> and <code>XmemAccess</code> and <code>read_trace</code>, which it re-exports, are listed with their own module).</p>
 <h4 id="API_VERSION"><code>API_VERSION</code><a class="headerlink" href="#API_VERSION" title="Permanent link">&para;</a></h4>
-<div class="language-python highlight"><pre><span></span><code><span id="__span-1-1"><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="n">API_VERSION</span> <span class="o">=</span> <span class="s1">'2.2.0'</span>  <span class="c1"># ipu_emu.reference.API_VERSION</span>
+<div class="language-python highlight"><pre><span></span><code><span id="__span-1-1"><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="n">API_VERSION</span> <span class="o">=</span> <span class="s1">'2.3.0'</span>  <span class="c1"># ipu_emu.reference.API_VERSION</span>
 </span></code></pre></div>
 <p>The version of this API (Q11).</p>
 <h4 id="ReferenceModel"><code>ReferenceModel</code><a class="headerlink" href="#ReferenceModel" title="Permanent link">&para;</a></h4>
@@ -3608,11 +3643,11 @@ writes, it counts the trace's records, as the schema says.</p>
 <p>With a table set bound, a CR named by <code>LD.MULT</code>, <code>LD.MULT.CYCLIC</code> or <code>LD.MASK</code> as <code>base</code>, or by <code>LD.LUT</code>, <code>ACTIVATE.QUANTIZE</code> or <code>ACTIVATE.EXACT</code> as <code>table_id</code>, holds a table ID (0-15) and not a row. The access is row <code>first_row + LR[offset]</code> of that table. An ID that is not bound, or an offset outside the table's rows, faults F-6 (any CR may name a table, CR0, CR1 and CR15 included). With none bound (the reset state) a CR holds a flat row and the access is row <code>CR + LR[offset]</code>. <a href="#ReferenceModel-reset"><code>reset</code></a> unbinds the set; <a href="#ReferenceModel-load_program"><code>load_program</code></a> keeps it.</p>
 <p><strong>Arguments</strong></p>
 <ul>
-<li><code>tables</code>: Table ID -&gt; <code>(first_row, row_count)</code>, or <code>None</code> to unbind. IDs are 0-15; a table's rows lie inside XMEM in the running element format, and tables may overlap. The mapping is copied.</li>
+<li><code>tables</code>: Table ID -&gt; <code>(first_row, row_count)</code>, or <code>None</code> to unbind. IDs are 0-15; a table's rows lie inside XMEM in the running element format (from 2.3.0 in NX8 too, up to the allocation: only flat addressing is held to 2 MB), a table has at most 2**20 rows (the offset is 20 bits, ARCH-ipu-top section 9), and tables may overlap. The mapping is copied.</li>
 </ul>
 <p><strong>Raises</strong></p>
 <ul>
-<li><a href="#ConfigurationError"><code>ConfigurationError</code></a>: The model is running or faulted, an ID is not 0-15, a table has no rows or reaches outside XMEM.</li>
+<li><a href="#ConfigurationError"><code>ConfigurationError</code></a>: The model is running or faulted, an ID is not 0-15, a table has no rows or more than 2**20, or reaches outside XMEM.</li>
 </ul>
 <h5 id="ReferenceModel-tables"><code>ReferenceModel.tables()</code><a class="headerlink" href="#ReferenceModel-tables" title="Permanent link">&para;</a></h5>
 <div class="language-python highlight"><pre><span></span><code><span id="__span-15-1"><a id="__codelineno-15-1" name="__codelineno-15-1" href="#__codelineno-15-1"></a><span class="n">ReferenceModel</span><span class="o">.</span><span class="n">tables</span><span class="p">()</span> <span class="o">-&gt;</span> <span class="n">Mapping</span><span class="p">[</span><span class="nb">int</span><span class="p">,</span> <span class="nb">tuple</span><span class="p">[</span><span class="nb">int</span><span class="p">,</span> <span class="nb">int</span><span class="p">]]</span> <span class="o">|</span> <span class="kc">None</span>
@@ -4771,7 +4806,7 @@ this API.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="November 3, 2026 19:33:52 UTC"><span class="timeago" datetime="2026-11-03T19:33:52+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="November 3, 2026 19:33:52 UTC">2026-11-03</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 12, 2026 19:21:51 UTC"><span class="timeago" datetime="2026-12-12T19:21:51+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 12, 2026 19:21:51 UTC">2026-12-12</span>
   </span>
 
     
