@@ -38,11 +38,11 @@ from dataclasses import dataclass, field
 from types import MappingProxyType
 
 from ipu_emu.errors import ConfigurationError
-from ipu_emu.geometry import EIGHT_BIT_ROWS
+from ipu_emu.reference import TABLE_MAX_ROWS
 from ipu_harness.params import CasePlan
 from ipu_harness.placement import Placement
 from ipu_harness.tables import declares_tables
-from ipu_isa.formats import ElementFormat, addressable_rows
+from ipu_isa.formats import addressable_rows
 
 __all__ = ["MAX_TABLES", "PINNED", "TableBinder", "TableSet"]
 
@@ -51,14 +51,6 @@ MAX_TABLES = 16
 
 #: The hardwired CRs a table may be pinned to, and the ID each one reads.
 PINNED: Mapping[str, int] = MappingProxyType({"CR0": 0, "CR1": 1})
-
-
-def _model_rows(mode: ElementFormat) -> int:
-    """The XMEM rows the reference model lets a table reach in ``mode``: NX8
-    reaches the first ``EIGHT_BIT_ROWS`` (the model's NX8 XMEM is smaller than
-    the byte address space), FP32 all of it."""
-    rows = addressable_rows(mode)
-    return min(rows, EIGHT_BIT_ROWS) if mode is not ElementFormat.FP32 else rows
 
 
 @dataclass(frozen=True)
@@ -222,7 +214,7 @@ class TableBinder:
         return {i for n, i in self.ids.items() if n != name}
 
     def _storage(self, ids: Mapping[str, int]) -> dict[int, tuple[int, int]]:
-        capacity = _model_rows(self.plan.format.mode)
+        capacity = addressable_rows(self.plan.format.mode)
         bounded = declares_tables(self.plan.manifest)
         out: dict[int, tuple[int, int]] = {}
         for name, table_id in ids.items():
@@ -230,7 +222,7 @@ class TableBinder:
             # A kernel that declares no tables has no sizes to hold its program to: its
             # tables reach the end of XMEM, so a run can still measure them (--tables).
             rows = region.rows + region.overhead_rows if bounded else capacity
-            rows = min(rows, capacity - region.base_row)
+            rows = min(rows, capacity - region.base_row, TABLE_MAX_ROWS)
             first, count = out.get(table_id, (region.base_row, rows))
             out[table_id] = (first, max(count, rows))
         return out
