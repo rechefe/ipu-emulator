@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797858371356,
+  "lastUpdate": 1797939750079,
   "repoUrl": "https://github.com/rechefe/ipu-emulator",
   "entries": {
     "Times and memory (smaller is better)": [
@@ -4846,6 +4846,112 @@ window.BENCHMARK_DATA = {
             "value": 2406,
             "unit": "s",
             "extra": "ci run 50346019016; whole job 2438 s"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "name": "Eyal Rechef",
+            "username": "rechefe",
+            "email": "103856782+rechefe@users.noreply.github.com"
+          },
+          "committer": {
+            "name": "GitHub",
+            "username": "web-flow",
+            "email": "noreply@github.com"
+          },
+          "id": "4feef7916a236a393eed286b94865fcfadc5790d",
+          "message": "Merge pull request #337 from rechefe/nx8-table-rows\n\nLet NX8 tables reach past row 16383 (API 2.3.0)",
+          "timestamp": "2026-12-22T05:49:28Z",
+          "url": "https://github.com/rechefe/ipu-emulator/commit/4feef7916a236a393eed286b94865fcfadc5790d"
+        },
+        "date": 1797939748922,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "assemble/all_kernels",
+            "value": 2.589063,
+            "unit": "s",
+            "extra": "files=206 words=14566"
+          },
+          {
+            "name": "assemble/render_s",
+            "value": 0.009694,
+            "unit": "s",
+            "extra": "files=209 words=14592"
+          },
+          {
+            "name": "assemble/parse_s",
+            "value": 2.103809,
+            "unit": "s",
+            "extra": "files=209 words=14592"
+          },
+          {
+            "name": "assemble/encode_s",
+            "value": 0.694887,
+            "unit": "s",
+            "extra": "files=209 words=14592"
+          },
+          {
+            "name": "emulator/ipu_state_construct_ms",
+            "value": 0.036856,
+            "unit": "ms",
+            "extra": "IpuState(), mean of 20"
+          },
+          {
+            "name": "emulator/ipu_state_tracemalloc_peak_mb",
+            "value": 0.06123,
+            "unit": "MB",
+            "extra": "the first IpuState() in a fresh interpreter"
+          },
+          {
+            "name": "emulator/ipu_state_rss_delta_mb",
+            "value": 0,
+            "unit": "MB",
+            "extra": "the first IpuState() in a fresh interpreter"
+          },
+          {
+            "name": "import/ipu_as",
+            "value": 0.132049,
+            "unit": "s",
+            "extra": "import ipu_as.lark_tree; best of 5; interpreter startup 0.017 s"
+          },
+          {
+            "name": "import/ipu_emu",
+            "value": 0.158532,
+            "unit": "s",
+            "extra": "import ipu_emu; best of 5; interpreter startup 0.017 s"
+          },
+          {
+            "name": "import/ipu_harness",
+            "value": 0.274271,
+            "unit": "s",
+            "extra": "import ipu_harness.runner; best of 5; interpreter startup 0.017 s"
+          },
+          {
+            "name": "kernel/identity/peak_rss_mb",
+            "value": 237.453125,
+            "unit": "MB",
+            "extra": "default case; cycles=17 run=0.002 s"
+          },
+          {
+            "name": "kernel/matmul_720x240_x128/peak_rss_mb",
+            "value": 245.535156,
+            "unit": "MB",
+            "extra": "default case; cycles=179282 run=31.736 s"
+          },
+          {
+            "name": "ci/full_suite_wall_s",
+            "value": 9158,
+            "unit": "s",
+            "extra": "nightly run 51017880044; whole job 9191 s"
+          },
+          {
+            "name": "ci/default_tier_wall_s",
+            "value": 3570,
+            "unit": "s",
+            "extra": "ci run 50984452238; whole job 3592 s"
           }
         ]
       }
