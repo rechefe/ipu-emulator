@@ -128,11 +128,13 @@ class Finding:
             does neither.
         table: The table, or ``CR<n>`` for an access through no table.
         message: What was found.
+        other: The other table, for a finding about two (their rows overlap).
     """
 
     severity: Severity
     table: str
     message: str
+    other: str | None = None
 
     def describe(self) -> str:
         """``error: x: 3 accesses past rows=4 + overhead_rows=0 ...``."""
@@ -595,10 +597,11 @@ def _layout_findings(
             if other.base_row >= end:
                 break
             if other.base_row < table.base_row + table.rows:
-                out.append(Finding("error", table.label, f"its rows overlap {other.label}'s"))
+                message = f"its rows overlap {other.label}'s"
+                out.append(Finding("error", table.label, message, other.label))
             else:  # a pin put the next table on its overhead: the prefetch reads its first row
                 message = f"its overhead rows are the first rows of {other.label}"
-                out.append(Finding("warning", table.label, message))
+                out.append(Finding("warning", table.label, message, other.label))
     return out
 
 

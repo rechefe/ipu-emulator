@@ -275,26 +275,41 @@ class Chain:
         return resident
 
     def reserve(
-        self, rows: int, *, pack: str | None = None, fmt: Variant | None = None
+        self,
+        rows: int,
+        *,
+        pack: str | None = None,
+        fmt: Variant | None = None,
+        at: int | None = None,
     ) -> Resident:
-        """Hold ``rows`` free rows, placed by first fit around the live
-        residents, for steps to write into (``at`` with its :meth:`Resident.slice`
-        values), such as one tensor many one-row steps fill. Its contents are
-        whatever XMEM held. Release it as any held resident.
+        """Hold ``rows`` rows, for steps to write into (``at`` with its
+        :meth:`Resident.slice` values), such as one tensor many one-row steps
+        fill. Its contents are whatever XMEM held. Release it as any held
+        resident.
 
         Args:
             rows: The rows.
             pack: The pack transform its writers lay it out with.
             fmt: The variant its rows are stored in; the chain's by default.
+            at: Its first row (a compiler's placement); ``None``: first fit
+                around the live residents.
 
         Raises:
             ConfigurationError: ``rows`` is under 1, or they do not fit in XMEM,
-                or ``fmt`` is of another mode than the chain's.
+                or ``fmt`` is of another mode than the chain's, or ``at``
+                reaches a held tensor.
         """
         fmt = self._same_mode(fmt, "reserve")
         if not isinstance(rows, int) or isinstance(rows, bool) or rows < 1:
             raise ConfigurationError(f"reserve takes rows >= 1, not {rows!r}")
-        resident = Resident(self._first_free("reserve", rows), rows, pack, fmt, self._writer())
+        if at is None:
+            base = self._first_free("reserve", rows)
+        elif isinstance(at, int) and not isinstance(at, bool) and at >= 0:
+            base = at
+            self._check_host_write(Region("reserve", "output", base, rows), None)
+        else:
+            raise ConfigurationError(f"reserve: at = {at!r}, not a row")
+        resident = Resident(base, rows, pack, fmt, self._writer())
         self._live.append(resident)
         self._held.append(resident)
         return resident

@@ -136,6 +136,19 @@ def test_a_callers_pin_places_its_tensor_and_the_rest_fill_around_it(tmp_path):
         place(plan, pins={"z": 0})
 
 
+def test_two_inputs_may_be_pinned_on_the_same_rows(tmp_path):
+    """x and a residual of x: two reads of one tensor in XMEM, no copy."""
+    toml = (
+        SCALE.format(x_pin="", y_extra="")
+        .replace("[outputs.y]", '[inputs.r]\nshape = ["rows", 128]\n\n[outputs.y]')
+        .replace('s    = "CR5"', 's    = "CR5"\nr    = "CR6"')
+    )
+    plan = plan_case(manifest(tmp_path, toml), {"rows": 2, "s": 2.0}, F.FP32)
+    assert bases(place(plan, pins={"x": 4, "r": 4})) == {"x": (4, 2), "r": (4, 2), "y": (0, 2)}
+    with pytest.raises(PlanError, match="overlaps"):
+        place(plan, pins={"x": 4, "y": 5})  # an output on an input's rows still is not
+
+
 def test_a_callers_pin_overlapping_a_row_pin_is_an_error(tmp_path):
     m = manifest(tmp_path, SCALE.format(x_pin="", y_extra="row = 0\n"))
     with pytest.raises(PlanError, match="overlaps"):

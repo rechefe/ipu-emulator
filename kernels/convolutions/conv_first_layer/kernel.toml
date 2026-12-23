@@ -33,29 +33,24 @@ filter_rows    = "cout"                        # the filter-block loop bound
 slot1          = "128"                                 # R_CYCLIC slot 1's element index
 ds_qf          = "halves(ds(128), case_qf)"            # CR15: LOW the default DS, HIGH the case's QF (FP32 ignores it)
 
-# Pinned at the old harness's addresses (byte address / 512).
+# The regions are placed by first fit, each reached through its CR.
 [inputs.x]                                             # row-interleaved by channel
 shape = ["cin", "h_in", "w_in"]
-row = 0
 pack = "row_interleaved"
 
 [inputs.filters]                                       # per filter: its bias, then its 27 taps
 shape = ["cout", 28]
-row = 2048
 
 [outputs.y]                                            # row-interleaved by filter
 shape = ["cout", "h_in / sh", "w_in / sh"]
-row = 2560
 pack = "row_interleaved"
 
 [scratch.mask]                                         # the R_MASK blob
 shape = [1, 128]
-row = 2080
 bytes = "../masks.py:first_layer_mask"
 
 [scratch.temp]                                         # the two half-row partial results
 shape = [2, 128]
-row = 2082
 
 [abi]
 filters        = "CR3"

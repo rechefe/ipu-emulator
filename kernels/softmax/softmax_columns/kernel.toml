@@ -24,34 +24,26 @@ row_stride        = "1"                              # one XMEM row per chunk
 row_stride_chunks = "cpr"                            # XMEM rows per matrix row (a second name: one register each)
 qf                = "case_qf"                        # the case's QF half (0: FP32 ignores it)
 
-# The regions sit where the old harness put them: from row 128, the
-# input, the numerators and the output back to back, each rounded up to a
-# multiple of 128 rows (step), then the resident rows. Every region is pinned:
-# first fit in declaration order would put y right after x.
+# Every region is placed by first fit: each reaches the kernel through its CR,
+# so the compiler can put the input where the step before left it.
 [inputs.x]                                           # cpr rows per row, the last chunk zero-padded
 shape = ["rows", "width"]
-row = 128
 
 [outputs.y]
 shape = ["rows", "width"]
-row = "128 + 2 * step"
 
 [scratch.num]                                        # numerators 2^(c * (x - max))
 shape = ["device_rows", 128]
-row = "128 + step"
 
 [scratch.log2e]                                      # C_VEC: c = log2(e) in every lane
 shape = [1, 128]
 fill = 1.4426950408889634
-row = "128 + 3 * step"
 
 [scratch.max]                                        # each column's max: one row per chunk column
 shape = ["cpr", 128]
-row = "128 + 3 * step + 1"
 
 [scratch.rvec]                                       # each column's 1 / sum
 shape = ["cpr", 128]
-row = "128 + 3 * step + 1 + cpr"
 
 [abi]
 y                 = "CR2"

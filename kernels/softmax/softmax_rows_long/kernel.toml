@@ -26,34 +26,26 @@ group_cap         = "128"                            # maxvec's R1 index base
 row_stride_chunks = "cpr"                            # XMEM rows per matrix row (a second name: one register each)
 ds_qf             = "halves(ds(128), case_qf)"       # LOW: the full-chunk DS (the default CR15); HIGH: the case's QF
 
-# The regions sit where the old harness put them: from row 128, the
-# input, the numerators and the output back to back, each rounded up to a
-# multiple of 128 rows (step), then the resident rows. Every region is pinned:
-# first fit in declaration order would put y right after x.
+# Every region is placed by first fit: each reaches the kernel through its CR,
+# so the compiler can put the input where the step before left it.
 [inputs.x]                                           # cpr rows per row, the tail chunk zero-padded
 shape = ["rows", "n"]
-row = 128
 
 [outputs.y]
 shape = ["rows", "n"]
-row = "128 + 2 * step"
 
 [scratch.num]                                        # numerators 2^(c * (x - max))
 shape = ["device_rows", 128]
-row = "128 + step"
 
 [scratch.log2e]                                      # C_VEC: c = log2(e) in every lane
 shape = [1, 128]
 fill = 1.4426950408889634
-row = "128 + 3 * step"
 
 [scratch.max]                                        # maxvec: one row max per lane
 shape = [1, 128]
-row = "128 + 3 * step + 1"
 
 [scratch.rvec]                                       # 1 / sum: one per lane
 shape = [1, 128]
-row = "128 + 3 * step + 2"
 
 [abi]
 y                 = "CR2"

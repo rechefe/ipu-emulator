@@ -26,23 +26,18 @@ row_stride  = "1"                                    # one XMEM row per vector
 dup_index   = "128"                                  # the fold's duplicate-load element index
 qf          = "case_qf"                              # the case's QF half (0: FP32 ignores it)
 
-# The regions sit where the old harness put them: from row 128, the
-# input, the numerators and the output back to back, each rounded up to a
-# multiple of 128 rows (step), then the resident rows. Every region is pinned:
-# first fit in declaration order would put y right after x.
+# Every region is placed by first fit: each reaches the kernel through its CR,
+# so the compiler can put the input where the step before left it.
 [inputs.x]                                           # gw-lane slots, NEG_PAD padding (ipu_kernels.softmax.pack)
 shape = ["rows", "width"]
 pack = "col_slots_negpad"
-row = 128
 
 [outputs.y]
 shape = ["rows", "width"]
 pack = "col_slots_negpad"
-row = "128 + 2 * step"
 
 [scratch.num]                                        # numerators 2^(c * (x - max))
 shape = ["device_rows", 128]
-row = "128 + step"
 
 # C_VEC (c = log2(e) in every lane), then the keep row (1.0 on each slot's
 # width real columns, 0.0 on its padding), which the .asm reads as C_VEC's row
@@ -50,19 +45,15 @@ row = "128 + step"
 [scratch.log2e]
 shape = [2, 128]
 bytes = "../scratch.py:log2e_keep"
-row = "128 + 3 * step"
 
 [scratch.max]                                        # each lane's column max
 shape = [1, 128]
-row = "128 + 3 * step + 2"
 
 [scratch.rvec]                                       # each lane's 1 / sum
 shape = [1, 128]
-row = "128 + 3 * step + 3"
 
 [scratch.fold]                                       # the fold's scratch row
 shape = [1, 128]
-row = "128 + 3 * step + 4"
 
 [abi]
 y           = "CR2"

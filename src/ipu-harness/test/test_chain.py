@@ -475,6 +475,31 @@ def test_a_target_keeps_its_tensor_live_only_if_the_rest_is_unwritten(first, fre
     np.testing.assert_array_equal(out, X * 4)
 
 
+def test_reserve_at_a_row_places_it_there_but_not_on_a_held_tensor(first):
+    chain = Chain(E4)
+    assert chain.reserve(3, at=10).base_row == 10
+    chain.hold(chain.run(first, SCALE_2, {"x": X}).resident["y"])  # rows 64..65
+    with pytest.raises(ConfigurationError, match="reach the held tensor"):
+        chain.reserve(2, at=63)
+    with pytest.raises(ConfigurationError, match="not a row"):
+        chain.reserve(2, at=-1)
+
+
+def test_one_resident_may_be_two_inputs_of_a_step(tmp_path, first):
+    """x and r on the same rows: two reads of one tensor, no host copy."""
+    directory = _kernel(tmp_path, "twice")
+    toml = (directory / "kernel.toml").read_text()
+    toml = toml.replace("[outputs.y]", '[inputs.r]\nshape = ["rows", 128]\n\n[outputs.y]')
+    (directory / "kernel.toml").write_text(
+        toml.replace('s    = "CR5"', 's    = "CR5"\nr    = "CR6"')
+    )
+    twice = load_manifest(directory)
+    chain = Chain(E4)
+    y = chain.run(first, SCALE_2, {"x": X}).resident["y"]
+    out = chain.run(twice, SCALE_2, {"x": y, "r": y}).result.outputs["y"]
+    np.testing.assert_array_equal(out, X * 4)
+
+
 def test_reserve_counts_rows_in_the_chains_mode():
     chain = Chain(E4)
     rows = addressable_rows(ElementFormat.NX8)

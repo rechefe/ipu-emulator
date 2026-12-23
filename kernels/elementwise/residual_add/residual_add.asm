@@ -23,7 +23,7 @@
     numbers. LD.MULT.CYCLIC's index (LR0, always 0: FP32 fills the whole
     R_CYCLIC from one slot) is in R_CYCLIC element space.
 
-    ABI (kernel.toml [abi]; a, b and y at fixed rows 0, 1024 and 2048):
+    ABI (kernel.toml [abi]; a, b and y anywhere, each a table):
       CR0 = 0 (hardwired: starts the LRs)
       CR1 = 1 (hardwired: the identity scalar)
       CR2 = a, the base row          CR3 = b, the base row
