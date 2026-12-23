@@ -7,7 +7,10 @@ from pathlib import Path
 
 import pytest
 
+from ipu_as import template
 from ipu_as.errors import TemplateError
+from ipu_as.session import AssemblySession
+from ipu_as.template import Param, ParamSpec
 from ipu_emu.errors import ConfigurationError
 from ipu_harness.assembly import AssemblyCache, assemble, template_values
 from ipu_harness.manifest import KernelManifest, load_manifest
@@ -136,6 +139,60 @@ def test_the_cache_encodes_each_distinct_rendered_program_once(tmp_path):
     assemble(plan_case(uses_rows, {"rows": 3}, F.FP32), cache)
     assemble(plan_case(uses_rows, {"rows": 2}, variant("e4")), cache)
     assert cache.assembled == 3
+
+
+@pytest.fixture
+def renders(monkeypatch) -> list[str]:
+    """The name of each program rendered, in order."""
+    seen: list[str] = []
+    real = template.render
+
+    def render(text, inputs=None, **kwargs):
+        seen.append(kwargs["source_name"])
+        return real(text, inputs, **kwargs)
+
+    monkeypatch.setattr(template, "render", render)
+    return seen
+
+
+@pytest.mark.parametrize(
+    "line, count",
+    [
+        ("{# k #}    HALT ;; # k\n", 1),  # named in comments only
+        ("    HALT ;;\n{% if k > 99 %}    HALT ;;\n{% endif %}", 4),
+        ('    HALT ;;\n{% include "tail.asm.j2" %}\n', 4),  # it may read anything
+    ],
+)
+def test_a_program_is_rendered_again_only_for_a_value_it_may_read(tmp_path, renders, line, count):
+    # k is in no shape: a decode step's key_offset
+    toml = TOML.replace("s    = {", 'k    = { type = "int", min = 0, default = 0 }\ns    = {')
+    directory = tmp_path / "elementwise" / "scale"
+    directory.mkdir(parents=True)
+    (directory / "kernel.toml").write_text(toml)
+    (directory / "scale.asm").write_text(line)
+    (directory / "tail.asm.j2").write_text("    HALT ;;\n")
+    m = load_manifest(directory)
+    cache = AssemblyCache()
+    for k in (1, 2, 3, 4, 1):
+        assemble(plan_case(m, {"k": k}, F.FP32), cache)
+    assert len(renders) == count and cache.assembled == 1
+
+
+def test_a_value_the_program_does_not_read_is_still_checked(renders):
+    def session(value, **declared):
+        params = ParamSpec((Param("k", int, **declared),))
+        return AssemblySession("    HALT ;; # {{ 1 }}\n", defines={"k": value}, params=params)
+
+    cache = AssemblyCache()
+    cache.get(session(1))
+    cache.get(session(2))
+    assert len(renders) == 1
+    for bad in (True, 2.0, "two"):
+        with pytest.raises(TemplateError, match="'k' is .* not of type int"):
+            cache.get(session(bad))
+    cache.get(session(1, choices=(1,)))
+    with pytest.raises(TemplateError, match="not one of"):
+        cache.get(session(2, choices=(1,)))
 
 
 def test_includes_resolve_in_the_kernel_and_family_folders(tmp_path):

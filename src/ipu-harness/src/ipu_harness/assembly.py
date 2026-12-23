@@ -11,7 +11,8 @@ located error (the sandbox's strict undefined).
 An :class:`AssemblyCache` encodes each distinct rendered program once: two
 cases that render alike (a template that does not use ``rows`` renders alike
 for every ``rows``) share one assembly, and an included file is part of what
-renders. The harness imports no ``jinja2``.
+renders. A template that names no such int is not even rendered again (a
+decode step's ``key_offset``). The harness imports no ``jinja2``.
 """
 
 from __future__ import annotations
@@ -20,10 +21,11 @@ import hashlib
 from collections.abc import Mapping
 from pathlib import Path
 from types import MappingProxyType
-from typing import get_args
+from typing import Any, get_args
 
 from ipu_as.session import AssemblyResult, AssemblySession
 from ipu_as.template import REQUIRED, Param, ParamSpec
+from ipu_as.template import parse as parse_template
 from ipu_emu.errors import ConfigurationError
 from ipu_harness.abi import template_names
 from ipu_harness.manifest import ParamType
@@ -97,11 +99,18 @@ class AssemblyCache:
 
     It holds every program it has assembled, unbounded, so it lives as long as
     one run of a kernel's cases (the runner's, E06-11); without one every call
-    assembles. A hit raises the program's encoding warnings again.
+    assembles. A hit raises the program's encoding warnings again. A session
+    is not rendered again when it is given what an earlier one was (and no
+    file on its search path changed since), apart from the values of declared
+    ints its template does not name.
     """
 
     def __init__(self) -> None:
         self._results: dict[str, AssemblyResult] = {}
+        self._renders: dict[str, str] = {}  # what a session was given -> its program's digest
+        self._names: dict[str, frozenset[str] | None] = {}  # a source -> _names_read
+        #: The programs a caller has checked, by a key of its own (the runner's).
+        self.checked: set[str] = set()
         self.assembled = 0  #: how many programs were encoded (not served from the cache)
 
     @property
@@ -114,12 +123,18 @@ class AssemblyCache:
         """The session's program, encoded only if its rendered text is new.
 
         Args:
-            session: The program's assembly session (rendered here).
+            session: The program's assembly session (rendered here, if new).
 
         Returns:
             The assembled program, cached or new.
         """
-        digest = hashlib.sha256(session.render().encode("utf-8")).hexdigest()
+        if session.source not in self._names:
+            self._names[session.source] = _names_read(session.source)
+        given = _given(session, self._names[session.source])
+        digest = self._renders.get(given)
+        if digest is None:
+            digest = hashlib.sha256(session.render().encode("utf-8")).hexdigest()
+            self._renders[given] = digest
         cached = self._results.get(digest)
         if cached is not None:
             cached.reissue_warnings()
@@ -128,6 +143,50 @@ class AssemblyCache:
         self.assembled += 1
         self._results[digest] = result
         return result
+
+
+def _names_read(source: str) -> frozenset[str] | None:
+    """Every variable the template ``source`` names; ``None`` when that may not
+    be all it reads (it loads another template, or does not parse)."""
+    try:
+        todo: list[Any] = [parse_template(source)]
+    except Exception:  # noqa: BLE001 -- the render reports it
+        return None
+    names: set[str] = set()
+    while todo:
+        node = todo.pop()
+        kind = type(node).__name__
+        if kind in ("Include", "Import", "FromImport", "Extends"):
+            return None
+        if kind in ("Name", "NSRef"):
+            names.add(node.name)
+        todo.extend(node.iter_child_nodes())
+    return frozenset(names)
+
+
+def _given(session: AssemblySession, names: frozenset[str] | None) -> str:
+    """Everything ``session``'s render reads: its arguments, and each program
+    file on its search path as it is now.
+
+    A declared int without choices that the template does not name (``names``,
+    from :func:`_names_read`) stands as its type alone: the program cannot show
+    it, and any int passes the check the render makes of it.
+    """
+    unread = set()
+    if names is not None and session.params is not None:
+        ints = (p for p in session.params.params if p.type is int and p.choices is None)
+        unread = {p.name for p in ints} - names
+    defines = {
+        name: int if name in unread and type(value) is int else value
+        for name, value in session.defines.items()
+    }
+    files = [
+        (str(path), path.stat().st_mtime_ns, path.stat().st_size)
+        for directory in session.search_path
+        for path in sorted(directory.glob("*.asm*"))
+    ]
+    given = (session.name, session.source, defines, session.abi, session.params)
+    return repr((given, session.search_path, files))
 
 
 def assemble(

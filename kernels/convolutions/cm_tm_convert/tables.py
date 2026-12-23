@@ -13,6 +13,8 @@ the program's loads and stores, and each table gets the smallest consistent
 import importlib.util
 from pathlib import Path
 
+import numpy as np
+
 _spec = importlib.util.spec_from_file_location(
     "cm_tm_convert_walk", Path(__file__).with_name("walk.py")
 )
@@ -22,20 +24,18 @@ _spec.loader.exec_module(WALK)
 
 def split(rows, jump_back):
     """(repetitions, largest reach) as ipu_harness.table_trace.split counts them."""
-    reps, reach = 1, 0
-    previous = high = rows[0]
-    for row in rows:
-        if previous - row > jump_back:
-            reps, high = reps + 1, row
-        previous = row
-        high = max(high, row)
-        reach = max(reach, high - row)
-    return reps, reach
+    at = np.asarray(rows, dtype=np.int64)
+    again = np.concatenate([[0], np.cumsum(at[:-1] - at[1:] > jump_back)])
+    # The running maximum within each repetition: each one raised clear of the last.
+    raised = again * (int(at.max() - at.min()) + 1)
+    high = np.maximum.accumulate(at + raised) - raised
+    return int(again[-1]) + 1, int((high - at).max())
 
 
 def smallest(rows, region_rows=None):
     """The smallest jump_back whose split reaches back no further than it."""
-    over = 0 if region_rows is None else max(0, max(rows) - region_rows + 1)
+    over = 0 if region_rows is None else max(0, int(max(rows)) - region_rows + 1)
+    rows = np.asarray(rows, dtype=np.int64)
     jump_back = 0
     while True:
         reps, reach = split(rows, jump_back)
