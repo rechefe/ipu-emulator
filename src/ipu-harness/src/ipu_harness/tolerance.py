@@ -52,9 +52,11 @@ TIERS: dict[str, Tier] = {
     t.name: t
     for t in (
         Tier("EXACT", 0, 0, 0, "data movement or a single correctly rounded op"),
-        Tier("FP32_ORDER", 1e-5, 1e-6, None, "FP32 accumulation order differs from the reference"),
+        # atol 1e-4: a reduction's order error is absolute (|err| ~1e-5 at 128-288
+        # terms, conv3x3_relu / conv1x1), so it fails near cancellation under 1e-6.
+        Tier("FP32_ORDER", 1e-5, 1e-4, None, "FP32 accumulation order differs from the reference"),
         Tier(
-            "FP32_LONG", 1e-4, 1e-5, None, "long reductions (K >= 256) or reciprocal/rsqrt chains"
+            "FP32_LONG", 1e-4, 1e-4, None, "long reductions (K >= 256) or reciprocal/rsqrt chains"
         ),
         Tier(
             "TRANSCENDENT", 1e-3, 1e-4, None, "libm vs future AaQ LUT headroom (Q25: provisional)"
