@@ -1,5 +1,5 @@
 # The convolution variants (E07-17, E07-18, E07-20): kernels that differ from a
-# template only in parameter values. has_bias and apply_relu split each
+# template only in parameter values. has_bias and act split each
 # template's domain, so every combination routes to one entry: (false, false)
 # the plain kernel, (true, true) and (false, true) the bias + ReLU one (a zero
 # bias without has_bias; depthwise: its own *_relu entry), (true, false) the
@@ -9,7 +9,7 @@
 [[kernel]]
 name = "conv_universal"
 template = "conv_universal_tpl"
-params = { has_bias = false, apply_relu = false }
+params = { has_bias = false, act = 0 }
 doc = "3x3 stride-1 conv, no bias, no activation (FP32, width <= 128)"
 cases = [
     "default", "negative_outputs", "sweep_28x4", "sweep_56x4", "sweep_10x4", "sweep_32x32",
@@ -19,7 +19,7 @@ cases = [
 [[kernel]]
 name = "conv_universal_bn_activation"
 template = "conv_universal_tpl"
-params = { apply_relu = true }      # has_bias either: without one the bias is zero
+params = { act = 1 }      # has_bias either: without one the bias is zero
 doc = "3x3 stride-1 conv + folded batch-norm bias + ReLU (FP32, width <= 128)"
 cases = [
     "default", "negative_bias", "relu_no_bias", "sweep_28x4", "sweep_56x4", "sweep_10x4", "sweep_32x32",
@@ -31,7 +31,7 @@ cases = [
 [[kernel]]
 name = "conv_universal_bias"
 template = "conv_universal_tpl"
-params = { has_bias = true, apply_relu = false }
+params = { has_bias = true, act = 0 }
 doc = "3x3 stride-1 conv + bias, no activation (FP32, width <= 128)"
 cases = [
     "default", "negative_outputs", "negative_bias", "sweep_28x4", "sweep_56x4", "sweep_10x4",
@@ -41,14 +41,14 @@ cases = [
 [[kernel]]
 name = "pointwise_conv_unified"
 template = "pointwise_conv_tpl"
-params = { has_bias = false, apply_relu = false }
+params = { has_bias = false, act = 0, relu = false }
 doc = "1x1 conv2d, no bias, no activation (FP32, width <= 128)"
 cases = ["default", "sweep_128", "sweep_144", "sweep_256", "sweep_96x32", "sweep_3x5", "sweep_1x1", "sweep_layer"]
 
 [[kernel]]
 name = "pointwise_conv_unified_bn_activation"
 template = "pointwise_conv_tpl"
-params = { apply_relu = true }      # has_bias either: without one the bias is zero
+params = { act = 1, relu = true }      # has_bias either: without one the bias is zero
 doc = "1x1 conv2d + folded batch-norm bias + ReLU (FP32, width <= 128)"
 cases = [
     "default", "negative_bias", "relu_no_bias", "sweep_128", "sweep_144", "sweep_256", "sweep_96x32",
@@ -58,7 +58,7 @@ cases = [
 [[kernel]]
 name = "pointwise_conv_unified_bias"
 template = "pointwise_conv_tpl"
-params = { has_bias = true, apply_relu = false }
+params = { has_bias = true, act = 0, relu = false }
 doc = "1x1 conv2d + bias, no activation (FP32, width <= 128)"
 cases = [
     "default", "negative_bias", "sweep_128", "sweep_144", "sweep_256", "sweep_96x32", "sweep_3x5",
@@ -74,7 +74,7 @@ cases = [
 [[kernel]]
 name = "depthwise_conv_universal"
 template = "depthwise_conv_tpl"
-params = { has_bias = false, apply_relu = false, fpb = 28 }
+params = { has_bias = false, act = 0, fpb = 28 }
 doc = "3x3 stride-1 depthwise conv2d, no bias, no activation (FP32, width <= 128)"
 cases = [
     "default", "negative_outputs", "c28_16", "c32_16", "c16_32", "c50_64", "c4_8x128", "c30_16x128",
@@ -84,7 +84,7 @@ cases = [
 [[kernel]]
 name = "depthwise_conv_universal_bn_activation"
 template = "depthwise_conv_tpl"
-params = { has_bias = true, apply_relu = true, fpb = 25 }
+params = { has_bias = true, act = 1, fpb = 25 }
 doc = "3x3 stride-1 depthwise conv2d + folded batch-norm bias + ReLU (FP32, width <= 128)"
 cases = [
     "default", "negative_bias", "c25_16", "c32_16", "c16_32", "c50_64", "c4_8x128", "c30_16x128",
@@ -96,7 +96,7 @@ cases = [
 [[kernel]]
 name = "depthwise_conv_universal_bias"
 template = "depthwise_conv_tpl"
-params = { has_bias = true, apply_relu = false, fpb = 25 }
+params = { has_bias = true, act = 0, fpb = 25 }
 doc = "3x3 stride-1 depthwise conv2d + bias, no activation (FP32, width <= 128)"
 cases = [
     "default", "negative_outputs", "negative_bias", "c25_16", "c32_16", "c16_32", "c50_64",
@@ -106,7 +106,7 @@ cases = [
 [[kernel]]
 name = "depthwise_conv_universal_relu"
 template = "depthwise_conv_tpl"
-params = { has_bias = false, apply_relu = true, fpb = 25 }
+params = { has_bias = false, act = 1, fpb = 25 }
 doc = "3x3 stride-1 depthwise conv2d + ReLU, no bias (FP32, width <= 128)"
 cases = [
     "default", "relu_no_bias", "c25_16", "c32_16", "c16_32", "c50_64", "c4_8x128", "c30_16x128",

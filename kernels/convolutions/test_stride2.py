@@ -73,7 +73,7 @@ def test_stage_1_reads_the_templates_values(registry, name):
     case = _default(kernel)
     values = {k: v for k, v in case.values.items() if k in template.params}
     plan = plan_case(kernel, case.values, ElementFormat.FP32, case=case.decl)
-    plain = plan_case(template, values | dict(stride=1, fpb=28), ElementFormat.FP32)
+    plain = plan_case(template, values | dict(sh=1, sw=1, fpb=28), ElementFormat.FP32)
     names = [n for n in template.abi if n not in template.tensors]
     # kernel_rows (CR8, written, never read) is where the final output is parked.
     assert [n for n in names if n not in kernel.abi] == ["kernel_rows"]

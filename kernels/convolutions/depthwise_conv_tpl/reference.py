@@ -10,4 +10,7 @@ from ipu_kernels.reference.ops import conv2d
 def reference(x, filters, **params):
     """``act(depthwise conv2d(x, w, stride 1, padding 1) + b)``, w and b from ``filters``."""
     w = filters[:, 1:].reshape(filters.shape[0], 1, 3, 3)
-    return conv2d(x, w, filters[:, 0] if params["has_bias"] else None, **params)
+    return conv2d(
+        x, w, filters[:, 0] if params["has_bias"] else None, stride=1, padding=1,
+        groups=filters.shape[0], apply_relu=params["act"] == 1,
+    )  # fmt: skip

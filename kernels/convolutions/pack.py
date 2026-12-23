@@ -297,7 +297,7 @@ class Fpb28Filters:
 
     @staticmethod
     def _offset(plan: CasePlan) -> int:
-        return 1 if plan.params["has_bias"] or plan.params["apply_relu"] else 0
+        return 1 if plan.params["has_bias"] or plan.params["act"] else 0
 
     def rows(self, shape: tuple[int, ...], plan: CasePlan) -> int:
         """Two rows per super-block, ``ceil(channels / 28)`` per filter.
@@ -384,7 +384,7 @@ class DepthwiseFilters:
         """(first stored column, channels per block)."""
         if len(shape) != 2 or shape[1] != 10:
             raise ValueError(f"depthwise_filters lays out (channels, 10), not {shape}")
-        seeded = bool(plan.params["has_bias"] or plan.params["apply_relu"])
+        seeded = bool(plan.params["has_bias"] or plan.params["act"])
         first, fpb = (0, 25) if seeded else (1, 28)
         given = int(plan.params["fpb"] if "fpb" in plan.params else plan.derived["fpb"])
         if given != fpb:
