@@ -9,6 +9,8 @@ rows kb + c T + kt (c = 1 .. D - 1) and the next row's first; masked (no
 softcap) one mask row per (token, tile) from row 1 (the last one past m);
 the score rows, then the phantom rows. Softcap with a mask: s row 0, then per
 score row the next one and the row (written); mask rows (2 p + m) T + kt.
+Batches: the Q rows of batch b from b lq tq, its softcap pre-pass before its
+heads; the heads and KV heads numbered through the batches.
 """
 
 import importlib.util
@@ -31,16 +33,16 @@ def walk(p):  # noqa: C901, PLR0912 -- replays the program's loop nest
     soft, masked = bool(p["softcap_inv"]), p["masked"]
     rows = {"q": [], "qs": [], "k": [], "m": [], "s": []}
     qtab = "qs" if soft else "q"
-    if soft:
-        rows["q"] = list(range(lq * tq + 1))
-        rows["qs"] = list(range(lq * tq))
-    mrow = 0
-    for h in range(heads):
+    batch = p["batch"]
+    for h in range(batch * heads):
+        q0 = (h // heads) * lq * tq
+        if soft and h % heads == 0:
+            rows["q"] += list(range(q0, q0 + lq * tq + 1))
+            rows["qs"] += list(range(q0, q0 + lq * tq))
         kb = (h // group) * d * ts
-        j0 = h * d // 128
+        j0 = q0 + (h % heads) * d // 128
         rows["k"].append(kb)
         rows["m"].append(0)
-        mrow = 0
         for i in range(lq):
             rows[qtab] += [i * tq + j0, i * tq + j0 + 1]
             pp, m = divmod(i, 2)
@@ -54,11 +56,11 @@ def walk(p):  # noqa: C901, PLR0912 -- replays the program's loop nest
         if lq % 2:
             rows["s"] += [((h * npq + npq - 1) * t + kt) * 2 + 1 for kt in range(t)]
     if soft and masked:
-        n = 2 * heads * npq * t
+        n = 2 * batch * heads * npq * t
         rows["s"].append(0)
         for r in range(n):
             rows["s"] += [r + 1, r]
-        for _h in range(heads):
+        for _h in range(batch * heads):
             for pp in range(npq):
                 for kt in range(t):
                     rows["m"] += [2 * pp * ts + kt, (2 * pp + 1) * ts + kt]
@@ -72,15 +74,14 @@ def tables(plan):
     t = -(-lk // 128)
     tq = max(p["q_tiles"], -(-p["heads"] * p["head_dim"] // 128))
     out = {}
-    q_past = max(rows["q"] + rows["qs"]) + 1 - lq * tq if (rows["q"] or rows["qs"]) else 0
+    q_rows = p["batch"] * lq * tq
     for name in ("q", "qs", "k", "s"):
         if rows[name]:
-            size = {"q": lq * tq, "qs": lq * tq}.get(name)
+            size = {"q": q_rows, "qs": q_rows}.get(name)
             over = max(0, max(rows[name]) + 1 - size) if size else 0
             if name == "s":
                 over = 1 if (p["softcap_inv"] and p["masked"]) else 0
             out[name] = declare(rows[name], over)
-    del q_past
     mname = "m" if p["masked"] else "no_mask"
     msize = lq * max(p.get("kv_tiles", 0), t) if p["masked"] else 1
     out[mname] = declare(rows["m"], max(0, max(rows["m"]) + 1 - msize))
