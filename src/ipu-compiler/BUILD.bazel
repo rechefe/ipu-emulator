@@ -69,6 +69,158 @@ py_pytest_test(
     ],
 )
 
+# The planner's rules on small modules: fusion fallback, host reasons, free index ops.
+py_pytest_test(
+    name = "test_planner",
+    size = "medium",
+    srcs = ["test/test_planner.py"],
+    data = ["pytest.ini"],
+    deps = [
+        ":ipu_compiler_lib",
+        requirement("pytest"),
+    ],
+)
+
+# Every routed kernel is reached by selection over the zoo and the test blocks,
+# or listed in expected_kernels.py with why.
+py_pytest_test(
+    name = "test_kernels",
+    size = "large",
+    srcs = [
+        "test/expected_kernels.py",
+        "test/test_kernels.py",
+    ],
+    data = ["pytest.ini"] + glob(["graphs/*.pt2"]),
+    deps = [
+        ":ipu_compiler_lib",
+        ":test_blocks",
+        requirement("pytest"),
+    ],
+)
+
+# Layout assignment: the PBQP solver against brute force; a choice made for the reader.
+py_pytest_test(
+    name = "test_layout",
+    size = "small",
+    srcs = ["test/test_layout.py"],
+    data = ["pytest.ini"],
+    deps = [
+        ":ipu_compiler_lib",
+        requirement("pytest"),
+    ],
+)
+
+# Allocation: live blocks never share a row, rows reused, too big is an error.
+py_pytest_test(
+    name = "test_allocate",
+    size = "medium",
+    srcs = ["test/test_allocate.py"],
+    data = ["pytest.ini"],
+    deps = [
+        ":ipu_compiler_lib",
+        requirement("pytest"),
+    ],
+)
+
+# Graph files: weightless on disk, the same plan after a round trip.
+py_pytest_test(
+    name = "test_archive",
+    size = "small",
+    srcs = ["test/test_archive.py"],
+    data = ["pytest.ini"],
+    deps = [
+        ":ipu_compiler_lib",
+        requirement("pytest"),
+    ],
+)
+
+# Every graph file in graphs/ (written by graphs/export.py where the models'
+# packages are) plans as test/expected_gaps.py says: a new gap and a closed one fail.
+py_pytest_test(
+    name = "test_zoo",
+    size = "large",
+    srcs = [
+        "test/expected_gaps.py",
+        "test/test_zoo.py",
+    ],
+    data = ["pytest.ini"] + glob(["graphs/*.pt2"]),
+    imports = ["test"],
+    deps = [
+        ":ipu_compiler_lib",
+        requirement("pytest"),
+    ],
+)
+
+# Each piece of planning work done once, by count: table hooks, parses, stored rows.
+py_pytest_test(
+    name = "test_repeated_work",
+    size = "medium",
+    srcs = ["test/test_repeated_work.py"],
+    data = [
+        "graphs/vit_tiny.pt2",
+        "pytest.ini",
+    ],
+    deps = [
+        ":ipu_compiler_lib",
+        requirement("pytest"),
+        requirement("torch"),
+    ],
+)
+
+# The small blocks the tests share (test/blocks.py, test/physical_ai.py), a library so the
+# targets that import it do not collect test_blocks_run's tests too.
+py_library(
+    name = "test_blocks",
+    testonly = True,
+    srcs = [
+        "test/blocks.py",
+        "test/physical_ai.py",
+    ],
+    imports = ["test"],
+    deps = [requirement("torch")],
+)
+
+# The real DP3 step covered: kernels, aliases, seams, banks (no emulator run).
+py_pytest_test(
+    name = "test_dp3_plan",
+    size = "medium",
+    srcs = ["test/test_dp3_plan.py"],
+    data = ["pytest.ini"],
+    deps = [
+        ":ipu_compiler_lib",
+        requirement("pytest"),
+    ],
+)
+
+# The verifier: each check names its pass and the first violation, on a plan or
+# graph with one thing broken.
+py_pytest_test(
+    name = "test_verify",
+    size = "small",
+    srcs = ["test/test_verify.py"],
+    data = ["pytest.ini"],
+    deps = [
+        ":ipu_compiler_lib",
+        requirement("pytest"),
+        requirement("torch"),
+    ],
+)
+
+# Plans pinned as text (test/golden/): an MLP with a residual, an attention
+# block, a CNN block. Regenerate with IPU_UPDATE_GOLDENS=1 (see the test).
+py_pytest_test(
+    name = "test_plan_golden",
+    size = "medium",
+    srcs = ["test/test_plan_golden.py"],
+    data = ["pytest.ini"] + glob(["test/golden/*.plan.txt"]),
+    deps = [
+        ":ipu_compiler_lib",
+        ":test_blocks",
+        requirement("pytest"),
+        requirement("torch"),
+    ],
+)
+
 # Kernel cycle models (data/cycles.json, from fit_cycles.py): every routed
 # kernel covered; the points of the fitted models, the only ones the file
 # keeps, reproduced and agreeing with fresh emulator runs.
@@ -80,6 +232,49 @@ py_pytest_test(
     deps = [
         ":ipu_compiler_lib",
         requirement("pytest"),
+    ],
+)
+
+# The decode-step models with KV caches (test/decode.py), proved in torch alone:
+# step by step equals the whole sequence, and each exports.
+py_library(
+    name = "test_decode_lib",
+    testonly = True,
+    srcs = ["test/decode.py"],
+    imports = ["test"],
+    deps = [requirement("torch")],
+)
+
+py_pytest_test(
+    name = "test_decode_models",
+    size = "small",
+    srcs = ["test/test_decode_models.py"],
+    data = ["pytest.ini"],
+    deps = [
+        ":test_decode_lib",
+        requirement("pytest"),
+        requirement("torch"),
+    ],
+)
+
+# SmolVLA's structure with KV caches (test/vla.py), proved in torch alone.
+py_library(
+    name = "test_vla_lib",
+    testonly = True,
+    srcs = ["test/vla.py"],
+    imports = ["test"],
+    deps = [requirement("torch")],
+)
+
+py_pytest_test(
+    name = "test_vla_models",
+    size = "small",
+    srcs = ["test/test_vla_models.py"],
+    data = ["pytest.ini"],
+    deps = [
+        ":test_vla_lib",
+        requirement("pytest"),
+        requirement("torch"),
     ],
 )
 

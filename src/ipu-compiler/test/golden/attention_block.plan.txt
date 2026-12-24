@@ -1,0 +1,15 @@
+  0 STEP 0 layernorm_rows [LayerNorm 128 x20] nodes=layer_norm in: x=x:model_input[input]x20 gamma=p_ln_weight:constant[param]x1 beta=p_ln_bias:constant[param]x1 out: y=step0.y@0x20
+  1 STEP 1 gemm_tm [Linear 128->128 x20] nodes=linear.0_128 in: x=layer_norm:resident[step 0]x20 w=p_qkv_weight.0_128:constant[param]x128 b=p_qkv_bias.0_128:constant[param]x1 out: y=step1.y@0x20
+  2 STEP 2 gemm_tm [Linear 128->128 x20 ^T] nodes=linear.128_256 in: x=layer_norm:resident[step 0]x20 w=p_qkv_weight.128_256:constant[param]x128 b=p_qkv_bias.128_256:constant[param]x128 out: yc=step2.yc@0x128
+  3 STEP 3 gemm_tm [Linear 128->128 x20 ^T] nodes=linear.256_384 in: x=layer_norm:resident[step 0]x20 w=p_qkv_weight.256_384:constant[param]x128 b=p_qkv_bias.256_384:constant[param]x128 out: yc=step3.yc@0x128
+  4 ELIDED squeeze aten.as_strided.default of linear.0_128 on ipu@0x20
+  5 ELIDED squeeze_1 aten.as_strided.default of linear.128_256 on ipu@0x128
+  6 ELIDED squeeze_2 aten.as_strided.default of linear.256_384 on ipu@0x128
+  7 STEP 4 attn_scores_hd [Attention scores 2/2 heads x 64, 20x20] nodes=scaled_dot_product_attention.scores in: q=squeeze:resident[step 1]x20 k=squeeze_1:resident[step 2]x128 out: s=step4.s@0x40
+  8 STEP 5 attn_softmax_tm [Attention softmax 2 heads, 20x20] nodes=scaled_dot_product_attention.exp,scaled_dot_product_attention.rsum in: s=scaled_dot_product_attention.scores:resident[step 4]x40 out: e=step5.e@0x40 rv=step5.rv@0x2
+  9 STEP 6 attn_v_hd [Attention P.V 2/2 heads x 64, 20x20] nodes=scaled_dot_product_attention in: e=scaled_dot_product_attention.exp:resident[step 5]x40 rv=scaled_dot_product_attention.rsum:resident[step 5]x2 v=squeeze_2:resident[step 3]x128 out: o=step6.o@0x20
+ 10 ELIDED permute_1 aten.permute.default of scaled_dot_product_attention on ipu@0x20
+ 11 ELIDED view_1 aten.view.default of permute_1 on ipu@0x20
+ 12 STEP 7 gemm_tm [Linear 128->128 x20 +residual] nodes=linear_1,add in: x=view_1:resident[step 6]x20 w=p_proj_weight:constant[param]x128 b=p_proj_bias:constant[param]x1 r=x:model_input[input]x20 out: y=step7.y@0x20
+buffers: step0.yx20 step1.yx20 step2.ycx128 step3.ycx128 step4.sx40 step5.ex40 step5.rvx2 step6.ox20 step7.yx20
+outputs: add
