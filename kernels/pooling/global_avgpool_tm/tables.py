@@ -1,6 +1,6 @@
 """global_avgpool_tm's XMEM tables (``[kernel] tables``): x is walked
 tile-outer (rows p * T + j, p inner), each tile's last word loading x[0, j +
-1], the last tile's row T (past x when pixels = 1); the hook replays the rows
+1], the last tile's row T (past x when pixels = 1; one tile: its last row again); the hook replays the rows
 in program order and splits them as ``ipu_harness.tables`` does."""
 
 
@@ -35,7 +35,8 @@ def tables(plan):
     pixels, tiles = plan.params["pixels"], -(-plan.params["channels"] // 128)
     walk = [0]
     for j in range(tiles):
-        walk += [j + p * tiles for p in range(1, pixels)] + [j + 1]
+        walk += [j + p * tiles for p in range(1, pixels)]
+        walk.append(pixels - 1 if tiles == 1 and pixels > 1 else j + 1)
     return {
         "x": declare(walk, pixels * tiles),
         "y": declare(list(range(tiles)), tiles),

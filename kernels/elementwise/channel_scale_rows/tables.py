@@ -1,5 +1,6 @@
-"""channel_scale_rows' XMEM tables (``[kernel] tables``): x is walked
-tile-outer (rows t * T + j, t inner), the last tile prefetching row T; G reads
+"""channel_scale_rows' XMEM tables (``[kernel] tables``): x is walked a
+block at a time, in it tile-outer (rows t * T + j, t inner), a block's last
+tile prefetching its first row T (one tile: the last row again); G reads
 s rows 0 .. T (one past) and writes g; the hook replays the rows in program
 order and splits them as ``ipu_harness.tables`` does."""
 
@@ -33,10 +34,15 @@ def declare(rows, region_rows):
 
 def tables(plan):
     rows, tiles = plan.params["rows"], -(-plan.params["features"] // 128)
-    order = [t * tiles + j for j in range(tiles) for t in range(rows)]
+    br, order, walk = plan.derived["br"], [], []
+    for first in range(0, rows, br):
+        n = min(br, rows - first)
+        block = [(first + t) * tiles + j for j in range(tiles) for t in range(n)]
+        order += block
+        walk += [*block, first * tiles + tiles if tiles > 1 else block[-1]]
     return {
-        "x": declare([0, *order[1:], tiles], rows * tiles),
+        "x": declare(walk, rows * tiles),
         "s": declare(list(range(tiles + 1)), tiles),
-        "g": declare(list(range(tiles)) * 2, tiles),
+        "g": declare(list(range(tiles)) * (1 + -(-rows // br)), tiles),
         "out": declare(order, rows * tiles),
     }

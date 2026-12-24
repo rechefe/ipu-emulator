@@ -1,0 +1,166 @@
+# gemm_tm_blocked: gemm_tm's token-major linear, y[t, o] = act_out(seed[t, o] +
+# SUM_i W[o, i] * x[t, i]), with each weight row fetched once a token block
+# instead of once a token. FP32. For weights that do not fit the banks: gemm_tm
+# streams all of W in again for every token (SigLIP's fc1 over 1024 tokens: 2.3
+# GiB); here a block of tokens runs over a stretch of W that stays in 3 banks.
+# One program a (seed, activation), for every shape (gemm_tm_blocked.asm).
+[kernel]
+op = "linear_tm"
+formats = ["fp32"]                       # ACTIVATE.EXACT
+tables = "tables.py:tables"
+cycles = "cycles.py:cycles"
+
+[params]
+batch        = { type = "int", min = 1, max = 64, default = 1 }   # groups of tokens stacked in x and y: more token rows
+tokens       = { type = "int", min = 1, max = 4096 }
+in_features  = { type = "int", min = 2, max = 16384 }             # in % 128 = 1 refused (derived lanes_ok)
+out_features = { type = "int", min = 1, max = 65536 }
+has_bias     = { type = "bool", default = false }
+has_residual = { type = "bool", default = false }
+act_out      = { type = "int", choices = [0, 1, 2, 3, 4, 5, 6, 7], default = 0 }   # gemm_tm's codes
+cm_out       = { type = "bool", choices = [false], default = false }   # gemm_tm's channel-major output is not here
+block_tokens = { type = "int", min = 0, max = 2048, default = 0 }      # tokens a block (0: the most whose x and y rows span 2048)
+
+[derived]
+rows     = "batch * tokens"
+ct_in    = "ceil(in_features / 128)"
+ct_out   = "ceil(out_features / 128)"
+r_last   = "out_features - 128 * (ct_out - 1)"         # lanes of the last output tile
+agg      = "min(1, max(0, in_features + 1 - ct_in * r_last)) * min(1, r_last - 1)"   # by AGG when cheaper (gemm_tm's rule), from 2 lanes
+n_ve     = "ct_out - agg"
+in_last  = "in_features - 128 * (ct_in - 1)"
+lanes_ok = "1 / min(1, in_last - 1)"                   # not whole (refused) at 1
+tb_most  = "2048 // max(ct_in, ct_out)"
+tb       = "min(rows, block_tokens + tb_most * max(0, 1 - block_tokens))"   # tokens a block
+n_tb     = "ceil(rows / tb)"
+t_last   = "rows - tb * (n_tb - 1)"                    # the last block's
+n_ib     = "ceil(ct_in / 16)"                          # input blocks of 16 tiles
+ctl      = "ct_in - 16 * (n_ib - 1) - 1"               # the last one's tiles - 1
+h_out    = "halves(ct_out, n_ve)"
+h_in     = "halves(ctl, 15)"
+h_step   = "halves((ct_in - 15 + 65536) % 65536, ct_in - ctl)"             # last x row of a (token, block) -> the next token's first
+h_bound  = "halves((in_last + 65533) % 65536, (r_last + 65534) % 65536)"   # a half reads sign-extended: -1 = 65535
+h_tok    = "halves((r_last + 65533) % 65536, tb - 1)"
+h_tail   = "halves(t_last - 1, tb * ct_in)"
+yt_last  = "(n_tb - 1) * tb * ct_out - ct_out"         # the last block's first y row - ct_out
+ds_yt    = "halves(ds(128), tb * ct_out)"
+
+[inputs.x]
+shape = ["batch * tokens", "in_features"]              # row t * ct_in + j, zero past in
+
+[inputs.w]
+shape = ["out_features", "in_features"]                # torch's Linear weight
+pack = "gemm_weights"                                  # gemm_tm's rows: VE (ot, i), then AGG (it, o)
+
+[inputs.b]
+shape = ["out_features"]
+pack = "gemm_bias"                                     # ceil(out / 128) rows, lane o % 128
+when = "has_bias"
+
+[inputs.r]
+shape = ["batch * tokens", "out_features"]             # y's layout
+when = "has_residual"
+
+[outputs.y]
+shape = ["batch * tokens", "out_features"]             # row t * ct_out + ot, zero past out
+
+[scratch.ps]                                           # a block's partial sums of one output tile, a row a token
+shape = ["tb", 128]
+
+[abi]
+x       = "CR2"
+w       = "CR3"
+b       = { register = "CR4", when = "has_bias" }
+r       = { register = "CR5", when = "has_residual" }
+y       = "CR6"
+ps      = "CR7"
+h_out   = "CR8"
+h_in    = "CR9"
+h_step  = "CR10"
+h_bound = "CR11"
+h_tok   = "CR12"
+h_tail  = "CR13"
+yt_last = "CR14"
+ds_yt   = "CR15"
+
+[golden]
+reference = "reference.py:reference"
+tolerance = { fp32 = "FP32_LONG" }                     # up to 16384 fp32 ACC.ADD terms a lane
+
+[cases.default]                                        # SmolVLA's VLM o_proj, a few tokens (agg tile: out % 128 = 64)
+tokens = 3
+in_features = 960
+out_features = 960
+has_residual = true
+generator = "gen.py:fan_in"
+
+[cases.seeds]                                          # every seed on VE + AGG tiles, 3 token blocks, the last partial
+tokens = 8
+in_features = 130
+out_features = 160
+has_bias = [false, true]
+has_residual = [false, true]
+block_tokens = 3
+generator = "gen.py:fan_in"
+
+[cases.seeds_blocks]                                   # every seed over 2 input blocks: partial sums out and in
+tokens = 3
+in_features = 2200
+out_features = 140
+has_bias = [false, true]
+has_residual = [false, true]
+block_tokens = 2
+act_out = 1
+generator = "gen.py:fan_in"
+
+[cases.three_blocks]                                   # 3 and 4 input blocks, the last one full and one tile
+tokens = 3
+in_features = [6144, 6200]
+out_features = [130, 100]
+has_bias = true
+generator = "gen.py:fan_in"
+
+[cases.acts]
+tokens = 3
+in_features = 130
+out_features = 200
+has_bias = true
+act_out = [1, 2, 3, 4, 5, 6, 7]
+generator = "gen.py:fan_in"
+
+[cases.edges]                                          # one / two lanes, one token, AGG only and VE only
+tokens = [1, 2]
+in_features = [2, 128, 131]
+out_features = [1, 2, 129, 256]
+generator = "gen.py:fan_in"
+
+[cases.batch]
+batch = 2
+tokens = 3
+in_features = 200
+out_features = 150
+has_residual = true
+block_tokens = 4
+generator = "gen.py:fan_in"
+
+[cases.fc1]                                            # SigLIP fc1 768 -> 3072 + bias, gelu_tanh
+tokens = 3
+in_features = 768
+out_features = 3072
+has_bias = true
+act_out = 2
+generator = "gen.py:fan_in"
+
+[cases.connector]                                      # modality_projection 12288 -> 960
+tokens = 2
+in_features = 12288
+out_features = 960
+generator = "gen.py:fan_in"
+tier = "nightly"
+
+[benchmark]                                            # SmolVLA: SigLIP fc1 / fc2 / qkv, the VLM's and the expert's MLPs, the connector
+per = "tokens"
+points = [
+    { tokens = 50, in_features = 720, out_features = 2048, act_out = 1 },
+    { tokens = 50, in_features = 2048, out_features = 720, has_residual = true },
+]

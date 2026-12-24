@@ -1,0 +1,119 @@
+# attn_v_hd_blocked: attn_v_hd's token-major attention output, o[i, D h + c] =
+# rv[h, i] SUM_s e[h, i, s] v^T[(D g + c), s], for heads that fill whole O tiles
+# (head_dim 8, 16, 32, 64, 128 or 256), FP32. Its staging rows are one O tile's
+# (128 / D heads by lq), not every head's: SigLIP-B's 12 x 64 heads over 1024
+# tokens take 3 banks of them, not 13. Same tensors as attn_v_hd: a drop-in.
+[kernel]
+op = "attn_v_hd"
+formats = ["fp32"]                         # ACTIVATE.EXACT identity stores
+tables = "tables.py:tables"
+cycles = "cycles.py:cycles"
+
+[params]
+batch    = { type = "int", choices = [1], default = 1 }       # batches of heads: attn_v_hd's
+heads    = { type = "int", min = 1, max = 64 }
+kv_heads = { type = "int", min = 1, max = 64 }
+head_dim = { type = "int", choices = [8, 16, 32, 64, 128, 256], default = 64 }
+lq       = { type = "int", min = 1, max = 2048 }
+lk       = { type = "int", min = 1, max = 8192 }
+kv_tiles = { type = "int", choices = [0], default = 0 }       # a longer V^T layout: attn_v_hd's
+
+[derived]
+group   = "heads / kv_heads"
+t       = "ceil(lk / 128)"
+np      = "ceil(lq / 2)"
+w       = "min(head_dim, 128)"             # channels a virtual head
+hv      = "heads * (head_dim / w)"         # virtual heads: two a 256 head
+m       = "128 / w"                        # virtual heads an O tile
+nbh     = "ceil(np / 64)"                  # rv rows a head
+hstride = "2 * np * t"
+hend    = "heads * hstride"
+h_t     = "halves(t - 1, lq)"
+h_w     = "halves(w - 1, w - 4)"
+h_v     = "halves(t, w * t)"
+h_e     = "halves(2 * t, group)"
+h_step  = "halves((65537 - w * t) % 65536, (65537 - w * t + t) % 65536)"   # V^T back to the unit's first row / on to the next tile's
+h_o     = "halves(nbh, ceil(hv * w / 128))"
+ds_c    = "halves(ds(128), 127)"
+
+[inputs.e]
+shape = ["heads * np * t * 2", 128]        # attn_softmax_tm's numerators, pair-interleaved
+
+[inputs.rv]
+shape = ["heads * nbh", 128]               # row h * nbh + i // 128, lane i % 128
+
+[inputs.v]
+shape = ["kv_heads * head_dim", "lk"]      # row (head_dim g + c) * T + kt
+
+[outputs.o]
+shape = ["lq", "heads * head_dim"]         # row i * ceil(heads head_dim / 128) + j
+
+[scratch.st]                               # a zero row, then one O tile's staging rows s * lq + i
+shape = ["min(m, hv) * lq + 1", 128]
+
+[abi]
+e       = "CR2"
+v       = "CR3"
+o       = "CR4"
+st      = "CR5"
+rv      = "CR6"
+h_t     = "CR7"
+h_w     = "CR8"
+h_v     = "CR9"
+h_e     = "CR10"
+h_step  = "CR11"
+hstride = "CR12"
+hend    = "CR13"
+h_o     = "CR14"
+ds_c    = "CR15"
+
+[golden]
+reference = "reference.py:reference"
+tolerance = { fp32 = "FP32_LONG" }         # an lk-term fp32 sum, then * rv
+
+[cases.default]                            # SigLIP-B's 64-wide heads, an odd count: the last O tile half full
+heads = 3
+kv_heads = 3
+head_dim = 64
+lq = 5
+lk = 256
+generator = "gen.py:pv"
+
+[cases.head_dims]
+heads = [1, 6]
+kv_heads = 1
+head_dim = [8, 16, 32, 64, 128, 256]
+lq = 3
+lk = 130
+generator = "gen.py:pv"
+
+[cases.full_tile]                          # 16 heads an O tile, then a tile of 4
+heads = 20
+kv_heads = 5
+head_dim = 8
+lq = 2
+lk = 20
+generator = "gen.py:pv"
+
+[cases.groups]
+heads = 6
+kv_heads = [2, 3, 6]
+head_dim = [32, 256]
+lq = 2
+lk = 40
+generator = "gen.py:pv"
+
+[cases.many_queries]                       # two and three rv rows a head
+heads = 2
+kv_heads = 1
+head_dim = [8, 256]
+lq = [128, 130]
+lk = 5
+generator = "gen.py:pv"
+
+[benchmark]
+per = "heads"
+points = [
+    { heads = 12, kv_heads = 12, head_dim = 64, lq = 1024, lk = 1024 },
+    { heads = 8, kv_heads = 1, head_dim = 256, lq = 256, lk = 256 },
+]

@@ -64,6 +64,7 @@ def kernel_test(family: str, name: str, file: str | None = None):
 #: parameters by name: the order the mappings pass them in.
 STATED = {
     ("elementwise", "channel_scale_rows"): ("rows", "features"),
+    ("elementwise", "gated_residual_rows"): ("tokens", "features"),
     ("elementwise", "rope"): ("heads", "head_dim", "tokens"),
     ("pooling", "global_avgpool_tm"): ("pixels", "channels"),
 }
@@ -91,15 +92,15 @@ def check_head_dim(family: str, name: str, head_dim: int) -> None:
         raise ValueError(f"{name} does not take head_dim {head_dim}: {error.reason}") from error
 
 
-# --- mirrored header formulas ------------------------------------------------
-# TODO: these two kernels' test files check their cycles inline and expose no
-# ``expected_cycles``. Load them like the others once each kernel pins one; until then
-# ``test_mirrored_formulas.py`` runs the kernel and compares.
-
-
 def gated_residual_cycles(tokens: int, features: int) -> int:
-    """gated_residual_rows (one add / blend over ``tokens`` rows): ``tiles (2 tokens + 1) + 3``."""
-    return cdiv(features, LANES) * (2 * tokens + 1) + 3
+    """gated_residual_rows (one add / blend over ``tokens`` rows)."""
+    return cycles_of("elementwise", "gated_residual_rows")(tokens, features)
+
+
+# --- mirrored header formula --------------------------------------------------
+# TODO: rope_tm's test checks its cycles inline and exposes no ``expected_cycles``.
+# Load it like the others once the kernel pins one; until then
+# ``test_mirrored_formulas.py`` runs the kernel and compares.
 
 
 def rope_tm_cycles(tokens: int, features: int, head_dim: int) -> int:

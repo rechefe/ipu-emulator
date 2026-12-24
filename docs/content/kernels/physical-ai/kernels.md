@@ -50,6 +50,7 @@ Kernels under `kernels/attention/`.
 | `attn_softmax_tm` | softmax over the keys, `scale * log2(e)` folded into the `exp2`; emits the numerators and `1 / sum`, and `attn_v_tm` applies the `1 / sum` in its re-pack | [section](#token-major-kernel-notes) | Used by SmolVLA |
 | `attn_v_tm` | `P V` as lane dot products, O back token-major for `o_proj` | [section](#token-major-kernel-notes) | Used by SmolVLA |
 | `attn_scores_hd`, `attn_v_hd` | token-major attention for an even `head_dim` of 6 to 128, or 256, MHA / GQA / MQA, `lq` 1 to 2048, `lk` up to 8192, optional mask and softcap | [section](#attn_scores_hd-and-attn_v_hd) | pi0, OpenVLA, RDT, GR00T, Octo, DINO-WM; per-model cycles in the section |
+| `attn_v_hd_blocked` (op `attn_v_hd`) | `attn_v_hd` for heads that fill whole output tiles (`head_dim` 8 to 128 a power of two, or 256): one output tile's heads are staged at a time, `128 / D * lq + 1` rows instead of `heads * lq + 1` | `cycles.py`; 2 words a (head, query) in the re-pack, not 3 | SigLIP-B 12 x 64 over 1024 tokens: 3 banks of staging, not 13 (`attn_v_hd` does not fit the 16) |
 | `attn_scores_hd`, `attn_v_hd` `kv_tiles` | K^T / mask laid out for `Ts` >= `T` tiles; the host issues one call per query block and each computes only its visible key tiles | words unchanged, tiles cut | Octo attention **-24.6%**, causal 1024x1024 **-42.4%**. `attn_*_tm` has no `kv_tiles` yet |
 | `attn_decode_hd` | one-query (`lq` = 1) decode attention in one call over the existing K^T / V^T cache: all heads, `D` one of 16, 32, 48, 64, 72, 96, 128, 256, GQA / MQA, keys past `lk` cut by a DS tail, scale in `exp2_scale` | per head `3 + T D + (T = 1: 6, else 4 T + 1)` + P.V + tail 3 (exact form in the header) | 1.31x over the three-call sum at `lk` 16, 4 x 48 (locomotion), 1.14x Gato (`lk` 300), 1.06x OpenVLA |
 | `attn_scores_hd`, `attn_v_hd`, `attn_decode_hd` `head_dim` 16 / 32 | `D` 16 and 32 join 48, 64, 72, 96, 128 and 256 (the floor of 48 was only the parameter list) | formulas unchanged | Gato attention (24 heads x 32) -32% against padding to 48; decode -30% |
@@ -68,6 +69,7 @@ Kernels under `kernels/convolutions/`.
 |---|---|---|---|
 | `conv1d_tm` (op `conv1d`) | time-major Conv1d: k5 blocks, the k3 stride-2 downsample, the 1x1 convs | [section](#conv1d_tm-and-conv_transpose1d_tm) | Used by DP3 |
 | `conv_transpose1d_tm` (op `conv_transpose1d`) | time-major ConvTranspose1d(k4, stride 2, pad 1), the UNet's Upsample1d | [section](#conv1d_tm-and-conv_transpose1d_tm) | Used by DP3 |
+| `conv1d_tm_blocked`, `conv_transpose1d_tm_blocked` | the same operations and layouts, a tap's weight rows run over every output step before the next tap's, partial sums in a scratch: each weight row is read from DRAM once, not once a step | `cycles.py`; one word more a (step, tap), 0.1 to 0.3% from 512 channels up | DP3's 2048 to 2048 k 5 over 4 steps: 20 MiB, not 81 |
 | `conv2d_tm` | 2-D lift of `conv1d_tm`: pixel-major, channels in the lanes, kernel 1 to 7, stride 1 to 4, edges clipped at run time, optional residual seed | [section](#conv2d_tm-and-dwconv2d_tm) | ResNet-18 (ACT, Diffusion Policy, HPT), RT-1, Octo |
 | `dwconv2d_tm` | depthwise form of `conv2d_tm` for MBConv | [section](#conv2d_tm-and-dwconv2d_tm) | EfficientNet-B3 (RT-1) |
 | `conv2d_tm_c64` | `conv2d_tm` for `cin` <= 64, `cout` <= 128; `cout` <= 64 packs two output pixels a row (layout P64) | [section](#resnet-and-vision-encoder-pieces) | ResNet-18 layer1 |
@@ -100,6 +102,7 @@ Kernels under `kernels/linear/`.
 | `gemv_act` (op `linear_act`) | batch-1 / small-batch linear with relu or mish before and after | [section](#gemv_act) | Used by DP3 |
 | `pointnet_layer` (op `linear_layernorm_relu`) | a PointNet point layer: Linear, LayerNorm, ReLU | [section](#pointnet_layer-and-maxpool_points) | Used by DP3 |
 | `gemm_tm` (op ``linear_tm``) | every SmolVLA linear: `y = act_out(seed + W a)`; seed none / bias / residual / both; `act_out` none / silu / gelu_tanh / relu; `gated` reads `silu(g) * u`; `cm_out` writes K / V channel-major | [section](#gemm_tm-gate-activation-and-output-activations) | Used by SmolVLA |
+| `gemm_tm_blocked` (op `linear_tm`) | `gemm_tm`'s token-major linear (no `cm_out`, `gated` or pitched rows) with a block of tokens run over a stretch of W of at most 2048 rows, partial sums in a scratch: W is read once a token block, not once a token | `cycles.py`; within 0.1% of `gemm_tm` | SigLIP fc1 768 to 3072 over 1024 tokens: W read 13 times, not 1024 (29 MiB, not 2.3 GiB) |
 | `gemm_tm` `cm_row`, pitched output | `cm_row`: 1-token K / V cache append (switches in automatically where cheaper, cache <= 255 key tiles); pitched: `y` and `r` rows at `t P + ot` | `cm_row`: `15 + c0 + 3 G (R + 1) + ct_out (in + ct_in + 1)`; pitch adds none | OpenVLA decode k / v 270k to 140k (about 13% of a decode step); DreamerV3 block-GRU outputs into one tensor. `out_pitch > 0` with `pitched = false` is not refused |
 | `patchify_tm` | on-chip ViT patchify from a pixel-major image: no host im2col (`P C` <= 127) | `4 + tokens (3 P + 4) + gh (2 + cl)` | 224 px, patch 14: 11,828 cycles, +1.3% on SigLIP's patch GEMM |
 | `pfn_pillar` | PointPillars' pillar feature net fused: Linear 9 to cout + BN (folded) + ReLU + max over the pillar's points, one cout row a pillar; the 9 features are linear in (u, v, z, r) plus a per-pillar constant, so 4 MACs a point a channel; the host fills padding lanes with copies of real points and the zero padding's relu(b) is a floor; cout 2 to 64, <= 128 points | `11 + pillars (5 cout + 14)` | 12,000 pillars x 64: 4,008,011 against `gemm_tm`'s pinned formula + an `ACC.MAX` word a row 18,051,516 (4.5x) |
@@ -819,7 +822,8 @@ short sequences (49 or 17 keys fill under half of one 128-lane tile).
 - **`gated_residual_rows` (new).** `out = r + gate * y`, openpi's gated
   residual; `y`, `r`, `out` are `["tokens", "features"]`, `gate` is
   `["features"]`, and `out` may be bound to `r`'s table (in place). Cycles
-  `T (2 tokens + 1) + 3`: 50 x 1024 is 811. Doing it as a `gemm_tm` gate would
+  `T (2 tokens + 1) + 4`: 50 x 1024 is 812. Past 2048 rows it runs in blocks of
+  tokens, `T + 3` words each, so the rows are read once, not once a tile. Doing it as a `gemm_tm` gate would
   cost the same 2 MULT an output row and would fold the gate into W each step.
 - **`rmsnorm_heads_tm` (new).** Per-head RMSNorm of token-major q or k,
   `head_dim` 64, heads even, learned weight (RDT). A prefix-only `AGG.SUM`
@@ -920,7 +924,8 @@ depthwise layers of EfficientNet-B3 (300x300) 10% to 45%: 10% at 40 channels,
   pixels`; 7 x 7 x 512: 200.
 - **`channel_scale_rows`.** `out = gate(s) * x` per channel, `gate` none or
   sigmoid (the excite of squeeze-excite). CR2 x, CR3 s, CR4 gate table, CR5 out,
-  CR6..CR9 tile and row counts and the gate, CR15 DS | QF. Cycles `3 + tiles (rows + 2)`; 28 x 28 x 384: 2,361.
+  CR6..CR9 tile and row counts and the gate, CR15 DS | QF. Cycles `4 + tiles (rows + 2)`; past 2048 rows, `tiles + 2` more a block of
+  2048, so x is read once, not once a tile.
 - **`spatial_softmax_tm`.** robomimic's keypoint layer: per channel, softmax
   over the `N = H * W` pixels (2 <= N <= 128), then E[x] and E[y] as rows
   `[2, C]`. CR2 x, CR3 y, CR4 pixel positions, CR5 scratch, CR6 tiles | N, CR7 `log2(e) /
@@ -936,10 +941,10 @@ depthwise layers of EfficientNet-B3 (300x300) 10% to 45%: 10% at 40 channels,
   tile, no FiLM, T >= 2: `48 + 4 T + 7 G`. Layer1 of crop 76 (19 x 19 x 64,
   G 4): 879; the stem GroupNorm + ReLU (38 x 38, G 4): 5,852.
 - **`gated_residual_rows` `act`.** `out = act(r + gate y)`, `act` 0 or relu
-  (CR10); the cycle count is unchanged, `T (2 tokens + 1) + 3`. ResNet's block
+  (CR10); the cycle count is unchanged, `T (2 tokens + 1) + 4`. ResNet's block
   exit is gate = 1, relu: 56 x 56 x 64 on P64 (1,568 rows, 128 lanes) is
-  3,140 cycles. pi0's flow Euler update `x += dt v` is gate = dt over 50 x 32:
-  104 cycles.
+  3,141 cycles. pi0's flow Euler update `x += dt v` is gate = dt over 50 x 32:
+  105 cycles.
 
 ### KV-cache append
 

@@ -182,7 +182,7 @@ pi0 and pi0.5: three SigLIP so400m cameras, the Gemma-2B prefix and the Gemma-30
 
 - SigLIP so400m (16 x 72) on `attn_scores_hd` / `attn_v_hd`; the linears on `gemm_tm`, `layernorm_rows`.
 - Gemma 2B and the 300M expert (8 heads, 1 KV head, `head_dim` 256, MQA) on the same attention pair, `rope_tm` at 256, GeGLU on `gemm_tm` with `gate_act` = `gelu_tanh`.
-- pi0.5 adaRMS: `rmsnorm_rows` `modulate` and `gated_residual_rows`; pi0's flow Euler update `x += dt v` is `gated_residual_rows` with gate = dt (104 cycles over 50 x 32).
+- pi0.5 adaRMS: `rmsnorm_rows` `modulate` and `gated_residual_rows`; pi0's flow Euler update `x += dt v` is `gated_residual_rows` with gate = dt (105 cycles over 50 x 32).
 - pi0-FAST decode: `lq` = 1 on `attn_scores_hd` / `attn_v_hd` or `attn_decode_hd`.
 
 pi0's time is the Gemma-2B prefix (76%), mostly its GeGLU MLP.

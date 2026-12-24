@@ -10,6 +10,7 @@ from ipu_harness.cases import inputs_for
 from ipu_harness.cycles import cycle_formula
 from ipu_harness.params import plan_case
 from ipu_harness.runner import RunOptions, run_kernel
+from ipu_harness.tables import declared
 from ipu_isa.formats import ElementFormat
 
 FP32 = ElementFormat.FP32
@@ -46,7 +47,7 @@ def test_act_relu_is_resnets_block_exit(kernel, cases, run_case):
         assert not np.allclose(out, r + y, atol=1e-2)
 
 
-def test_cycles_are_tiles_times_two_tokens_plus_one_plus_three(kernel, cases, run_case):
+def test_cycles_follow_the_formula(kernel, cases, run_case):
     formula = cycle_formula(kernel)
     for case in cases:
         result = run_case(case, FP32)
@@ -79,3 +80,12 @@ def test_it_runs_in_place_over_the_residual_stream(kernel, cases):
     run_kernel(kernel, case, FP32, RunOptions(executor=execute))
     y, r, g = (np.asarray(ins[n], dtype=np.float64) for n in ("y", "r", "gate"))
     np.testing.assert_allclose(got["r"], r + y * g, rtol=1e-6, atol=1e-7)
+
+
+def test_a_large_map_is_walked_once(kernel):
+    """SigLIP-B's position embedding, 6 tiles: blocks of 2048 rows, not a pass a tile."""
+    found = declared(plan_case(kernel, {"tokens": 1024, "features": 768}, FP32))
+    for name in ("y", "r", "out"):
+        table = found[name]
+        once = [b for b, n in ((table.jump_back, table.repetitions), *table.wider) if n == 1]
+        assert min(once) < 2048, name  # three banks

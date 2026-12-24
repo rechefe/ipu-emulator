@@ -6,7 +6,7 @@
 [kernel]
 op = "gated_residual_rows"
 formats = ["fp32"]
-tables = "tables.py:tables"             # tile-outer walks of y and r
+tables = "tables.py:tables"             # tile-outer walks of a block of y and r
 cycles = "cycles.py:cycles"
 
 [params]
@@ -16,9 +16,17 @@ act      = { type = "int", choices = [0, 1], default = 0 }   # 0 identity, 1 rel
 
 [derived]
 tiles = "ceil(features / 128)"
-back  = "1 - (tokens - 1) * tiles"      # last token of tile j -> first of j + 1
-nm1   = "tokens - 1"
+many  = "min(1, tiles - 1)"              # 0: one tile, rows in order
+bt    = "min(tokens, max(1, 2048 // tiles) + (1 - many) * tokens)"   # tokens a block: 2048 rows
+nb    = "ceil(tokens / bt)"
+nl    = "tokens - (nb - 1) * bt - 1"     # the last block's tokens - 1
+nm1   = "bt - 1"
 tm1   = "tiles - 1"
+h_bk  = "halves(many * ((65537 - nm1 * tiles) % 65536), many * ((65537 - many * nl * tiles) % 65536))"   # last token of tile j -> first of j + 1, in a full block / the last (one tile: the prefetch stays)
+h_c   = "halves(128, many * nm1 * tiles)"   # HIGH: + tiles: a block's rows
+h_nl  = "halves(many * nl, 0)"
+lastf = "(nb - 1) * bt * tiles"          # the last block's first row
+pend  = "many * (lastf + tiles)"         # where the prefetch ends a last block
 ds_qf = "halves(ds(128), case_qf)"
 
 [inputs.y]
@@ -39,10 +47,14 @@ r     = "CR3"
 gate  = "CR4"
 out   = "CR5"
 tiles = "CR6"
-back  = "CR7"
+h_bk  = "CR7"
 nm1   = "CR8"
 tm1   = "CR9"
 act   = "CR10"
+h_c   = "CR11"
+h_nl  = "CR12"
+lastf = "CR13"
+pend  = "CR14"
 ds_qf = "CR15"
 
 [golden]
@@ -68,6 +80,16 @@ generator = "gen.py:ones_gate"
 [cases.shapes]                          # one token, one tile, a tail
 tokens = [1, 2, 7]
 features = [1, 128, 300]
+
+[cases.blocks]                          # 2048 rows a block: two (the last of one token, of 88), three
+tokens = [257, 344, 600]
+features = 1024
+
+[cases.blocks_relu]
+tokens = 1100
+features = 256
+act = 1
+generator = "gen.py:ones_gate"
 
 [benchmark]
 per = "tokens"

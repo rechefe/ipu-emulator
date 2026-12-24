@@ -1,6 +1,7 @@
-"""gated_residual_rows' XMEM tables (``[kernel] tables``): y and r are walked
-tile-outer (rows t * T + j, t inner), one walk a tile, and the last tile
-prefetches row T; the hook replays the rows in program order and splits them
+"""gated_residual_rows' XMEM tables (``[kernel] tables``): y and r are walked a
+block of tokens at a time, in it tile-outer (rows t * T + j, t inner), a
+block's last tile prefetching its first token's row T (one tile: the last row
+again); the hook replays the rows in program order and splits them
 as ``ipu_harness.tables`` does."""
 
 
@@ -33,11 +34,15 @@ def declare(rows, region_rows):
 
 def tables(plan):
     tokens, tiles = plan.params["tokens"], -(-plan.params["features"] // 128)
-    order = [t * tiles + j for j in range(tiles) for t in range(tokens)]
-    walk = [0, *order[1:], tiles]
+    bt, order, walk = plan.derived["bt"], [], []
+    for first in range(0, tokens, bt):
+        n = min(bt, tokens - first)
+        block = [(first + t) * tiles + j for j in range(tiles) for t in range(n)]
+        order += block
+        walk += [*block, first * tiles + tiles if tiles > 1 else block[-1]]
     return {
         "y": declare(walk, tokens * tiles),
         "r": declare(walk, tokens * tiles),
-        "gate": declare(list(range(tiles)), tiles),
+        "gate": declare(list(range(tiles)) * -(-tokens // bt), tiles),
         "out": declare(order, tokens * tiles),
     }

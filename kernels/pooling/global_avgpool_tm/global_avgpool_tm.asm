@@ -17,8 +17,10 @@
     WHY NOT FUSED INTO THE PRODUCER: the depthwise conv (dwconv2d_tm) stores
       each output row through ACTIVATE; summing it there needs a second R_ACC
       (there is one) or a reload per row, the same MULT word a row as here.
-    ABI: CR2 x  CR3 y  CR4 inv  CR5 = T (.L) | pixels (.H)  CR15 ds(128) | QF.
-      The last tile prefetches row T (past x only when pixels = 1).
+    ABI: CR2 x  CR3 y  CR4 inv  CR5 = T (.L) | pixels (.H)  CR6 = 1, or
+      with one tile pixels - 1  CR15 ds(128) | QF. The last tile prefetches row
+      T (past x only when pixels = 1); one tile its last row again: row 1
+      would stream x a second time.
 ========================================================================== -#}
 {%- set DS = cr.ds_qf ~ ".L" %}
 {%- set QF = cr.ds_qf ~ ".H" %}
@@ -47,7 +49,7 @@ mid:
     MULT.RC.VV {{Z}} R0 0 {{Z}} {{DS}} {{QF}} ; ACC.ADD ;
     BLT.S {{c}} {{pm2}} mid ;;
 last:
-    ADD {{p}} {{js}} CR1 ; ADD {{js}} {{js}} CR1 ;
+    ADD {{p}} {{js}} {{cr.next}} ; ADD {{js}} {{js}} CR1 ;
     LD.MULT.CYCLIC {{p}} {{cr.x}} {{Z}} ;                    {#- x[0, j + 1] -#}
     MULT.RC.VV {{Z}} R0 0 {{Z}} {{DS}} {{QF}} ; ACC.ADD ;
     ACTIVATE.EXACT identity {{DS}} {{cr.y}} {{q}} ;

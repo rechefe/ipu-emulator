@@ -15,6 +15,7 @@ channels = { type = "int", min = 1, max = 4096 }
 [derived]
 tiles = "ceil(channels / 128)"
 dims  = "halves(tiles, pixels)"          # LOW tiles, HIGH pixels
+next  = "1 + max(0, 2 - tiles) * max(0, pixels - 2)"   # x[0, j + 1] past j; one tile: its last row again
 fits  = "1 / (1 + max(0, pixels * tiles - 524288))"   # refused (not whole) past 2^19 rows of x
 ds_qf = "halves(ds(128), case_qf)"       # LOW: every lane; HIGH: the case's QF (FP32 ignores it)
 
@@ -33,6 +34,7 @@ x     = "CR2"
 y     = "CR3"
 inv   = "CR4"
 dims  = "CR5"
+next  = "CR6"
 ds_qf = "CR15"
 
 [golden]

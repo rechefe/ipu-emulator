@@ -1,0 +1,175 @@
+# conv1d_tm_blocked: conv1d_tm's time-major Conv1d with each weight row fetched
+# once instead of once an output step, FP32. y[t, o] = b[o] + SUM_{i, kk}
+# w[o, i, kk] * x[t*stride + kk - pad, i], zero padding. For weights that do not
+# fit the banks (DP3's 2048 -> 2048 k 5 over 4 steps: 81 MiB by conv1d_tm, 20
+# here). conv1d_tm's layouts in and out: a drop-in. One binary for every shape.
+[kernel]
+op = "conv1d"
+formats = ["fp32"]
+tables = "tables.py:tables"
+cycles = "cycles.py:cycles"
+
+[params]
+cin    = { type = "int", min = 2, max = 4096 }   # cin % 128 = 1 refused (derived lanes_ok)
+cout   = { type = "int", min = 1, max = 4096 }
+t_in   = { type = "int", min = 1, max = 512 }
+k      = { type = "int", min = 1, max = 7 }
+stride = { type = "int", min = 1, max = 4, default = 1 }
+pad    = { type = "int", min = 0, max = 6, default = 0 }    # pad < k (pad_ok)
+
+[derived]
+t_out    = "(t_in + 2 * pad - k) // stride + 1"
+ct_in    = "ceil(cin / 128)"
+ct_out   = "ceil(cout / 128)"
+pad_ok   = "1 / (1 + max(0, pad - k + 1))"             # refused (not whole) unless pad < k
+in_last  = "cin - 128 * (ct_in - 1)"
+lanes_ok = "1 / min(1, in_last - 1)"                   # refused at 1
+two      = "ceil(ct_in / 16) - 1"                      # a tap past 16 x tiles is two stretches
+ctl      = "ct_in - 16 * two - 1"                      # the last stretch's x tiles - 1
+sct      = "stride * ct_in"                            # x rows an output step
+t_lo     = "ceil(pad / stride)"                        # tap 0's first output step
+h_tiles  = "halves(ctl, (in_last + 65533) % 65536)"    # .H the last x tile's lanes - 3 (a half reads sign-extended)
+h_step   = "halves((sct - 15 + 65536) % 65536, (sct - ctl + 65536) % 65536)"   # last x row of a (step, stretch) -> the next step's first
+h_in     = "halves(cin, ct_in)"
+h_tap    = "halves(k - 1, sct)"
+h_time   = "halves((t_in - 1) * ct_in, t_out - 1)"
+h_lo     = "halves(t_lo, (t_lo * stride - pad) * ct_in)"
+h_hi     = "halves((((t_out - 1) * stride - pad) * ct_in + 65536) % 65536, ct_out)"
+h_15     = "halves(15, 0)"
+ds_two   = "halves(ds(128), two)"
+
+[inputs.x]
+shape = ["t_in", "cin"]                  # row t * ct_in + it, zero past cin
+
+[inputs.w]
+shape = ["cout", "cin", "k"]             # torch's Conv1d weight
+pack = "conv1d_tm_weights"               # conv1d_tm's rows (ot*k + kk)*cin + i
+
+[inputs.b]
+shape = ["cout"]
+
+[outputs.y]
+shape = ["t_out", "cout"]                # row t * ct_out + ot
+
+[scratch.ps]                             # one output tile's partial sums, a row a step, and a spare
+shape = ["t_out + 1", 128]
+
+[abi]
+x       = "CR2"
+w       = "CR3"
+b       = "CR4"
+y       = "CR5"
+ps      = "CR6"
+h_tiles = "CR7"
+h_step  = "CR8"
+h_in    = "CR9"
+h_tap   = "CR10"
+h_time  = "CR11"
+h_lo    = "CR12"
+h_hi    = "CR13"
+h_15    = "CR14"
+ds_two  = "CR15"
+
+[golden]
+reference = "reference.py:reference"
+tolerance = { fp32 = "FP32_LONG" }       # up to k * cin = 10240 fp32 ACC.ADD terms a lane
+
+[cases.default]                          # DP3's Conv1dBlock (512 channels, T 16) at fewer channels out and steps
+cin = 512
+cout = 200
+t_in = 6
+k = 5
+pad = 2
+generator = "gen.py:fan_in"
+
+[cases.dp3_first]                        # action dim 26 -> 512
+cin = 26
+cout = 512
+t_in = 16
+k = 5
+pad = 2
+generator = "gen.py:fan_in"
+
+[cases.two_stretches]                    # a tap past 2048 channels, the last stretch one tile / full
+cin = [2100, 4096]
+cout = 100
+t_in = 2
+k = [1, 2]
+generator = "gen.py:fan_in"
+
+[cases.downsample]                       # Downsample1d: k 3, stride 2, pad 1
+cin = 256
+cout = 256
+t_in = 16
+k = 3
+stride = 2
+pad = 1
+generator = "gen.py:fan_in"
+
+[cases.channels]
+cin = [2, 128, 131]
+cout = [1, 129]
+t_in = 6
+k = 5
+pad = 2
+generator = "gen.py:fan_in"
+
+[cases.one_step]                         # T = 1: only the centre tap is in range
+cin = 200
+cout = 130
+t_in = 1
+k = 5
+pad = 2
+generator = "gen.py:fan_in"
+
+[cases.strides]
+cin = 130
+cout = 40
+t_in = [7, 9]
+k = 3
+stride = [2, 3]
+pad = [0, 2]
+generator = "gen.py:fan_in"
+
+[cases.stride_past_k]                    # x rows no step reads
+cin = 40
+cout = 40
+t_in = 11
+k = 2
+stride = 4
+pad = [0, 1]
+generator = "gen.py:fan_in"
+
+[cases.even_taps]
+cin = 64
+cout = 256
+t_in = 5
+k = [2, 4]
+pad = 1
+generator = "gen.py:fan_in"
+
+[cases.wide_taps]                        # k > T: steps clipped at both ends
+cin = 250
+cout = 64
+t_in = 3
+k = 7
+pad = [3, 6]
+generator = "gen.py:fan_in"
+
+[cases.dp3_1024]
+cin = 1024
+cout = 1024
+t_in = 8
+k = 5
+pad = 2
+generator = "gen.py:fan_in"
+tier = "nightly"
+
+[benchmark]
+per = "t_in"
+points = [
+    { cin = 512,  cout = 512,  t_in = 16, k = 5, pad = 2 },
+    { cin = 26,   cout = 512,  t_in = 16, k = 5, pad = 2 },
+    { cin = 1024, cout = 1024, t_in = 8,  k = 5, pad = 2 },
+    { cin = 512,  cout = 512,  t_in = 16, k = 3, stride = 2, pad = 1 },
+]

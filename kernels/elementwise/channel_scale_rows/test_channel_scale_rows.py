@@ -4,17 +4,19 @@ broken kernel could not produce."""
 from __future__ import annotations
 
 import numpy as np
+import pytest
 
 from ipu_harness.assembly import AssemblyCache, assemble
 from ipu_harness.cases import inputs_for
 from ipu_harness.cycles import cycle_formula
 from ipu_harness.params import plan_case
+from ipu_harness.tables import declared
 from ipu_isa.formats import ElementFormat
 
 FP32 = ElementFormat.FP32
 
 
-def test_cycles_are_three_plus_tiles_times_rows_plus_two(kernel, cases, run_case):
+def test_cycles_follow_the_formula(kernel, cases, run_case):
     formula = cycle_formula(kernel)
     for case in cases:
         result = run_case(case, FP32)
@@ -40,3 +42,13 @@ def test_the_output_is_the_sigmoid_scaled_map(kernel, cases, run_case):
     np.testing.assert_allclose(out, x / (1.0 + np.exp(-s)), rtol=1e-5, atol=1e-6)
     for wrong in (x, x * s, x * np.tanh(s)):
         assert not np.allclose(out, wrong, atol=1e-2)
+
+
+@pytest.mark.parametrize(("rows", "features"), [(22500, 40), (5625, 144), (1444, 288)])
+def test_a_large_map_is_walked_once(kernel, rows, features):
+    """EfficientNet-B3's SE maps: blocks of 2048 rows, not a pass a tile; one tile in order."""
+    found = declared(plan_case(kernel, {"rows": rows, "features": features}, FP32))
+    for name in ("x", "out"):
+        table = found[name]
+        once = [b for b, n in ((table.jump_back, table.repetitions), *table.wider) if n == 1]
+        assert min(once) < 2048, name  # three banks

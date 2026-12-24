@@ -31,6 +31,7 @@ KERNELS = {
         "attn_v_dot",
         "attn_v_frames",
         "attn_v_hd",
+        "attn_v_hd_blocked",
         "attn_v_tm",
         "attn_v_win",
         "gqa_attn_v",
@@ -42,6 +43,7 @@ KERNELS = {
     "conformance": ["vector_tour"],
     "convolutions": [
         "conv1d_tm",
+        "conv1d_tm_blocked",
         "conv1d_tm_c64",
         "conv1x1_tm_c64",
         "conv1x1",
@@ -62,6 +64,7 @@ KERNELS = {
         "conv3x3_relu_cin1",
         "conv_first_layer",
         "conv_transpose1d_tm",
+        "conv_transpose1d_tm_blocked",
         "conv_transpose2d_tm",
         "conv_universal_tpl",
         "conv_universal_wide384",
@@ -79,7 +82,7 @@ KERNELS = {
     "crm": ["handoff", "scratchpad", "window_matmul"],
     "detect": ["channel_peak", "score_threshold"],
     "elementwise": ["affine_act_rows", "channel_scale_rows", "gated_residual_rows", "residual_add", "residual_add_rows", "rnn_cell_tm", "rope", "rope_tm", "scale", "selective_scan_tm", "swiglu_gate"],
-    "linear": ["fully_connected", "gather_rows", "gemm_tm", "gemv_act", "onehot_gather", "patchify_tm", "pfn_pillar", "pointnet_layer"],
+    "linear": ["fully_connected", "gather_rows", "gemm_tm", "gemm_tm_blocked", "gemv_act", "onehot_gather", "patchify_tm", "pfn_pillar", "pointnet_layer"],
     "matmul": [
         "matmul_small",
         "matmul_x128_2tg_c2",

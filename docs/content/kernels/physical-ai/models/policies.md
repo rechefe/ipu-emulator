@@ -96,8 +96,8 @@ Guide: [how DP3 maps onto the kernels](../guides/dp3.md), layer by layer, with t
 **Layer to kernel:**
 
 - ResNet-18 / GroupNorm encoder: `conv2d_tm_c3` stem, `maxpool2d_tm` (P64), `conv2d_tm_c64` / `conv2d_tm_c64b` layer1 (19 x 19 / 21 x 21), `groupnorm_mish_tm` `w64`, `gated_residual_rows` `act` = relu for the block exit, `spatial_softmax_tm`.
-- ConditionalUnet1D [512, 1024, 2048]: `conv1d_tm`, `groupnorm_mish_tm` with FiLM, `conv_transpose1d_tm`, `gemv_act`; the ResBlock exit add on `gated_residual_rows`, gate 1 (1,428 cycles a step for the 12 blocks; `conv1d_tm` has no residual seed).
-- Scheduler update: `scale` 82 + `gated_residual_rows` 36 = 118 cycles for DDIM, +36 for DDPM's noise term.
+- ConditionalUnet1D [512, 1024, 2048]: `conv1d_tm`, `groupnorm_mish_tm` with FiLM, `conv_transpose1d_tm`, `gemv_act`; the ResBlock exit add on `gated_residual_rows`, gate 1 (1,440 cycles a step for the 12 blocks; `conv1d_tm` has no residual seed).
+- Scheduler update: `scale` 82 + `gated_residual_rows` 37 = 119 cycles for DDIM, +37 for DDPM's noise term.
 
 | Model | Stage | Cycles | % of SOL |
 |---|---|--:|--:|
@@ -110,11 +110,11 @@ Guide: [how DP3 maps onto the kernels](../guides/dp3.md), layer by layer, with t
 Diffusion Policy's time is the UNet (99%).
 Policy's is the UNet (99%). The ResNet-18 stem pool, layer1 GroupNorm and
 the block-exit add + ReLU, the spatial softmax and pi0's Euler update
-(`gated_residual_rows`, gate = dt, 104 cycles a step) all run on kernels now.
-Diffusion Policy's ResBlock exit add (`gated_residual_rows`, gate 1: 1,428
+(`gated_residual_rows`, gate = dt, 105 cycles a step) all run on kernels now.
+Diffusion Policy's ResBlock exit add (`gated_residual_rows`, gate 1: 1,440
 cycles a step for the 12 blocks; `conv1d_tm` has no residual seed) and
-scheduler update (`scale` 82 + `gated_residual_rows` 36 = 118 cycles for DDIM,
-+36 for DDPM's noise term) are costed too. Ops without a kernel: pi0.5's
+scheduler update (`scale` 82 + `gated_residual_rows` 37 = 119 cycles for DDIM,
++37 for DDPM's noise term) are costed too. Ops without a kernel: pi0.5's
 adaRMS scale/shift/gate split (assumed free tile addressing) and the host work
 listed under [Host-side work](../open-items.md#host-side-work) (im2col, embeddings, masks, time embedding, scheduler coefficients).
 

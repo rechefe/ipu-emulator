@@ -9,6 +9,7 @@ from ipu_harness.assembly import AssemblyCache, assemble
 from ipu_harness.cases import inputs_for
 from ipu_harness.cycles import cycle_formula
 from ipu_harness.params import plan_case
+from ipu_harness.tables import declared
 from ipu_isa.formats import ElementFormat
 
 FP32 = ElementFormat.FP32
@@ -38,3 +39,9 @@ def test_the_output_is_the_pixel_mean(kernel, cases, run_case):
     np.testing.assert_allclose(y, x.mean(0), rtol=1e-5, atol=1e-6)
     for wrong in (x.sum(0), x[0], x[-1], x.max(0)):
         assert not np.allclose(y, wrong, atol=1e-3)
+
+
+def test_one_tile_is_walked_once(kernel):
+    """No prefetch back to row 1, which would stream x a second time."""
+    x = declared(plan_case(kernel, {"pixels": 22500, "channels": 40}, FP32))["x"]
+    assert (x.repetitions, x.jump_back) == (1, 0)

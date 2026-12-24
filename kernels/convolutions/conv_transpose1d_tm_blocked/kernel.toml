@@ -1,0 +1,99 @@
+# conv_transpose1d_tm_blocked: conv_transpose1d_tm's time-major
+# ConvTranspose1d(k 4, stride 2, pad 1) with each weight row fetched once
+# instead of once an output step, FP32. For weights past the banks (DP3's 512
+# channel Upsample1d). conv_transpose1d_tm's layouts in and out: a drop-in.
+[kernel]
+op = "conv_transpose1d"
+formats = ["fp32"]
+tables = "tables.py:tables"
+cycles = "cycles.py:cycles"
+
+[params]
+cin    = { type = "int", min = 2, max = 2048 }     # cin % 128 = 1 refused (derived lanes_ok)
+cout   = { type = "int", min = 1, max = 4096 }
+t_in   = { type = "int", min = 1, max = 512 }
+k      = { type = "int", choices = [4], default = 4 }   # fixed (conv1d_tm's names)
+stride = { type = "int", choices = [2], default = 2 }   # fixed
+pad    = { type = "int", choices = [1], default = 1 }   # fixed
+
+[derived]
+t_out    = "2 * t_in"
+ct_in    = "ceil(cin / 128)"
+ct_out   = "ceil(cout / 128)"
+in_last  = "cin - 128 * (ct_in - 1)"
+lanes_ok = "1 / min(1, in_last - 1)"               # refused (not whole) at 1
+h_tiles  = "halves(ct_in - 1, (in_last + 65533) % 65536)"   # .H the last x tile's lanes - 3 (a half reads sign-extended)
+h_in     = "halves(cin - 1, ct_in)"
+h_time   = "halves(t_in - 1, (t_in + 65534) % 65536)"
+h_out    = "halves(ct_out, 2 * ct_out)"
+ds_c     = "halves(ds(128), 126)"
+
+[inputs.x]
+shape = ["t_in", "cin"]                  # row m * ct_in + it, zero past cin
+
+[inputs.w]
+shape = ["cin", "cout", 4]               # torch's ConvTranspose1d weight
+pack = "conv_transpose1d_tm_weights"     # conv_transpose1d_tm's rows (p, ot, kk, i)
+
+[inputs.b]
+shape = ["cout"]
+
+[outputs.y]
+shape = ["t_out", "cout"]                # row j * ct_out + ot
+
+[scratch.ps]                             # one (parity, output tile)'s partial sums, a row a step, and a spare
+shape = ["t_in + 1", 128]
+
+[abi]
+x       = "CR2"
+w       = "CR3"
+b       = "CR4"
+y       = "CR5"
+ps      = "CR6"
+h_tiles = "CR7"
+h_in    = "CR8"
+h_time  = "CR9"
+h_out   = "CR10"
+ds_c    = "CR15"
+
+[golden]
+reference = "reference.py:reference"
+tolerance = { fp32 = "FP32_LONG" }       # up to 2 * cin = 4096 fp32 ACC.ADD terms a lane
+
+[cases.default]                          # DP3 Upsample1d's 512 channels at fewer channels out and steps
+cin = 512
+cout = 200
+t_in = 3
+generator = "gen.py:fan_in"
+
+[cases.one_step]                         # t_in = 1: each output parity has one tap in range
+cin = 200
+cout = 130
+t_in = 1
+generator = "gen.py:fan_in"
+
+[cases.channels]
+cin = [2, 128, 130]
+cout = [1, 129]
+t_in = [2, 3]
+generator = "gen.py:fan_in"
+
+[cases.long]
+cin = 130
+cout = 64
+t_in = 17
+generator = "gen.py:fan_in"
+
+[cases.dp3_512]
+cin = 512
+cout = 512
+t_in = 8
+generator = "gen.py:fan_in"
+tier = "nightly"
+
+[benchmark]
+per = "t_in"
+points = [
+    { cin = 512,  cout = 512,  t_in = 8 },
+    { cin = 1024, cout = 1024, t_in = 4 },
+]

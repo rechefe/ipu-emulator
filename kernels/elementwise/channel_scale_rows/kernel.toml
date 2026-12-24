@@ -6,7 +6,7 @@
 [kernel]
 op = "channel_scale_rows"
 formats = ["fp32"]                      # ACTIVATE.EXACT sigmoid
-tables = "tables.py:tables"             # tile-outer walk of x
+tables = "tables.py:tables"             # tile-outer walk of a block of x
 cycles = "cycles.py:cycles"
 
 [params]
@@ -16,8 +16,15 @@ gate     = { type = "int", choices = [0, 1], default = 1 }   # 0 none, 1 sigmoid
 
 [derived]
 tiles = "ceil(features / 128)"
-back  = "1 - (rows - 1) * tiles"        # last row of tile j -> first of j + 1
-nm1   = "rows - 1"
+many  = "min(1, tiles - 1)"             # 0: one tile, rows in order
+br    = "min(rows, max(1, 2048 // tiles) + (1 - many) * rows)"   # rows t a block: 2048 of x
+nb    = "ceil(rows / br)"
+nl    = "rows - (nb - 1) * br - 1"      # the last block's - 1
+nm1   = "br - 1"
+h_bk  = "halves(many * ((65537 - many * nm1 * tiles) % 65536), many * ((65537 - many * nl * tiles) % 65536))"   # last row of tile j -> first of j + 1, in a full block / the last (one tile: the prefetch stays)
+h_n   = "halves(many * nl, many * nm1 * tiles)"   # HIGH: + tiles: a block's rows
+lastf = "(nb - 1) * br * tiles"         # the last block's first row
+pend  = "many * (lastf + tiles)"        # where the prefetch ends a last block
 modes = "halves(tiles - 1, gate)"       # LOW the last tile, HIGH gate
 fits  = "1 / (1 + max(0, rows * tiles - 262144))"   # refused (not whole) past 2^18 rows
 ds_qf = "halves(ds(128), case_qf)"
@@ -41,9 +48,12 @@ s     = "CR3"
 g     = "CR4"
 out   = "CR5"
 tiles = "CR6"
-back  = "CR7"
+h_bk  = "CR7"
 nm1   = "CR8"
 modes = "CR9"
+h_n   = "CR10"
+lastf = "CR11"
+pend  = "CR12"
 ds_qf = "CR15"
 
 [golden]
@@ -58,6 +68,11 @@ gate = 1
 [cases.shapes]                          # one row, a tile, a tail; both gates
 rows = [1, 2, 7]
 features = [1, 128, 300]
+gate = [0, 1]
+
+[cases.blocks]                          # 2048 rows a block: two (the last of one row), three
+rows = [1025, 2600]
+features = 200
 gate = [0, 1]
 
 [benchmark]
