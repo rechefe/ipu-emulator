@@ -122,3 +122,44 @@ one model. `concat_8x8x160x160`,
 the channel axis, one channel per row: entries of `kernels/reshape/registry.toml`
 over the `concat` template, each run as `//kernels/reshape:<kernel>`. Query:
 `bazel run //kernels:query -- concat h=H w=W c_a=C_A c_b=C_B`.
+
+For pixel-major maps (`[H, W, C]`, each pixel whole rows) `permute_rows` does
+the same unfold and fold at any shape: it copies a table's rows in the order
+four nested loops step through, one word a row and one a block. A loop whose
+step is 0 repeats its rows (nearest upsampling, a batch axis), and `start`
+makes a range of rows a table of its own. The rows before `start` are loaded
+and not used, one word each: a kernel reads a table from its first row.
+
+```
+cycles = 4 + start + n0 (1 + n1 (1 + n2 (1 + n3 (rows + 1))))
+```
+
+`regroup_rows` changes how many vectors a row holds: `slots` vectors of `width`
+lanes (at most 64) side by side, or one a row (`join = true`: the way back).
+A norm over each attention head reads its heads a row each; the Linear before
+it writes them side by side.
+
+| `join` | Input | Output | Cycles (`full = ceil(count / slots)`) |
+|---|---|---|---|
+| `false` | `x_full` `[full, slots * width]` | `y_rows` `[count, width]` | `2 + count + full` |
+| `true` | `x_rows` `[count, width]` | `y_full` `[full, slots * width]` | `2 + 2 (count + full)` |
+
+Query: `bazel run //kernels:query -- regroup_rows count=48 width=32 slots=4`.
+
+`splice_lanes` joins and cuts features inside a row:
+`y[r] = [a[r, start : start + take] | b[r]]`. `concat_rows`, `concat_groups`
+and `permute_rows` copy whole rows, so they cannot join 48 channels to 40, or
+take channels 48 to 90 of 128. Without `join` it is the slice alone.
+
+| Input | Shape | Output | Shape |
+|---|---|---|---|
+| `a` | `[rows, c_a]` | `y` | `[rows, take + c_b]` |
+| `b` (`join = true`) | `[rows, c_b]` | | |
+
+Cycles: `5 + rows * words`. A token's `words` are at most 3 more than the rows
+of 128 it reads, or than those it writes when they are more: 3 for 32 + 32
+features, 2 for a slice of 48 from lane 48. The program is straight-line in a
+token, so its length grows with the rows a token takes; `start`, `take` and
+`c_b` inside the same rows share one program.
+
+Query: `bazel run //kernels:query -- splice_lanes rows=256 c_a=32 take=32 c_b=32 join=true`.
