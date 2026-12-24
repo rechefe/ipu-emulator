@@ -536,7 +536,7 @@ def test_a_tier_override_keeps_its_why(tmp_path):
         'fp32 = "EXACT"', 'fp32 = { tier = "FP32_ORDER", rtol = 3e-5, why = "measured on case X" }'
     )
     tier = load_manifest(kernel(tmp_path, toml)).golden.tolerance[variant("fp32")]
-    assert tier == ("FP32_ORDER", 3e-5, 1e-6, None, "measured on case X")
+    assert tier == ("FP32_ORDER", 3e-5, 1e-4, None, "measured on case X")
 
 
 def test_a_mode_key_names_the_tier_of_its_variants_without_their_own(tmp_path):
