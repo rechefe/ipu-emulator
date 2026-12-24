@@ -1,6 +1,6 @@
 # residual_add: y = a + b over num_channels rows of 128 elements, the CHW
-# residual of the convolution stages (E07-06). Its regions are at fixed rows,
-# 1024 apart, as the old harness put them.
+# residual of the convolution stages (E07-06). Its regions are placed by
+# first fit, each reached through its CR.
 [kernel]
 op = "residual_add"
 formats = ["fp32"]
@@ -18,11 +18,9 @@ shape = ["num_channels", 128]       # automatic placement: row 0
 
 [inputs.b]
 shape = ["num_channels", 128]
-row = 1024                          # the old INPUT_B_BASE (0x80000 bytes)
 
 [outputs.y]
 shape = ["num_channels", 128]
-row = 2048                          # the old OUTPUT_BASE (0x100000 bytes); ACTIVATE.EXACT identity, one row per vector
 
 [abi]
 a            = "CR2"

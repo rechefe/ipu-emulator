@@ -8,8 +8,7 @@
     accumulates in FP32, and the store quantizes each sample's outputs back to
     that QF.
 
-    Data layout (rows; the regions sit at the old harness's byte addresses,
-    0x0, 0x20000 and 0x40000):
+    Data layout (rows; each region anywhere, reached through its CR):
       cr.x   x, one row per sample (128 inputs)
       cr.w   w transposed: row i holds input i's weight for each of the 64
              outputs, lanes 64..127 zero (kernel.toml's pack = "transposed")

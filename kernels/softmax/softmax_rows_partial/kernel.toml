@@ -28,39 +28,31 @@ ring         = "512"                                 # r_cyclic's ring, in eleme
 group_chunks = "ps"                                  # chunks in a full group: 128 / P = ps (one register per name)
 dstruct      = "halves(ds(n), case_qf)"              # LOW: the DS every AGG and ACTIVATE.EXACT sees (the first n elements); HIGH: the case's QF (FP32 ignores it)
 
-# The regions sit where the old harness put them: from row 128, the
-# input, the numerators and the output back to back, each rounded up to a
-# multiple of 128 rows (step), then the resident rows. Every region is pinned:
-# first fit in declaration order would put y right after x.
+# Every region is placed by first fit: each reaches the kernel through its CR,
+# so the compiler can put the input where the step before left it.
 [inputs.x]                                           # ps-lane slots, 0.0 padding (ipu_kernels.softmax.pack)
 shape = ["rows", "n"]
 pack = "row_slots"
-row = 128
 
 [outputs.y]
 shape = ["rows", "n"]
 pack = "row_slots"
-row = "128 + 2 * step"
 
 [scratch.num]                                        # numerators 2^(c * (x - max)), one row per token slot of a group (the padding slots too)
 shape = ["max(device_rows, min(device_rows * parts, 128))", 128]
-row = "128 + step"
 
 [scratch.log2e]                                      # C_VEC: c = log2(e) in every lane
 shape = [1, 128]
 fill = 1.4426950408889634
-row = "128 + 3 * step"
 
 [scratch.max]                                        # maxvec: one row max per lane
 shape = [1, 128]
-row = "128 + 3 * step + 1"
 
 # rvec (1 / sum, one per lane), then the Pass-4 R_MASK image, which the .asm
 # reads as rvec's row + 1 through no register of its own: one 2-row region.
 [scratch.rvec]
 shape = [2, 128]
 bytes = "../scratch.py:rvec_mask"
-row = "128 + 3 * step + 2"
 
 [abi]
 y            = "CR2"

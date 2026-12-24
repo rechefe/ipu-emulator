@@ -169,6 +169,8 @@ def _pinned(
         )
         _check_fits(plan, tensor, region, capacity)
         for other in pins:
+            if region.role == other.role == "input":
+                continue  # two reads of the same rows (x and a residual of x): no conflict
             if region.base_row < other.end_row and other.base_row < region.end_row:
                 raise PlanError(
                     plan.manifest,
