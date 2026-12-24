@@ -13,10 +13,11 @@ def reference(
     Softcap: softcap_inv = scale / cap, so that attn_softmax_tm with exp2_scale
     = cap log2(e) gives Gemma-2's ``softmax(cap tanh(scale q k / cap) + m scale)``
     (test_attn_scores_hd.py checks that against torch)."""
-    heads, kv, d, lq, lk = p["heads"], p["kv_heads"], p["head_dim"], p["lq"], p["lk"]
+    batch, d, lq, lk = p["batch"], p["head_dim"], p["lq"], p["lk"]
+    heads, kv = batch * p["heads"], batch * p["kv_heads"]  # numbered through the batches
     sci = p["softcap_inv"]
     t, npairs = -(-lk // LANES), -(-lq // 2)
-    qh = q[:, : heads * d].reshape(lq, heads, d).permute(1, 0, 2)
+    qh = q[:, : p["heads"] * d].reshape(batch, lq, -1, d).transpose(1, 2).reshape(heads, lq, d)
     k, m = k[:, :lk], (m[:, :lk] if m is not None else None)  # kv_tiles: the first lk keys
     kh = k.reshape(kv, d, lk).repeat_interleave(heads // kv, dim=0)
     s = qh @ kh  # [h, lq, lk]
