@@ -34,8 +34,8 @@ def registry():
     return loaded
 
 
-def test_the_concats_are_three_entries_over_one_template(registry):
-    assert {m.name for m in registry.kernels("concat")} == set(CONCATS)
+def test_the_concats_are_entries_over_one_template(registry):
+    assert {m.name for m in registry.kernels("concat")} == {*CONCATS, "concat_rows"}
     assert {registry.kernel(name).directory.name for name in CONCATS} == {"concat"}
     assert "concat" in registry.templates  # run and tested, not routed
 
@@ -48,6 +48,13 @@ def test_each_concat_is_routed_by_its_exact_shape(registry, name):
     assert verdict.alternatives == ()
     assert verdict.label == f"//kernels/reshape:{name}"
     assert not registry.resolve("concat", h=h, w=w, c_a=c_a, c_b=c_b + 1)
+
+
+def test_any_two_tables_of_rows_route_to_concat_rows(registry):
+    """The compiler's query (h and w 1), a layer's row counts among them."""
+    for c_a, c_b in ((1, 7), (160, 160)):
+        verdict = registry.resolve("concat", h=1, w=1, c_a=c_a, c_b=c_b)
+        assert (verdict.kernel_name, verdict.alternatives) == ("concat_rows", ())
 
 
 @pytest.mark.parametrize(

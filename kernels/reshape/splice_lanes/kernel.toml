@@ -1,0 +1,99 @@
+# splice_lanes: y[r] = [a[r, start : start + take] | b[r]], FP32: channels
+# joined or cut where a row of 128 holds elements of both parts or of what is
+# dropped (concat, concat_groups and permute_rows copy whole rows): a U-Net's or
+# YOLO's narrow skip concatenation, ShuffleNet's halves, a chunk of 48 of 96.
+# Without join: a slice alone. One program a number of rows read and written a
+# token, for every offset in them (splice_lanes.asm).
+[kernel]
+op = "splice_lanes"
+formats = ["fp32"]
+tables = "tables.py:tables"
+cycles = "cycles.py:cycles"
+
+[params]
+rows  = { type = "int", min = 1, max = 32767 }    # tokens or pixels
+c_a   = { type = "int", min = 1, max = 2048 }     # a's features
+start = { type = "int", min = 0, max = 2047, default = 0 }   # the first of them taken
+take  = { type = "int", min = 1, max = 2048 }     # how many
+c_b   = { type = "int", min = 0, max = 2048, default = 0 }   # b's features, all taken (0 without b)
+join  = { type = "bool", default = false }         # whether there is a b; without one the caller leaves c_b at 0
+
+[derived]
+inside = "1 / (1 + max(0, start + take - c_a))"              # refused: past a's features
+ct_a  = "ceil(c_a / 128)"
+ct_b  = "ceil(c_b / 128)"
+ct_y  = "ceil((take + c_b) / 128)"
+n_a   = "(start + take - 1) // 128 - start // 128 + 1"       # a's rows read a token
+total = "rows * ct_y"
+fits  = "1 / (1 + max(0, total - 32767) + max(0, rows * ct_a - 32767))"   # refused: rows past 15 bits
+pa    = "halves((start // 128 - ct_a + n_a - 1 + 65536) % 65536, ct_a - n_a + 1)"   # .L: before a's first row; .H: from a token's last to the next's first
+first = "halves((start % 128 - 128 + 65536) % 65536, (128 * n_a - take % 128 - 128 + 65536) % 65536)"   # the first windows of a and b, less 128
+last  = "halves((total - 2 + 65536) % 65536, 0)"
+ds_a  = "halves(ds((take - 1) % 128 + 1), ds((take + c_b - 1) % 128 + 1))"   # .L: a's last lanes; .H: y's
+ds_qf = "halves(ds(128), case_qf)"
+
+[inputs.a]
+shape = ["rows", "c_a"]                  # row r ct_a + j
+
+[inputs.b]
+shape = ["rows", "max(c_b, 1)"]          # a shape is positive, b there or not
+when = "join"
+
+[outputs.y]
+shape = ["rows", "take + c_b"]           # 0 past the last feature
+
+[scratch.masks]                          # of the row a and b share: 1 in a's lanes, 1 in b's
+shape = [2, 128]
+bytes = "gen.py:masks"
+when = "join"
+
+[abi]
+a     = "CR2"
+b     = { register = "CR3", when = "join" }
+y     = "CR4"
+masks = { register = "CR5", when = "join" }
+pa    = "CR6"
+first = "CR7"
+last  = "CR8"
+ds_a  = "CR9"
+ds_qf = "CR15"
+
+[golden]
+reference = "reference.py:reference"
+tolerance = { fp32 = "EXACT" }
+
+[cases.default]                          # 32 + 32 channels of a 16 x 16 map
+rows = 256
+c_a = 32
+take = 32
+c_b = 32
+join = true
+
+[cases.join]                             # b starting in a's last row, and past it
+rows = 3
+c_a = 256
+take = [1, 100, 128, 200, 256]
+c_b = [1, 28, 128, 300]
+join = true
+
+[cases.slice]
+rows = [1, 4]
+c_a = 384
+start = [0, 48, 127, 130, 256]
+take = [1, 80, 128]
+
+[cases.wide]
+rows = 2
+c_a = 1100
+start = [0, 10]
+take = 1000
+c_b = 700
+join = true
+
+[benchmark]
+per = "rows"
+points = [
+    { rows = 4096, c_a = 64, take = 64, c_b = 64, join = true },
+    { rows = 4096, c_a = 192, take = 192, c_b = 192, join = true },
+    { rows = 4096, c_a = 96, start = 48, take = 48 },
+]
