@@ -46,7 +46,14 @@ BINDING_KEYS = ("register", "when")
 
 
 #: The keys of one table entry (``[tables]``'s ``<tensor> = {...}``).
-TABLE_KEYS = ("repetitions", "jump_back", "overhead_rows", "whole_run", "pending")
+TABLE_KEYS = (
+    "repetitions",
+    "jump_back",
+    "once_jump_back",
+    "overhead_rows",
+    "whole_run",
+    "pending",
+)
 
 
 @dataclass(frozen=True)
@@ -68,6 +75,14 @@ class TableDecl:
             keys cannot name (it reaches past its region, say): the table's
             errors are reported as pending with it until a change of the
             program fixes them; a case where nothing is wrong with it warns.
+        once_jump_back: The ``jump_back`` with which the whole run is one
+            repetition (0: not declared): a table walked again group by group
+            is read once when its banks hold a group.
+        wider: The table's other windows, ``(jump_back, repetitions)`` each: a
+            larger ``jump_back`` than the last, fewer repetitions (a window that
+            slides over an image restarts at every step back it cannot reach).
+            Derived from the ``walk`` a tables hook returns or from
+            ``once_jump_back``, never written.
     """
 
     name: str
@@ -76,6 +91,8 @@ class TableDecl:
     overhead_rows: int | str = 0
     whole_run: bool = False
     pending: str = ""
+    once_jump_back: int | str = 0
+    wider: tuple[tuple[int, int], ...] = ()
 
 
 @dataclass(frozen=True)

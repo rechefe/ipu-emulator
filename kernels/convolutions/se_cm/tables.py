@@ -33,7 +33,12 @@ def smallest(rows, size):
         reps, reach = split(rows, jump_back)
         if reach <= jump_back:
             over = max(0, max(rows) + 1 - size)
-            return {"repetitions": reps, "jump_back": jump_back, "overhead_rows": over}
+            return {
+                "repetitions": reps,
+                "jump_back": jump_back,
+                "overhead_rows": over,
+                "walk": rows,
+            }
         jump_back = reach
 
 

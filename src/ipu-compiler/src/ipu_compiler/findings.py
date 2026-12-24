@@ -65,6 +65,11 @@ def _findings(st: StepTables, hw: Hardware) -> list[str]:
                 f"{t.tensor} streams a cache in and out in one table: cache-unit.md has no such "
                 "table type (the DMA fills or drains one)"
             )
-        if t.kind == "read_only" and not t.whole and (t.repetitions or 1) > 1:
-            out.append(f"{t.tensor} does not fit XMEM: re-streamed from DRAM {t.repetitions} times")
+        if t.kind == "read_only" and t.loads > 1:
+            out.append(f"{t.tensor} does not fit XMEM: re-streamed from DRAM {t.loads} times")
+        if t.kind == "write_only" and t.loads > 1:
+            out.append(
+                f"{t.tensor} is written in {t.loads} passes and its banks do not hold them: "
+                "each one drains it to DRAM"
+            )
     return out

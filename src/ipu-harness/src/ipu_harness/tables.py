@@ -28,6 +28,11 @@ CRs it names in its ``run_stage`` call, its own repetitions and reach. A
 handoff buffer is a table of both stages with each one's numbers; placement
 reserves the larger overhead.
 
+A hook (``[kernel] tables = "tables.py:tables"``) that replays the program may
+add a table's ``walk``: every row touched, in order. The harness derives the
+wider windows it allows (:attr:`~ipu_harness.manifest.TableDecl.wider`), and
+each run is held to them as to the declaration.
+
 Pending (reported, not failed): a table the manifest marks ``pending = "why"``
 (its errors are reported as pending, with the reason; a case where nothing
 is wrong with it warns). The reference model faults an access outside the
@@ -51,7 +56,7 @@ from ipu_harness.expressions import ExpressionError, evaluate
 from ipu_harness.manifest import TABLE_KEYS, KernelManifest, TableDecl
 from ipu_harness.params import CasePlan, PlanError
 from ipu_harness.placement import Placement
-from ipu_harness.table_trace import TableAccess, TableProfile, profile
+from ipu_harness.table_trace import TableAccess, TableProfile, profile, wider_windows
 from ipu_isa.constants import CR_READ_ONLY_INITIAL_VALUES
 
 __all__ = [
@@ -69,6 +74,10 @@ __all__ = [
 
 #: Tables one program may use: a table ID is 4 bits (the Cache Unit spec).
 MAX_TABLES = 16
+
+#: The rows a program touches of a table, in its order: what only a hook can
+#: give (:func:`~ipu_harness.table_trace.wider_windows` reads it).
+WALK = "walk"
 
 Severity = Literal["error", "pending", "warning"]
 
@@ -89,6 +98,7 @@ class Table:
         table_id: Its table ID (``None``: the report was built without the
             binder's IDs).
         stage: The stage it is a table of (``stage1``), empty for a one-program kernel.
+        wider: Its other windows (:attr:`~ipu_harness.manifest.TableDecl.wider`).
     """
 
     name: str
@@ -102,6 +112,7 @@ class Table:
     table_id: int | None = None
     stage: str = ""
     pending: str = ""
+    wider: tuple[tuple[int, int], ...] = ()
 
     @property
     def pinned(self) -> bool:
@@ -238,8 +249,29 @@ class _Asked:
 def _returned(fn: Callable[[CasePlan], Any], case: _Asked) -> Any:
     """What the hook ``fn`` returns for ``case``, computed once: a hook replays
     its program (seconds for an image's), and planning, placing and checking
-    each ask for the same cases. An edited hook file is a new ``fn``."""
-    return fn(case.plan)
+    each ask for the same cases. An edited hook file is a new ``fn``. A walk
+    (:data:`WALK`) is reduced to its windows here: kept, it would be the
+    program's every access."""
+    returned = fn(case.plan)
+    if case.plan.manifest.stages is None:
+        return _windowed(returned)
+    return {stage: _windowed(tables) for stage, tables in returned.items()}
+
+
+def _windowed(tables: Mapping[str, Any]) -> Mapping[str, Any]:
+    return {name: _windows(keys) for name, keys in tables.items()}
+
+
+def _windows(keys: Mapping[str, Any]) -> Mapping[str, Any]:
+    """One table's keys, its walk replaced by the windows it allows (``wider``)."""
+    if "wider" in keys:
+        raise ConfigurationError(f"a tables hook gives a {WALK!r}, not the 'wider' it allows")
+    if WALK not in keys:
+        return keys
+    out = {k: v for k, v in keys.items() if k != WALK}
+    if out.get("repetitions", 1) > 1:
+        out["wider"] = wider_windows(keys[WALK], out.get("jump_back", 0))
+    return out
 
 
 def _hook_tables(plan: CasePlan, hook: str, stage: str | None) -> Mapping[str, TableDecl]:
@@ -255,11 +287,11 @@ def _hook_tables(plan: CasePlan, hook: str, stage: str | None) -> Mapping[str, T
     if stage is not None:
         returned = returned.get(stage, {})
     for tensor, keys in returned.items():
-        unknown = sorted(set(keys) - set(TABLE_KEYS))
+        unknown = sorted(set(keys) - {*TABLE_KEYS, "wider"})
         if tensor not in manifest.tensors or unknown:
             raise ConfigurationError(
                 f"{manifest.name}: {hook} gave table {tensor!r} {dict(keys)}: "
-                f"a table is a tensor with keys {list(TABLE_KEYS)}"
+                f"a table is a tensor with keys {[*TABLE_KEYS, WALK]}"
             )
         keys = dict(keys)
         out[tensor] = TableDecl(tensor, **keys)
@@ -278,6 +310,14 @@ def _value(plan: CasePlan, decl: TableDecl, key: str) -> int:
     if value < 0:
         raise PlanError(plan.manifest, f"tables.{decl.name}.{key}", f"{text!r} is {value} < 0")
     return value
+
+
+def _once(plan: CasePlan, decl: TableDecl) -> tuple[tuple[int, int], ...]:
+    """The window of ``once_jump_back``, where the table is walked more than once."""
+    once = _value(plan, decl, "once_jump_back")
+    if _value(plan, decl, "repetitions") > 1 and once > _value(plan, decl, "jump_back"):
+        return ((once, 1),)
+    return ()
 
 
 def declared(plan: CasePlan, stage: str | None = None) -> Mapping[str, TableDecl]:
@@ -313,6 +353,7 @@ def declared(plan: CasePlan, stage: str | None = None) -> Mapping[str, TableDecl
             overhead_rows=_value(plan, decl, "overhead_rows"),
             whole_run=decl.whole_run,
             pending=decl.pending,
+            wider=decl.wider or _once(plan, decl),
         )
         for name, decl in decls.items()
         if name in plan.shapes
@@ -384,6 +425,7 @@ def _tables(
                 table_id=ids.get(name),
                 stage=stage,
                 pending="" if decl is None else decl.pending,
+                wider=() if decl is None else decl.wider,
             )
         )
     return tuple(out)
@@ -588,6 +630,14 @@ def _walk(table: Table, seen: TableProfile) -> list[Finding]:
                 f"{worst.reach_from.describe()}, then {worst.reach_to.describe()}",
             )
         )
+    for jump_back, repetitions in table.wider:
+        wide = profile(seen.name, seen.rows, seen.overhead_rows, seen.accesses, jump_back)
+        if (wide.repetitions, wide.jump_back) != (repetitions, jump_back):
+            message = (
+                f"with jump_back={jump_back}: {wide.repetitions} repetitions reaching back "
+                f"{wide.jump_back} rows, the hook's walk says {repetitions}"
+            )
+            out.append(Finding("error", table.label, message))
     return out
 
 

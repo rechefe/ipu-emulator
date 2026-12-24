@@ -58,7 +58,7 @@ def _declare(rows, overhead_rows=0):
     while True:
         reps, reach = _split(rows, jump_back)
         if reach <= jump_back:
-            out = {"repetitions": reps}
+            out = {"repetitions": reps, "walk": rows}
             if jump_back:
                 out["jump_back"] = jump_back
             if overhead_rows:

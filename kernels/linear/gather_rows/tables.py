@@ -34,7 +34,7 @@ def smallest(rows, size):
         if reach <= jump_back:
             break
         jump_back = reach
-    decl = {}
+    decl = {"walk": rows}
     if reps > 1:
         decl["repetitions"] = reps
     if jump_back:

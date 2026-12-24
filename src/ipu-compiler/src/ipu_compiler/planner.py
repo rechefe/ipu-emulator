@@ -66,7 +66,7 @@ from ipu_compiler import storage
 from ipu_compiler.caches import shared
 from ipu_compiler.capture import Graph, Kind, Node, as_data
 from ipu_compiler.host import host_eval, random
-from ipu_compiler.layout import assign
+from ipu_compiler.layout import Prices, choose
 from ipu_compiler.memory import Hardware
 from ipu_compiler.patterns import Binding
 from ipu_compiler.relayout import Relayouts, insert
@@ -74,6 +74,7 @@ from ipu_compiler.rewrite import legalize
 from ipu_compiler.selection import Selection, Variant, select
 from ipu_compiler.storage import ALIAS_OPS
 from ipu_compiler.units import (
+    Choice,
     Edge,
     Elided,
     HostKind,
@@ -100,7 +101,10 @@ class _Lowering:
     """Lowering: the claims, each run by its chosen variant, as units in graph
     order, every value placed in a buffer (see the module docstring)."""
 
-    def __init__(self, graph: Graph, selection: Selection, chosen: dict[str, Variant]) -> None:
+    def __init__(
+        self, graph: Graph, selection: Selection, chosen: dict[str, Variant], prices: Prices
+    ) -> None:
+        self.prices = prices
         self.graph, self.selection, self.chosen = graph, selection, chosen
         self.units: list[Unit] = []
         self.placed: dict[str, Placed] = {}  # value -> where it is
@@ -197,7 +201,21 @@ class _Lowering:
         assert variant.verdict.kernel is not None
         kernel = variant.verdict.kernel
         self.units.append(
-            Step(index, found, kernel, case, inputs, outputs, others, variant.cycles, variant.cases)
+            Step(
+                index, found, kernel, case, inputs, outputs, others, variant.cycles, variant.cases,
+                self._choices(last, case),
+            )
+        )  # fmt: skip
+
+    def _choices(self, last: str, runs: CasePlan) -> tuple[Choice, ...]:
+        """The claim's variants with their prices (none when it has one variant)."""
+        return tuple(
+            Choice(
+                v.match, v.kernel, v.cases or (v.case,), v.cycles, rows, conversion, v.case is runs
+            )
+            for v, (rows, conversion) in zip(
+                self.selection.claims[last].variants, self.prices.get(last, ()), strict=False
+            )
         )
 
     def steps(self) -> list[Step]:
@@ -314,7 +332,7 @@ def plan(  # noqa: PLR0913 -- each an independent choice of the caller
     if verify:
         check_selection(graph, selection)
     relayouts = Relayouts(registry, fmt, hw)
-    chosen = assign(graph, selection, relayouts, cycles=cycles)
+    chosen, prices = choose(graph, selection, relayouts, cycles=cycles)
     if verify:
         check_layout(selection, chosen)
     assigned = chosen
@@ -323,7 +341,7 @@ def plan(  # noqa: PLR0913 -- each an independent choice of the caller
         check_graph(graph, "relayout")
         check_selection(graph, selection, "relayout")
         check_relayouts(graph, assigned, chosen)
-    lowering = _Lowering(graph, selection, chosen)
+    lowering = _Lowering(graph, selection, chosen, prices)
     lowering.walk()
     covered = Plan(
         graph, lowering.units, lowering.placed, lowering.buffers, lowering.host, folded, fmt,

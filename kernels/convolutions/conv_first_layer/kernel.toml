@@ -69,7 +69,7 @@ ds_qf          = "CR15"
 
 # The XMEM tables (ipu_harness.tables): how the program walks each region.
 [tables]
-x = { repetitions = 12288 }
+x = { repetitions = 12288, once_jump_back = "3 * row_group - 1" }
 filters = { repetitions = 128 }
 y = {}
 mask = {}

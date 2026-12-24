@@ -111,7 +111,7 @@ y = {}
 
 [tables.stage2]
 out = {}
-y = { repetitions = "channels" }
+y = { repetitions = "channels", once_jump_back = "channels - 1" }
 
 [golden]
 reference = "reference.py:reference"

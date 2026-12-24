@@ -9,10 +9,12 @@ import numpy as np
 import pytest
 from scale_kernel import ASM, write_scale
 
+from ipu_emu.errors import ConfigurationError
 from ipu_harness.cases import expand
 from ipu_harness.manifest import KernelManifest, ManifestError, load_manifest
 from ipu_harness.params import PlanError
 from ipu_harness.runner import RunOptions, RunResult, run_kernel
+from ipu_harness.table_trace import wider_windows
 from ipu_harness.variants import variant
 from ipu_isa.faults import FaultId
 
@@ -368,3 +370,70 @@ def test_a_tensor_keeps_its_table_id_across_stages(tmp_path, monkeypatch):
     assert dict(result.table_ids) == {"x": 0, "t": 1, "y": 2}
     assert (seen[0]["CR2"], seen[0]["CR3"]) == (0, 1)  # stage 1: x, t
     assert (seen[1]["CR2"], seen[1]["CR3"]) == (1, 2)  # stage 2: t, y
+
+
+def test_a_sliding_window_restarts_less_with_a_wider_reach():
+    """Three image rows of 700 read a column at a time: every step up a column
+    restarts, until the window holds the 1399 rows it reaches back."""
+    walk = [700 * (top + r) + c for top in range(4) for c in range(700) for r in range(3)]
+    assert wider_windows(walk, 0) == ((1399, 1),)
+    assert wider_windows(walk, 1399) == ()
+
+
+def test_windows_inside_one_bank_are_one():
+    """Jumps of 10 and 500 end in one bank: the wider window costs no more."""
+    walk = [*range(20), *range(10, 600), *range(100, 600)]
+    assert wider_windows(walk, 0) == ((499, 1),)
+
+
+@pytest.mark.parametrize(("walk", "wrong"), [("[0, 1, 2, 3]", False), ("[0, 1, 2, 0, 3]", True)])
+def test_a_hooks_walk_is_held_to_the_run(tmp_path, walk, wrong):
+    """The windows derived from a walk are counted on the run's own accesses."""
+    reps = '"repetitions": 2, ' if wrong else ""
+    hook = f'def tables(plan):\n    return {{"x": {{{reps}"walk": {walk}}}, "y": {{}}}}\n'
+    manifest = write_scale(tmp_path, with_reference=False)
+    (manifest.directory / "tables.py").write_text(hook)
+    toml = manifest.directory / "kernel.toml"
+    toml.write_text(
+        toml.read_text().replace('op = "scale"', 'op = "scale"\ntables = "tables.py:tables"')
+    )
+    messages = _messages(_run(load_manifest(manifest.directory)))
+    assert any("the hook's walk says 1" in m for m in messages) is wrong
+
+
+def test_a_hook_cannot_give_the_windows_itself(tmp_path):
+    hook = 'def tables(plan):\n    return {"x": {"wider": ((9, 1),)}, "y": {}}\n'
+    manifest = write_scale(tmp_path, with_reference=False)
+    (manifest.directory / "tables.py").write_text(hook)
+    toml = manifest.directory / "kernel.toml"
+    toml.write_text(
+        toml.read_text().replace('op = "scale"', 'op = "scale"\ntables = "tables.py:tables"')
+    )
+    with pytest.raises(ConfigurationError, match="not the 'wider'"):
+        _run(load_manifest(manifest.directory))
+
+
+#: scale.asm reading row 0 of x again after the loop: a second walk, 3 rows back.
+AGAIN_ASM = ASM.replace("    HALT ;;", "    LD.MULT R0 LR0 {{ cr.x }} ;;\n    HALT ;;")
+
+
+def _again(tmp_path: Path, once: str) -> RunResult:
+    x = f"x = {{ repetitions = 2, once_jump_back = {once} }}"
+    return _run(_kernel(tmp_path, f"[tables]\n{x}\ny = {{}}\n", asm=AGAIN_ASM))
+
+
+def test_once_jump_back_is_the_window_of_a_single_walk(tmp_path):
+    result = _again(tmp_path, '"rows - 1"')
+    assert result.tables is not None and result.tables.findings == ()
+    assert next(t for t in result.tables.tables if t.name == "x").wider == ((3, 1),)
+
+
+@pytest.mark.parametrize("wrong", [2, 5])
+def test_a_wrong_once_jump_back_is_an_error(tmp_path, wrong):
+    (message,) = _messages(_again(tmp_path, str(wrong)))
+    assert f"with jump_back={wrong}" in message
+
+
+def test_a_whole_run_table_takes_no_once_jump_back(tmp_path):
+    with pytest.raises(ManifestError, match="once_jump_back"):
+        _kernel(tmp_path, "[tables]\nx = { whole_run = true, once_jump_back = 3 }\n")

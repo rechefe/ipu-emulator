@@ -83,13 +83,38 @@ class Placed:
         return int(self.storage.shape[0])
 
 
+@dataclass(frozen=True)
+class Choice:
+    """A variant that could run a step (:mod:`ipu_compiler.layout`).
+
+    Attributes:
+        match: Its bindings.
+        kernel: Its kernel's name.
+        spans: The cases its tables are budgeted over (:attr:`Step.spans`).
+        predicted: The cycles its kernel's model predicts, if it has one.
+        host_rows: Rows its hand-overs take through the host, the steps around
+            it as chosen.
+        conversion: Cycles of the kernels that convert its hand-overs.
+        chosen: It is the one that runs.
+    """
+
+    match: Match
+    kernel: str
+    spans: tuple[CasePlan, ...]
+    predicted: float | None
+    host_rows: float
+    conversion: float
+    chosen: bool
+
+
 @dataclass
 class Step:
     """A kernel invocation; ``predicted``: the cycles its kernel's model
     predicts (:mod:`ipu_compiler.cost`), ``None`` without one. ``cases``: the
     case at each position its tables are budgeted over
     (:func:`ipu_compiler.positions.cases`), when a parameter is known only at
-    run time; ``case``, the lowest position's, stands for them elsewhere."""
+    run time; ``case``, the lowest position's, stands for them elsewhere.
+    ``choices``: what could run it, itself among them, when more than one variant can."""
 
     index: int
     match: Match
@@ -100,6 +125,7 @@ class Step:
     alternatives: tuple[str, ...] = ()
     predicted: float | None = None
     cases: tuple[CasePlan, ...] = ()
+    choices: tuple[Choice, ...] = ()
 
     @property
     def kernel(self) -> str:

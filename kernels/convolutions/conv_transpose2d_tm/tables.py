@@ -67,7 +67,7 @@ def tables(plan):
     _, y_reach = split(y, max(y))
     return {
         "x": {"repetitions": 1, "jump_back": x_reach},
-        "w": {"repetitions": reps, "jump_back": jump_back, "overhead_rows": w_over},
+        "w": {"repetitions": reps, "jump_back": jump_back, "overhead_rows": w_over, "walk": w},
         "b": {"whole_run": True, "overhead_rows": 1},
         "y": {"repetitions": 1, "jump_back": y_reach},
     }

@@ -36,6 +36,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--small", action="store_true", help="the quarter-channel config")
     parser.add_argument("--run", action="store_true", help="run the plan on the emulator")
     parser.add_argument("--tables", action="store_true", help="list every step's tables")
+    parser.add_argument(
+        "--choices", action="store_true", help="list what else could run each step, and its cost"
+    )
     parser.add_argument("--strict", action="store_true", help="fail when any op runs on the host")
     parser.add_argument("--no-handover", action="store_true",
                         help="assume OQ-11 says no: every hand-over goes through DRAM")  # fmt: skip
@@ -48,14 +51,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         default="decided",
         help="the banks a jump_back keeps active (memory.Hardware.reach)",
     )
+    parser.add_argument("--dram-gbs", type=float, default=Hardware.dram_gbs, help="DRAM GB/s")
+    parser.add_argument("--clock-ghz", type=float, default=Hardware.clock_ghz, help="IPU clock")
     args = parser.parse_args(argv)
     warnings.filterwarnings("ignore")
 
+    try:
+        hw = _hardware(args)
+    except ValueError as error:
+        parser.error(str(error))
     graph, inputs, reference, title = _load(args.model, small=args.small)
-    hw = Hardware(
-        banks=args.banks, max_tables=args.max_tables, handover=not args.no_handover,
-        imem_words=args.imem, reach=args.reach,
-    )  # fmt: skip
     covered = plan(graph, hw=hw)
     memory: Memory | AllocationError
     try:
@@ -85,6 +90,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             hw=hw,
             memory=memory,
             verbose_tables=args.tables,
+            choices=args.choices,
             run=run,
         )
     )
@@ -93,6 +99,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"--strict: {len(covered.host_ops)} op(s) run on the host", file=sys.stderr)
         ok = False
     return 0 if ok else 1
+
+
+def _hardware(args: argparse.Namespace) -> Hardware:
+    return Hardware(
+        banks=args.banks, max_tables=args.max_tables, handover=not args.no_handover,
+        imem_words=args.imem, reach=args.reach,
+        dram_gbs=args.dram_gbs, clock_ghz=args.clock_ghz,
+    )  # fmt: skip
 
 
 def _compare(run: Run, mutated: list[np.ndarray], want: list[np.ndarray]) -> None:

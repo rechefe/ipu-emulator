@@ -56,9 +56,9 @@ qf         = "CR14"
 
 # The XMEM tables (ipu_harness.tables): how the program walks each region.
 [tables]
-x = { repetitions = "ceil((rows - 1) / 128) + 1" }
+x = { repetitions = "ceil((rows - 1) / 128) + 1", once_jump_back = "min(rows, 128) - 1" }
 y = {}
-num = { repetitions = "2 * ceil((rows - 1) / 128) + 1" }
+num = { repetitions = "2 * ceil((rows - 1) / 128) + 1", once_jump_back = "min(rows, 128) - 1" }
 log2e = {}
 max = {}
 rvec = {}

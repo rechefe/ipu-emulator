@@ -14,7 +14,12 @@ Sections, in order:
    data leaves XMEM between programs.
 5. Tables: the hardware assumed, then per step the banks and DRAM traffic,
    and every finding (over budget, IMEM, FP32-only, emulator-only slots).
-6. With a run: each step's cycles and the comparison with torch.
+6. Compute or memory bound: each kernel's cycles against the time its DRAM
+   traffic takes, and the DRAM rate below which memory bounds it
+   (:mod:`ipu_compiler.bound`).
+7. What else could run each step, and its cost there (``choices``: each one's;
+   else the count, and those that would take less time).
+8. With a run: each step's cycles and the comparison with torch.
 """
 
 from __future__ import annotations
@@ -23,6 +28,7 @@ from collections import Counter
 from collections.abc import Sequence
 
 from ipu_compiler.allocate import AllocationError, Memory, allocate, blocks
+from ipu_compiler.bound import Bound, Option, bounds, options
 from ipu_compiler.execute import Run
 from ipu_compiler.memory import Hardware, StepTables, held_caches
 from ipu_compiler.units import Edge, Elided, Plan, Step
@@ -191,9 +197,7 @@ def _tables(tables: Sequence[StepTables], hw: Hardware, verbose: bool) -> list[s
                 f"{st.ids} IDs, DRAM r/w {st.dram_reads}/{st.dram_writes} rows"
             )
             for t in st.tables:
-                walk = (
-                    "whole" if t.whole else f"window jump_back={t.jump_back} reps={t.repetitions}"
-                )
+                walk = "whole" if t.whole else f"window of {t.banks} banks, {t.loads} pass(es)"
                 if t.resident:
                     walk = f"resident ({t.buffer})"
                 elif t.same_as:
@@ -204,6 +208,119 @@ def _tables(tables: Sequence[StepTables], hw: Hardware, verbose: bool) -> list[s
                     f"  DRAM r/w {t.dram_reads}/{t.dram_writes}"
                 )
     return lines
+
+
+def _bounds(tables: Sequence[StepTables], hw: Hardware, run: Run | None) -> list[str]:
+    found = bounds(tables, hw, {s.index: s.cycles for s in run.steps} if run else None)
+    known = [b for b in found if b.compute is not None]
+    lines = [
+        "",
+        f"== Compute or memory bound (DRAM at {hw.dram_rate:.0f} B a cycle)",
+        "  #  kernel                   compute cyc   memory cyc     DRAM MB  needs B/cyc  bound by",
+    ]
+    lines += [
+        f"{b.step.step.index:3d}  {b.step.step.kernel:22s} {_number(b.compute, 13)} {b.memory:12.0f} "
+        f"{b.dram_bytes / 1e6:11.3f} {_number(b.needs, 12, 1)}  {b.by}{' *' if b.skips else ''}"
+        for b in found
+    ]
+    if known:
+        compute, overlapped = sum(b.compute or 0 for b in known), sum(b.cycles for b in known)
+        lines.append(
+            f"  memory bound: {sum(b.by == 'memory' for b in known)} of {len(known)} steps; "
+            f"{_total(known, compute, overlapped)}"
+        )
+    if skipping := [b for b in known if b.skips]:
+        still = sum(b.least > (b.compute or 0) for b in skipping)
+        lines.append(
+            f"  * charged rows the kernel skips (more than one a cycle): {len(skipping)} step(s), "
+            f"{sum(b.by == 'memory' for b in skipping)} memory bound; {still} if only rows it can read move"
+        )
+    if len(known) < len(found):
+        lines.append(f"  no cycle model: {len(found) - len(known)} step(s), in no total")
+    return lines
+
+
+def _choices(tables: Sequence[StepTables], hw: Hardware, *, listed: bool) -> list[str]:
+    """The kernels that could run each step, against the one that does: steps
+    with the same choices at the same cost in one group."""
+    groups: dict[tuple[tuple[object, ...], ...], tuple[list[int], list[Option]]] = {}
+    for st in tables:
+        if found := options(st, hw):
+            key = tuple(_option_key(o) for o in found)
+            groups.setdefault(key, ([], found))[0].append(st.step.index)
+    if not groups:
+        return []
+    steps = sum(len(at) for at, _ in groups.values())
+    faster = {key: _faster(found) for key, (_, found) in groups.items()}
+    ahead = sum(len(at) for key, (at, _) in groups.items() if faster[key])
+    lines = [
+        "",
+        "== Choices (each alternative alone, the steps around it as they are)",
+        f"  {steps} of {len(tables)} steps had more than one; "
+        f"at {ahead} an alternative takes less time with DRAM counted",
+    ]
+    shown = [(key, *group) for key, group in groups.items() if listed or faster[key]]
+    if shown:
+        lines.append(
+            "  kernel                   compute cyc   memory cyc  convert cyc    total cyc  bound by"
+        )
+    for key, at, found in shown:
+        lines.append(f"  step {', '.join(map(str, at))}:")
+        for o in found if listed else [found[0], *faster[key]]:
+            lines.append(_option(o, found[0], o in faster[key]))
+    return lines
+
+
+def _option_key(o: Option) -> tuple[object, ...]:
+    b, c = o.bound, o.choice
+    return (
+        c.kernel,
+        repr(c.spans[0].params),
+        b.compute,
+        b.memory,
+        c.conversion,
+        c.host_rows,
+        o.runs,
+    )
+
+
+def _faster(found: Sequence[Option]) -> list[Option]:
+    """The alternatives that run and take less time than the first, which does."""
+    now = found[0].cycles
+    if now is None:
+        return []
+    return [o for o in found[1:] if o.runs and o.cycles is not None and o.cycles < now]
+
+
+def _option(o: Option, runs: Option, faster: bool) -> str:
+    b, c = o.bound, o.choice
+    notes: list[str] = [b.by]
+    if c.host_rows:
+        notes.append(f"{c.host_rows:.0f} rows through the host")
+    if b.step.errors:
+        notes.append("does not fit")
+    if c.kernel == runs.choice.kernel and not c.chosen:
+        mine, its = runs.choice.spans[0].params, c.spans[0].params
+        differs = [f"{k}={v}" for k, v in its.items() if mine.get(k) != v]
+        notes.append(" ".join(differs) or "other bindings")
+    mark = "*" if c.chosen else "<" if faster else " "
+    return (
+        f"   {mark} {c.kernel:20s} {_number(b.compute, 13)} {b.memory:12.0f} {c.conversion:12.0f} "
+        f"{_number(o.cycles, 12)}  {'; '.join(notes)}"
+    )
+
+
+def _total(known: Sequence[Bound], compute: float, overlapped: float) -> str:
+    memory = sum(b.memory for b in known)
+    ratio = overlapped / compute if compute else 1.0
+    return (
+        f"compute {compute:.0f} cycles, {overlapped:.0f} with DRAM overlapped ({ratio:.2f}x), "
+        f"{compute + memory:.0f} without overlap"
+    )
+
+
+def _number(value: float | None, width: int, digits: int = 0) -> str:
+    return f"{'?':>{width}s}" if value is None else f"{value:{width}.{digits}f}"
 
 
 def _caches(plan: Plan, tables: Sequence[StepTables]) -> list[str]:
@@ -253,11 +370,12 @@ def render(  # noqa: PLR0913 -- every argument is an optional section of the tex
     tables: Sequence[StepTables] | None = None,
     hw: Hardware | None = None,
     verbose_tables: bool = False,
+    choices: bool = False,
     run: Run | None = None,
     memory: Memory | AllocationError | None = None,
 ) -> str:
     """The plan as text; with ``tables``, the hardware mapping (under ``hw``);
-    with ``run``, the emulator run and its comparison; ``memory``: the plan's
+    ``choices``: every step's alternatives; with ``run``, the emulator run and its comparison; ``memory``: the plan's
     allocation, or why it failed (allocated here when not given)."""
     lines = [f"# {title}"] if title else []
     lines += _coverage(plan, memory) + _order(plan, tables, run) + _elided(plan) + _seams(plan)
@@ -265,6 +383,8 @@ def render(  # noqa: PLR0913 -- every argument is an optional section of the tex
         lines += _caches(plan, tables)
     if tables:
         lines += _tables(tables, hw or Hardware(), verbose_tables)
+        lines += _bounds(tables, hw or Hardware(), run)
+        lines += _choices(tables, hw or Hardware(), listed=choices)
     if run is not None:
         lines += _run(run)
     return "\n".join(lines) + "\n"

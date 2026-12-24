@@ -27,18 +27,26 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 
+import numpy as np
+
 __all__ = [
+    "BANK_ROWS",
     "RESTART_FRACTION",
     "Repetition",
     "TableAccess",
     "TableProfile",
     "profile",
     "split",
+    "wider_windows",
 ]
 
 #: With no declared ``jump_back``, a jump back across this fraction of the
 #: table's rows starts a repetition.
 RESTART_FRACTION = 0.9
+
+#: Rows of a Cache Unit bank (``cache-unit.md``): a table is released a bank at
+#: a time, so two windows that end in one bank keep the same rows.
+BANK_ROWS = 1024
 
 
 @dataclass(frozen=True)
@@ -118,6 +126,45 @@ def split(accesses: Sequence[TableAccess], restarts: Callable[[int], bool]) -> l
             current.reach = high.row - access.row
             current.reach_from, current.reach_to = high, access
     return reps
+
+
+def wider_windows(rows: Sequence[int], jump_back: int) -> tuple[tuple[int, int], ...]:
+    """The windows past ``jump_back`` that restart a table's walk less often.
+
+    Args:
+        rows: The rows the program touches, in its order.
+        jump_back: The declared window.
+
+    Returns:
+        ``(jump_back, repetitions)``, each window wider than the last (by a
+        bank or more, or up to the end of its bank) and of fewer repetitions,
+        as :func:`split` counts them.
+    """
+    walk = np.asarray(rows, dtype=np.int64)
+    if walk.size < 2:
+        return ()
+    back = walk[:-1] - walk[1:]
+    jumps = np.unique(back[back > 0])
+    out: list[tuple[int, int]] = []
+    fewest = int((back > jump_back).sum()) + 1
+    while (over := jumps[jumps > jump_back]).size:
+        end = -(-int(over[0]) // BANK_ROWS) * BANK_ROWS
+        reach = int(over[over <= end].max())
+        while reach > jump_back:  # the window its own reach needs
+            jump_back = reach
+            repetitions, reach = _restarts(walk, back, jump_back)
+        if repetitions < fewest:
+            fewest = repetitions
+            out.append((jump_back, repetitions))
+    return tuple(out)
+
+
+def _restarts(walk: np.ndarray, back: np.ndarray, jump_back: int) -> tuple[int, int]:
+    """The repetitions of ``walk`` with a window of ``jump_back``, and the largest reach in one."""
+    repetition = np.concatenate(([0], np.cumsum(back > jump_back)))
+    lift = repetition * (int(walk.max()) + 1)  # each repetition above all the ones before it
+    high = np.maximum.accumulate(walk + lift) - lift
+    return int(repetition[-1]) + 1, int((high - walk).max())
 
 
 @dataclass(frozen=True)

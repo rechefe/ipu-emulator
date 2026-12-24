@@ -74,9 +74,9 @@ dstruct      = "CR15"
 [tables]
 # A group of tokens is read twice (a backward jump per group of two or more
 # device rows); the exact count at the last group is not derived yet.
-x = { repetitions = "ceil(rows / 128) + 1 - min(1, max(0, 129 - ps * (rows - 128 * (ceil(rows / 128) - 1))))" }
+x = { repetitions = "ceil(rows / 128) + 1 - min(1, max(0, 129 - ps * (rows - 128 * (ceil(rows / 128) - 1))))", once_jump_back = "min(device_rows, ps) - 1" }
 y = {}
-num = { repetitions = "2 * ceil(rows / 128) + 1", pending = "repetitions not derived as a formula of the parameters" }
+num = { repetitions = "2 * ceil(rows / 128) + 1", once_jump_back = "min(device_rows * parts, 128) - 1", pending = "repetitions not derived as a formula of the parameters" }
 log2e = {}
 max = {}
 rvec = { repetitions = "ceil(rows / 128)" }

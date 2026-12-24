@@ -14,7 +14,7 @@ lists them in order:
 | relayout | `relayout.py` | A kernel step where a reader takes a value's rows in another order and a kernel converts them |
 | lower | `planner.py` | The units in order, every value's buffer, every input's edge kind |
 | allocate | `allocate.py` | Every buffer's DRAM rows (greedy by size), then the banks (`memory.bank_scan`) |
-| report | `memory.py`, `findings.py`, `report.py` | The tables on the 16 banks, hand-overs resident or spilled, DRAM traffic; IMEM words, hardware refusals |
+| report | `memory.py`, `bound.py`, `findings.py`, `report.py` | The tables on the 16 banks, hand-overs resident or spilled, DRAM traffic; what bounds each step, compute or memory; IMEM words, hardware refusals |
 
 What each zoo model still runs on the host, and why, is pinned in
 [`test/expected_gaps.py`](test/expected_gaps.py).
@@ -101,8 +101,37 @@ Limits, each refused with a message or left to the host, never computed wrongly:
 * The report counts each call by itself. When another plan's session takes its
   turn, held caches are drained and filled once more: not counted.
 * A `cache_write` step is predicted by `gemm_tm`'s own count, to the cycle. The
-  DMA's fill and drain of a streamed cache are in no estimate: the emulator has
-  no Cache Unit and no spec gives the DMA's rate.
+  DMA's fill and drain of a streamed cache are in no cycle count, only in the
+  report's memory time (below).
+
+## Compute or memory bound
+
+The report sets each step's predicted cycles against the time its DRAM traffic
+takes (`bound.py`), and gives the DRAM rate below which memory bounds it. The
+kernel choice does not use it yet: it weighs cycles only.
+
+Where several kernels could run a step, the report counts the steps at which
+another would take less time with DRAM counted, and lists those; `--choices`
+lists every one. Each alternative is priced alone, the steps around it as they
+are: its predicted cycles or its DRAM time, the longer, plus the cycles of the
+conversions its row order needs, and the rows it sends through the host. Two
+changed together, and what a change does to the other steps' banks, are not priced.
+
+* **Rate**: 256 GB/s at 1.5 GHz, 171 bytes a cycle, reads and writes together:
+  the platform the IPU paper assumes (four HBM4 channels), not a hardware
+  figure. `--dram-gbs` and `--clock-ghz` change it.
+* **Traffic**: a table not kept whole is fetched again at each repetition. How
+  many there are depends on the banks it gets: a kernel's tables hook returns
+  its row `walk`, the harness derives every window from it
+  (`table_trace.wider_windows`, held to each emulator run), or its `[tables]`
+  gives the one with which it is walked once (`once_jump_back`), and `memory.py`
+  gives a table the wider one where that saves DRAM rows and spills nothing more.
+  An output written in several passes is drained in each, counted the same way.
+* **Not in it**: the wait for a first bank to fill, the DMA's setup, the host's
+  own reads and writes. A streamed table is charged whole each time, the rows
+  the kernel skips too: a step charged more than a row a cycle is marked `*`, its
+  memory time an upper bound. The DMA moves a table's rows, not its last bank's empty
+  ones, as `ARCH-crm.md` sizes a table; `cache-unit.md` sizes it in banks.
 
 ## Known gaps
 

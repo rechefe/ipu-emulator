@@ -22,7 +22,12 @@ def declare(rows, region_rows):
         reps, reach = _split(rows, jump_back)
         if reach <= jump_back:
             past = max(0, max(rows) + 1 - region_rows)
-            return {"repetitions": reps, "jump_back": jump_back, "overhead_rows": past}
+            return {
+                "repetitions": reps,
+                "jump_back": jump_back,
+                "overhead_rows": past,
+                "walk": rows,
+            }
         jump_back = reach
 
 

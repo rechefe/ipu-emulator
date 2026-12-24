@@ -49,7 +49,7 @@ from ipu_compiler.capture import Graph, Node
 from ipu_compiler.relayout import Relayouts, kept_rows, origin
 from ipu_compiler.selection import Claim, Selection, Variant
 
-__all__ = ["PREFERENCE", "assign", "solve"]
+__all__ = ["PREFERENCE", "assign", "choose", "solve"]
 
 #: The cost of each place down a claim's preference order: below one cycle,
 #: so it only breaks ties between choices that cost as much.
@@ -62,10 +62,23 @@ def assign(
     """The variant each claim runs, by the claim's last node: the fewest rows
     through the host, then the fewest predicted cycles (without ``cycles``:
     the fewest conversions, then the preference order)."""
+    return choose(graph, selection, relayouts, cycles=cycles)[0]
+
+
+#: A claim's variants' hand-overs, each neighbour as chosen: ``(rows through
+#: the host, cycles of the kernels that convert)``, in the variants' order.
+Prices = Mapping[str, list[tuple[float, float]]]
+
+
+def choose(
+    graph: Graph, selection: Selection, relayouts: Relayouts, *, cycles: bool = True
+) -> tuple[dict[str, Variant], Prices]:
+    """:func:`assign`'s variants, and what each variant of a claim with several
+    would cost at its hand-overs."""
     claims = selection.claims
     variable = {last for last, c in claims.items() if len(c.variants) > 1}
     if not variable:
-        return {last: c.variants[0] for last, c in claims.items()}
+        return {last: c.variants[0] for last, c in claims.items()}, {}
     costs = {last: _runtime(claims[last], cycles) for last in variable}
     handovers: list[tuple[str, str, np.ndarray, np.ndarray]] = []
     for consumer in claims.values():
@@ -78,16 +91,16 @@ def assign(
                     cache, stored, path = held
                     wanted = _wanted(graph, consumer, value)
                     rows, steps = _reads(graph, (cache, stored, path), wanted, relayouts)
-                    steps = steps if cycles else (steps > 0).astype(float)
                     handovers.append((cache, consumer.last, rows[None], steps[None]))
                 continue
             producer = found[0]
             if producer.last not in variable and consumer.last not in variable:
                 continue
             rows, steps = _handover(graph, found, consumer, value, relayouts)
-            if not cycles:
-                steps = (steps > 0).astype(float)
             handovers.append((producer.last, consumer.last, rows, steps))
+    priced = handovers
+    if not cycles:
+        handovers = [(u, v, rows, (steps > 0).astype(float)) for u, v, rows, steps in handovers]
     # A row weighs more than any cycles saved: every claim's and every conversion's.
     row = 1.0 + sum(float(np.ptp(c)) for c in costs.values())
     row += sum(float(np.ptp(steps)) for *_, steps in handovers)
@@ -95,7 +108,24 @@ def assign(
     for u, v, rows, steps in handovers:
         _add(costs, edges, variable, u, v, row * rows + steps)
     chosen = solve(costs, edges)
-    return {last: c.variants[chosen.get(last, 0)] for last, c in claims.items()}
+    runs = {last: c.variants[chosen.get(last, 0)] for last, c in claims.items()}
+    return runs, _prices({last: len(claims[last].variants) for last in variable}, chosen, priced)
+
+
+def _prices(
+    sizes: Mapping[str, int],
+    chosen: Mapping[str, int],
+    handovers: list[tuple[str, str, np.ndarray, np.ndarray]],
+) -> Prices:
+    """Each variable claim's hand-overs (``sizes``: its variants), the others as ``chosen``."""
+    total = {last: np.zeros((2, n)) for last, n in sizes.items()}
+    for u, v, rows, steps in handovers:
+        both = np.stack([rows, steps])
+        if u in total:
+            total[u] += both[:, :, chosen.get(v, 0)]
+        if v in total:
+            total[v] += both[:, chosen.get(u, 0), :]
+    return {last: [(float(r), float(c)) for r, c in t.T] for last, t in total.items()}
 
 
 def _runtime(claim: Claim, cycles: bool) -> np.ndarray:

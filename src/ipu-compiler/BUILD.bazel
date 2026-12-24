@@ -353,6 +353,19 @@ py_pytest_test(
     ],
 )
 
+# What bounds a step, compute or DRAM: re-reads by window, the DRAM rate.
+py_pytest_test(
+    name = "test_bound",
+    size = "medium",
+    srcs = ["test/test_bound.py"],
+    data = ["pytest.ini"],
+    deps = [
+        ":ipu_compiler_lib",
+        requirement("pytest"),
+        requirement("torch"),
+    ],
+)
+
 # Cost-aware selection: variants ranked by predicted cycles, layout trading
 # them against rows through the host.
 py_pytest_test(

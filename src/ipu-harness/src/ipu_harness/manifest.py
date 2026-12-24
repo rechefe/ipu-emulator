@@ -122,10 +122,12 @@ Schema
     ``repetitions`` (default 1): traversals of its rows, a backward jump
     larger than ``jump_back`` starting the next; ``jump_back`` (default 0):
     the furthest the program reaches back below its highest row within a
-    repetition, in rows; ``overhead_rows`` (default 0): rows past the region
+    repetition, in rows; ``once_jump_back`` (default 0, not declared): the
+    larger ``jump_back`` with which the whole run is one repetition, for a table
+    walked again group by group; ``overhead_rows`` (default 0): rows past the region
     the program also reaches (a loop's last prefetch), which placement
     reserves. ``whole_run`` (bool): needed from start to end, so
-    ``repetitions`` and ``jump_back`` are not taken. ``pending`` (a reason): the program
+    ``repetitions`` and the two ``jump_back`` keys are not taken. ``pending`` (a reason): the program
     breaks a rule the other keys cannot say (it reaches past its region); the
     table's errors are reported as pending until a change of the program
     fixes them (a case where nothing is wrong with it warns). Once a

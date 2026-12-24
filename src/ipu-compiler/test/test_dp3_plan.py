@@ -100,4 +100,7 @@ def test_without_handover_every_activation_round_trips(covered):
     assert written <= leaves
     assert not any(t.dram_writes for st in on for t in st.tables if t.resident)
     assert sum(t.dram_writes for t in off) > 0
-    assert sum(t.dram_reads for t in off) > sum(t.dram_reads for t in on)
+    # The activations' reads: the weights', all in all, may fall (the banks no
+    # hand-over holds keep weights).
+    handed = [[t for st in x for t in st.tables if t.source == "resident"] for x in (on, off)]
+    assert sum(t.dram_reads for t in handed[1]) > sum(t.dram_reads for t in handed[0])

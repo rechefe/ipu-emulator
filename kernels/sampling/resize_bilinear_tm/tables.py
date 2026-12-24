@@ -98,7 +98,7 @@ def smallest(rows):
     while True:
         reps, reach = split(rows, jump_back)
         if reach <= jump_back:
-            return {"repetitions": reps, "jump_back": jump_back}
+            return {"repetitions": reps, "jump_back": jump_back, "walk": rows}
         jump_back = reach
 
 

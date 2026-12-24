@@ -58,27 +58,33 @@ pushes out cost less than it saves.
 A table starts at its buffer's first bank: a step reads a buffer in place
 from its first row only (lowering makes a read past it a host copy).
 
-Spare banks go to the streamed read tables that re-read most (each
-repetition re-fetches a table not kept whole), most DRAM rows saved per bank
-first. The open questions are fields of :class:`Hardware`; the report prints
+A streamed table is fetched whole at each repetition (an output: drained whole),
+and a wider window has
+fewer (:attr:`~ipu_harness.manifest.TableDecl.wider`: a convolution's three
+image rows kept, the image is read once; one bank less, once an output pixel).
+So a table's DRAM rows follow from its banks (:func:`_loads`). The scan starts
+every table at its smallest window; then spare banks go to the tables that
+re-read most, most DRAM rows saved per bank first (:func:`_upgrade`), and a
+table still re-read gets a wider window from the start where the scan run again
+moves fewer rows over all the tables and spills nothing more (:func:`_widen`). The open questions are fields of :class:`Hardware`; the report prints
 the values it assumed.
 """
 
 from __future__ import annotations
 
 import math
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Literal
 
-from ipu_compiler.units import Plan, Step
+from ipu_compiler.units import Choice, Plan, Step
 from ipu_harness.manifest import TableDecl
 from ipu_harness.packing import stored_rows
 from ipu_harness.params import CasePlan
 from ipu_harness.table_ids import MAX_TABLES
 from ipu_harness.tables import declared, declares_tables, stage_names
 
-__all__ = ["Hardware", "StepTables", "Table", "bank_scan", "held_caches", "kept_ids"]
+__all__ = ["Hardware", "StepTables", "Table", "bank_scan", "held_caches", "in_place_of", "kept_ids"]
 
 
 @dataclass(frozen=True)
@@ -101,7 +107,12 @@ class Hardware:
         prefetch_next: The next step's streamed inputs' first banks count in
             this step (fetched while it runs).
         imem_words: Instruction words a context holds (1024; OQ-4: 128?).
-        row_bytes: Bytes a row takes in DRAM (NX8: 128; FP32 is emulator-only).
+        row_bytes: Bytes a row takes in DRAM (NX8: 128 elements and the 16-bit
+            metadata word, ``cache-unit.md``; FP32 is emulator-only).
+        dram_gbs: DRAM rate in GB/s, reads and writes together (four HBM4
+            channels of 64 GB/s: the IPU paper's platform. An assumption: no
+            spec gives the DMA's rate).
+        clock_ghz: The IPU's clock (the paper's design point).
     """
 
     banks: int = 16
@@ -113,7 +124,19 @@ class Hardware:
     handover: bool = True
     prefetch_next: bool = True
     imem_words: int = 1024
-    row_bytes: int = 128
+    row_bytes: int = 130
+    dram_gbs: float = 256.0
+    clock_ghz: float = 1.5
+
+    def __post_init__(self) -> None:
+        for name in ("dram_gbs", "clock_ghz"):
+            if not 0 < getattr(self, name) < math.inf:
+                raise ValueError(f"{name} must be a positive number, not {getattr(self, name)}")
+
+    @property
+    def dram_rate(self) -> float:
+        """DRAM bytes a cycle."""
+        return self.dram_gbs / self.clock_ghz
 
     def window(self, jump_back: int) -> int:
         """The banks a table streamed with ``jump_back`` takes."""
@@ -138,7 +161,8 @@ class Hardware:
             else "every hand-over goes through DRAM (no resident buffers)",
             f"the next step's first banks prefetched: {'yes' if self.prefetch_next else 'no'}",
             f"IMEM {self.imem_words} words a context (OQ-4)",
-            f"DRAM rows of {self.row_bytes} B (NX8)",
+            f"DRAM rows of {self.row_bytes} B (NX8), {self.dram_gbs:g} GB/s at {self.clock_ghz:g} GHz: "
+            f"{self.dram_rate:.0f} B a cycle",
         ]
 
 
@@ -153,6 +177,9 @@ class Table:
         same_as: Another table of the step reading the same buffer (one
             table under two CRs): that one takes the rows of both and the
             widest walk; this one takes no banks or ID of its own.
+        wider: Its other windows, ``(jump_back, repetitions)``, wider each.
+        floor: Banks the scan gives it at least (:func:`_widen`).
+        loads: Times its rows are fetched, or an output's drained, with the banks it has.
     """
 
     tensor: str
@@ -169,6 +196,9 @@ class Table:
     whole: bool = False
     resident: bool = False
     same_as: str | None = None
+    wider: tuple[tuple[int, int], ...] = ()
+    floor: int = 0
+    loads: int = 1
     dram_reads: int = 0
     dram_writes: int = 0
 
@@ -237,33 +267,58 @@ class _Buffer:
 
 
 def _declared(case: CasePlan) -> Mapping[str, TableDecl]:
-    """A case's table declarations; a multi-stage kernel's widest over its stages."""
+    """A case's table declarations; a multi-stage kernel's widest over its
+    stages, fetched again in each."""
     if not declares_tables(case.manifest):
         return {}
     stages = stage_names(case.manifest)
     if not stages:
         return declared(case)
-    return _widest_of(declared(case, stage) for stage in stages)
+    return _widest_of((declared(case, stage) for stage in stages), again=True)
 
 
-def _widest_of(walks: Iterable[Mapping[str, TableDecl]]) -> Mapping[str, TableDecl]:
-    """Each table's widest walk over ``walks``."""
+def _widest_of(
+    walks: Iterable[Mapping[str, TableDecl]], *, again: bool = False
+) -> Mapping[str, TableDecl]:
+    """Each table's widest walk over ``walks``: one of them runs, or (``again``)
+    all do, in turn, and their repetitions add up."""
     out: dict[str, TableDecl] = {}
     for walk in walks:
         for name, d in walk.items():
             had = out.get(name)
-            out[name] = d if had is None else _widest(had, d)
+            out[name] = d if had is None else _widest(had, d, again=again)
     return out
 
 
-def _widest(a: TableDecl, b: TableDecl) -> TableDecl:
+def _widest(a: TableDecl, b: TableDecl, *, again: bool) -> TableDecl:
+    windows = _windows_of_both(_windows(a), _windows(b), again=again)
     return replace(
         a,
-        repetitions=max(int(a.repetitions), int(b.repetitions)),
-        jump_back=max(int(a.jump_back), int(b.jump_back)),
+        repetitions=windows[0][1],
+        jump_back=windows[0][0],
+        wider=windows[1:],
         overhead_rows=max(int(a.overhead_rows), int(b.overhead_rows)),
         whole_run=a.whole_run or b.whole_run,
     )
+
+
+Windows = tuple[tuple[int, int], ...]
+
+
+def _windows(t: TableDecl | Table) -> Windows:
+    """Every ``(jump_back, repetitions)`` the table can be walked with, the smallest first."""
+    return ((int(t.jump_back or 0), int(t.repetitions or 1)), *t.wider)
+
+
+def _windows_of_both(a: Windows, b: Windows, *, again: bool) -> Windows:
+    """The windows that serve two walks of one table (:func:`_widest_of`'s ``again``)."""
+    out: list[tuple[int, int]] = []
+    for back in sorted({back for back, _ in a + b if back >= max(a[0][0], b[0][0])}):
+        x, y = (min(n for reach, n in w if reach <= back) for w in (a, b))
+        repetitions = x + y if again else max(x, y)
+        if not out or repetitions < out[-1][1]:
+            out.append((back, repetitions))
+    return tuple(out)
 
 
 def _tables(step: Step, plan: Plan) -> list[Table]:
@@ -305,6 +360,7 @@ def _case_tables(cases: Sequence[CasePlan]) -> list[Table]:
                 int(d.jump_back) if d else None,
                 bool(d.whole_run) if d else False,
                 "output" if role == "output" else "scratch",
+                wider=d.wider if d else (),
             )
         )
     return out
@@ -329,15 +385,13 @@ def _share(tables: list[Table]) -> None:
             continue
         leader.rows = max(leader.rows, t.rows)
         leader.overhead_rows = max(leader.overhead_rows, t.overhead_rows)
-        leader.repetitions = _wider(leader.repetitions, t.repetitions)
-        leader.jump_back = _wider(leader.jump_back, t.jump_back)
+        if leader.repetitions is None or t.repetitions is None:  # one undeclared: kept whole
+            leader.repetitions, leader.jump_back, leader.wider = None, None, ()
+        else:
+            windows = _windows_of_both(_windows(leader), _windows(t), again=False)
+            (leader.jump_back, leader.repetitions), leader.wider = windows[0], windows[1:]
         leader.whole_run = leader.whole_run or t.whole_run
         t.same_as = leader.tensor
-
-
-def _wider(a: int | None, b: int | None) -> int | None:
-    """The wider of two walk fields; ``None`` (no declaration: kept whole) wins."""
-    return None if a is None or b is None else max(a, b)
 
 
 def _min_banks(t: Table, hw: Hardware) -> tuple[int, bool]:
@@ -345,10 +399,83 @@ def _min_banks(t: Table, hw: Hardware) -> tuple[int, bool]:
     whole = hw.whole(t.rows + t.overhead_rows)
     if t.kind == "scratch_pad" or t.whole_run or t.repetitions is None:
         return whole, True
-    window = hw.window(t.jump_back or 0)
-    if t.kind == "read_write":
-        window += hw.drain_banks
+    window = max(t.floor, _window_banks(t, t.jump_back or 0, hw))
     return min(whole, window), window >= whole
+
+
+def _window_banks(t: Table, jump_back: int, hw: Hardware) -> int:
+    """The banks ``t`` streams through with a window of ``jump_back``."""
+    return hw.window(jump_back) + (hw.drain_banks if t.kind == "read_write" else 0)
+
+
+def _loads(t: Table, banks: int, hw: Hardware) -> int:
+    """The times ``t``'s rows cross to DRAM or back with ``banks`` banks: once kept whole,
+    else the repetitions of the widest window they hold."""
+    if t.kind == "scratch_pad" or t.whole_run or t.repetitions is None:
+        return 1
+    if banks >= hw.whole(t.rows + t.overhead_rows):
+        return 1
+    held = [n for back, n in _windows(t) if _window_banks(t, back, hw) <= banks]
+    return min(held, default=t.repetitions)
+
+
+def _more_banks(t: Table, hw: Hardware) -> list[tuple[int, int]]:
+    """``(banks, DRAM rows saved)`` of each larger share of the banks that has
+    ``t`` fetched, or drained, less often; none for a table walked once."""
+    if t.kind == "scratch_pad" or t.resident or t.same_as is not None:
+        return []
+    now = _loads(t, t.banks, hw)
+    whole = hw.whole(t.rows + t.overhead_rows)
+    shares = {whole} | {_window_banks(t, back, hw) for back, _ in t.wider}
+    ways = 2 if t.kind == "read_write" else 1
+    saved = {b: t.rows * (now - _loads(t, b, hw)) * ways for b in shares if t.banks < b <= whole}
+    return [(b, s) for b, s in sorted(saved.items()) if s > 0]
+
+
+def in_place_of(st: StepTables, choice: Choice, hw: Hardware) -> StepTables:
+    """``st`` with ``choice`` running it, every other step as it is: a value
+    ``st`` finds, or leaves, in its banks stays there, and ``choice``'s own
+    tables share what the hand-overs and the next step's prefetch leave (or, if
+    that moves fewer rows, the prefetch banks too, each at the rows it holds)."""
+    runs = next(c for c in st.step.choices if c.chosen)
+    mine = {t.tensor: t for t in st.tables}
+    bound = {
+        b.value: mine[b.tensor]
+        for b in (*runs.match.inputs, *runs.match.outputs)
+        if b.value is not None and b.tensor in mine
+    }
+    values = {b.tensor: b.value for b in (*choice.match.inputs, *choice.match.outputs)}
+
+    def budget(prefetch: int) -> StepTables:
+        tables = _case_tables(choice.spans)
+        for t in tables:
+            value = values.get(t.tensor)
+            same = None if value is None else bound.get(value)
+            if same is not None:
+                t.buffer, t.source, t.resident = same.buffer, same.source, same.resident
+                t.kind = "read_write" if same.kind == "read_write" else t.kind
+        _share(tables)
+        for t in tables:
+            if t.same_as is not None or t.resident:
+                t.banks, t.whole = 0, True
+            else:
+                t.banks, t.whole = _min_banks(t, hw)
+        out = replace(st, tables=tables, prefetch=prefetch, unfetched=st.unfetched, findings=[])
+        out.unfetched += st.prefetch - prefetch
+        _drop_prefetch(out, hw)
+        _upgrade(out, hw)
+        for t in tables:
+            _traffic(t, hw)
+        out.errors = _errors(out, hw)
+        return out
+
+    return min(
+        (budget(p) for p in sorted({st.prefetch, 0}, reverse=True)),
+        key=lambda s: (
+            bool(s.errors),
+            s.dram_reads + s.dram_writes + s.unfetched * hw.bank_rows,
+        ),
+    )
 
 
 def _candidates(plan: Plan, tables: Mapping[int, list[Table]], hw: Hardware) -> dict[str, _Buffer]:
@@ -431,7 +558,7 @@ def bank_scan(plan: Plan, hw: Hardware | None = None) -> list[StepTables]:
     buffers = _candidates(plan, tables, hw)
     out = _scan(plan, tables, buffers, frozenset(), hw)
     if not plan.persistent or not hw.handover:
-        return out
+        return _widen(out, lambda: _scan(plan, tables, buffers, frozenset(), hw), hw)
     caches = _caches(plan, tables, hw)
     moved = dict.fromkeys(caches, 0)
     for t in (t for st in out for t in st.tables):
@@ -446,7 +573,42 @@ def bank_scan(plan: Plan, hw: Hardware | None = None) -> list[StepTables]:
         found = _burden(_scan(plan, tables, buffers | caches, trial, hw))
         if found < best:
             held, best = trial, found
-    return _scan(plan, tables, buffers | caches, held, hw)
+    out = _scan(plan, tables, buffers | caches, held, hw)
+    return _widen(out, lambda: _scan(plan, tables, buffers | caches, held, hw), hw)
+
+
+def _widen(
+    out: list[StepTables], scan: Callable[[], list[StepTables]], hw: Hardware
+) -> list[StepTables]:
+    """Reserve a wider window (:attr:`Table.floor`) for the tables ``out`` still
+    re-reads, the most DRAM rows saved first, where ``scan`` run again finds no
+    more steps that do not fit and fewer rows moved, the same hand-overs
+    resident (spilling one for a window may pay, but is not decided here). A
+    prefetch given up counts as the rows of its bank."""
+
+    def burden(found: list[StepTables]) -> tuple[int, int]:
+        errors, unfetched, rows = _burden(found)
+        return errors, rows + unfetched * hw.bank_rows
+
+    def resident(found: list[StepTables]) -> set[str | None]:
+        return {t.buffer for st in found for t in st.tables if t.resident}
+
+    best, kept = burden(out), resident(out)
+    reread = [
+        (max(s for _, s in more), st.position, t, more)
+        for st in out
+        for t in st.tables
+        if (more := _more_banks(t, hw))
+    ]
+    for _, _, t, more in sorted(reread, key=lambda r: (-r[0], r[1], r[2].tensor)):
+        for banks, _ in more:
+            before, t.floor = t.floor, banks
+            trial = scan()
+            if burden(trial) < best and resident(trial) == kept:
+                best = burden(trial)
+            else:
+                t.floor = before
+    return scan()
 
 
 def _caches(plan: Plan, tables: Mapping[int, list[Table]], hw: Hardware) -> dict[str, _Buffer]:
@@ -518,7 +680,7 @@ def _scan(
         _drop_prefetch(st, hw)
         _upgrade(st, hw)
         for t in st.tables:
-            _traffic(t)
+            _traffic(t, hw)
         st.errors = _errors(st, hw)
     return out
 
@@ -565,30 +727,31 @@ def _drop_prefetch(st: StepTables, hw: Hardware) -> None:
 
 
 def _upgrade(st: StepTables, hw: Hardware) -> None:
-    """Give spare banks to the streamed read tables that re-read most."""
-    spare = hw.banks - st.banks
-    gains = []
-    for t in st.tables:
-        again = t.kind in ("read_only", "read_write") and (t.repetitions or 1) > 1
-        if again and not t.whole and not t.resident and t.same_as is None:
-            extra = hw.whole(t.rows + t.overhead_rows) - t.banks
-            saved = t.rows * ((t.repetitions or 1) - 1) * (2 if t.kind == "read_write" else 1)
-            gains.append((saved / max(extra, 1), extra, t))
-    for _, extra, t in sorted(gains, key=lambda g: -g[0]):
-        if extra <= spare:
-            t.banks += extra
-            t.whole = True
-            spare -= extra
+    """Give spare banks to the streamed tables that move the same rows most often."""
+    while True:
+        spare = hw.banks - st.banks
+        gains = [
+            (saved / (banks - t.banks), -i, banks)
+            for i, t in enumerate(st.tables)
+            for banks, saved in _more_banks(t, hw)
+            if banks - t.banks <= spare
+        ]
+        if not gains:
+            return
+        _, i, banks = max(gains)
+        t = st.tables[-i]
+        t.banks, t.whole = banks, banks >= hw.whole(t.rows + t.overhead_rows)
 
 
-def _traffic(t: Table) -> None:
+def _traffic(t: Table, hw: Hardware) -> None:
+    t.loads = 1 if t.resident or t.same_as is not None else _loads(t, t.banks, hw)
     t.dram_reads = t.dram_writes = 0
     if t.kind == "scratch_pad" or t.resident or t.same_as is not None:
         return
     if t.kind == "write_only":
-        t.dram_writes = t.rows
+        t.dram_writes = t.rows * t.loads
     else:
-        t.dram_reads = t.rows * (1 if t.whole else (t.repetitions or 1))
+        t.dram_reads = t.rows * t.loads
     if t.kind == "read_write":  # whole banks drain: the rows it did not change too
         t.dram_writes = t.dram_reads
 

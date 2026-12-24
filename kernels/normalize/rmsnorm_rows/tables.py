@@ -37,7 +37,12 @@ def declare(rows, overhead_rows=0):
     while True:
         reps, reach = _split(rows, jump_back)
         if reach <= jump_back:
-            return {"repetitions": reps, "jump_back": jump_back, "overhead_rows": overhead_rows}
+            return {
+                "repetitions": reps,
+                "jump_back": jump_back,
+                "overhead_rows": overhead_rows,
+                "walk": rows,
+            }
         jump_back = reach
 
 

@@ -57,6 +57,7 @@ def smallest(rows, region):
                 "repetitions": reps,
                 "jump_back": jump_back,
                 "overhead_rows": max(0, max(rows) + 1 - region),
+                "walk": rows,
             }
         jump_back = reach
 

@@ -24,6 +24,10 @@ __all__ = ["STAGE_PREFIX", "read_tables"]
 STAGE_PREFIX = "stage"
 
 
+#: What says how a table is walked, so not of a ``whole_run`` one.
+_WALK_KEYS = {"repetitions", "jump_back", "once_jump_back"}
+
+
 def _count(r: Reader, raw: object, names: Iterable[str], path: tuple[str, ...]) -> int | str:
     value: int | str = r.typed(raw, (int, str), path)
     if isinstance(value, str):
@@ -48,14 +52,18 @@ def _entries(
             raise r.fail(path, f"{where(path)}: a table is a region; {name!r} is no tensor")
         table: Mapping[str, Any] = r.table(entry, path)
         r.known(table, TABLE_KEYS, path)
-        if table.get("whole_run") and ({"repetitions", "jump_back"} & set(table)):
+        if table.get("whole_run") and (_WALK_KEYS & set(table)):
             raise r.fail(
-                path, f"{where(path)}: a whole_run table takes no repetitions or jump_back"
+                path,
+                f"{where(path)}: a whole_run table takes no repetitions, jump_back or once_jump_back",
             )
         tables[name] = TableDecl(
             name=name,
             repetitions=_count(r, table.get("repetitions", 1), known, (*path, "repetitions")),
             jump_back=_count(r, table.get("jump_back", 0), known, (*path, "jump_back")),
+            once_jump_back=_count(
+                r, table.get("once_jump_back", 0), known, (*path, "once_jump_back")
+            ),
             overhead_rows=_count(r, table.get("overhead_rows", 0), known, (*path, "overhead_rows")),
             whole_run=r.typed(table.get("whole_run", False), bool, (*path, "whole_run")),
             pending=r.typed(table.get("pending", ""), str, (*path, "pending")),
