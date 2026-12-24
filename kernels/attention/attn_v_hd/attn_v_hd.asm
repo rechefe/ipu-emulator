@@ -1,5 +1,5 @@
 {#- ==========================================================================
-    attn_v_hd.asm -- token-major attention output for head_dim D in {16, 32, 48, 64, 72, 96, 128, 256}: O[i, D h + c] = rv[h, i] * SUM_keys e[h, i, keys] * V^T[(D g + c), keys], lane dot products, FP32.
+    attn_v_hd.asm -- token-major attention output for an even head_dim D of 6 to 128, or 256: O[i, D h + c] = rv[h, i] * SUM_keys e[h, i, keys] * V^T[(D g + c), keys], lane dot products, FP32.
 
     The general-head_dim twin of attn_v_tm (the D = 64 query-pair kernel of
     SmolVLA), after attn_softmax_tm. MHA / GQA / MQA, one binary: every count
@@ -46,8 +46,16 @@
     to the step back at a unit's last tile; Ts = T is the dense layout (same
     words, same cycles).
 
-    ABI: e CR2, v CR3, o CR4, st CR5, rv CR6, stlast = hv lq - 1 CR7 (hv =
-    heads ncb virtual heads), CR8 = (T - 1 | lq), CR9 = (w - 1 | w - 4),
+    Batches (batch > 1, its own program: batch 1 pays nothing). e, rv and
+    V^T number the heads through the batches (head b heads + h, KV head b
+    kv_heads + g), so pass 1 runs over every batch's heads as over one's; O
+    stacks the batches as token rows, row (b lq + i) to + j, as gemm_tm reads
+    [B, L, C], so pass 2 runs a batch's heads (hv of them) for its lq
+    queries, then steps the staging and rv rows to the next batch's: 2 words
+    a batch.
+
+    ABI: e CR2, v CR3, o CR4, st CR5, rv CR6, stlast = batch hv lq - 1 CR7 (hv
+    = heads ncb virtual heads a batch), CR8 = (T - 1 | lq), CR9 = (w - 1 | w - 4),
     CR10 = (D Ts | Ts), CR11 = (2 T | group), CR12 = (w Ts | ncb), hstride =
     2 np T CR13, CR14 = (nbh | hv), CR15 = (ds(128) | Ts - T).
 ========================================================================== -#}
@@ -87,7 +95,8 @@
 {%- set ev = "LR3" %}
 {%- set off = "LR4" %}
 {%- set rca = "LR5" %}
-{%- set rcb = "LR6" %}
+{%- set rcb = "LR6" if batch == 1 else rca %}   {#- 256 - off, from rca = 128 - off -#}
+{%- set tend = "LR6" %}                         {#- batch > 1: the batch's queries end (as ti: staging rows) -#}
 {%- set rst = "LR7" %}
 {%- set rtot = "LR9" %}
 {%- set rvp = "LR10" %}
@@ -174,7 +183,7 @@ vh_load:
     LD.MULT.CYCLIC {{ sp }} {{ cr.st }} {{ rcb }} ;
     SET {{ rvb }} CR0 ; SET {{ rvl }} CR0 ; SUB {{ ob }} {{ ZERO }} CR1 ;;
 # rv steps over the virtual heads: + nbh each (one a head), or + nbh, + 0.
-    SET {{ rtot }} {{ NBH }} ;
+    SET {{ rtot }} {{ NBH }} ;{% if batch > 1 %} SET {{ tend }} {{ LQ }} ;{% endif %}
     BLT.S CR1 {{ NCB }} tok ;;
     ADD {{ rtot }} {{ rtot }} {{ NBH }} ;;
 tok:
@@ -203,5 +212,14 @@ tok_next:
     BNZ {{ rvl }} tok_more ;;
     INC {{ rvb }} 1 ;;
 tok_more:
+{%- if batch == 1 %}
     BLT.S {{ ti }} {{ LQ }} tok ;;
+{%- else %}
+    BLT.S {{ ti }} {{ tend }} tok ;;
+# the next batch: its first staging row follows the last one read, its first rv
+# row the last head's (rvp: one head past the last query's row, nbh - 1 into it).
+    ADD {{ ti }} {{ sp }} CR1 ; SUB {{ rvb }} {{ rvp }} {{ NBH }} ; SET {{ rvl }} CR0 ;;
+    ADD {{ tend }} {{ ti }} {{ LQ }} ; INC {{ rvb }} 1 ;
+    BLT.S {{ sp }} {{ cr.stlast }} tok ;;
+{%- endif %}
     HALT ;;

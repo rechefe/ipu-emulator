@@ -8,6 +8,8 @@ from pathlib import Path
 
 import pytest
 
+from ipu_emu.errors import ConfigurationError
+from ipu_harness.cycles import cycle_formula
 from ipu_harness.manifest import ManifestError, load_manifest
 from ipu_harness.variants import VARIANT_NAMES, variant
 
@@ -536,7 +538,7 @@ def test_a_tier_override_keeps_its_why(tmp_path):
         'fp32 = "EXACT"', 'fp32 = { tier = "FP32_ORDER", rtol = 3e-5, why = "measured on case X" }'
     )
     tier = load_manifest(kernel(tmp_path, toml)).golden.tolerance[variant("fp32")]
-    assert tier == ("FP32_ORDER", 3e-5, 1e-6, None, "measured on case X")
+    assert tier == ("FP32_ORDER", 3e-5, 1e-4, None, "measured on case X")
 
 
 def test_a_mode_key_names_the_tier_of_its_variants_without_their_own(tmp_path):
@@ -611,3 +613,54 @@ def test_only_the_loader_and_ipu_as_abi_read_kernel_toml():
         if "kernel.toml" in text and re.search(r"\btoml(?:lib|i)?\.loads?\(", text):
             readers.append(str(path.relative_to(root)))
     assert sorted(set(readers) - allowed) == []
+
+
+def _with_cycles(tmp_path: Path, hook: str, source: str | None) -> Path:
+    directory = kernel(
+        tmp_path, SCALE.replace('op = "scale"\n', f'op = "scale"\ncycles = {hook}\n')
+    )
+    if source is not None:
+        (directory / "cycles.py").write_text(source)
+    return directory
+
+
+def test_a_cycle_formula_is_loaded_from_the_kernel_folder(tmp_path):
+    source = "def cycles(p):\n    return 3 * p['rows'] + 4\n"
+    m = load_manifest(_with_cycles(tmp_path, '"cycles.py:cycles"', source))
+    assert m.cycles_hook == "cycles.py:cycles"
+    formula = cycle_formula(m)
+    assert formula is not None and formula({"rows": 5}) == 19
+
+
+def test_a_cycle_formula_reads_the_defaults_of_parameters_left_out(tmp_path):
+    source = "def cycles(p):\n    return p['rows']\n"
+    directory = _with_cycles(tmp_path, '"cycles.py:cycles"', source)
+    toml = directory / "kernel.toml"
+    toml.write_text(toml.read_text().replace("max = 256 }", "max = 256, default = 9 }"))
+    formula = cycle_formula(load_manifest(directory))
+    assert formula is not None and (formula({}), formula({"rows": 2})) == (9, 2)
+
+
+def test_a_kernel_without_cycles_has_no_formula(tmp_path):
+    assert cycle_formula(load_manifest(kernel(tmp_path, SCALE))) is None
+
+
+@pytest.mark.parametrize(
+    ("hook", "message"),
+    [
+        ('"cycles.py"', "file.py:function"),
+        ('"../cycles.py:cycles"', "inside the kernel directory"),
+        ('"cycles.py:cycles"', "cycles.py is not in the kernel directory"),
+        ("3", "cycles"),
+    ],
+)
+def test_a_bad_cycles_key_is_refused_with_its_line(tmp_path, hook, message):
+    with pytest.raises(ManifestError, match=re.escape(message)) as error:
+        load_manifest(_with_cycles(tmp_path, hook, None))
+    assert "kernel.toml:3:" in str(error.value)
+
+
+def test_a_cycles_key_naming_no_function_is_refused(tmp_path):
+    m = load_manifest(_with_cycles(tmp_path, '"cycles.py:other"', "def cycles(p):\n    return 1\n"))
+    with pytest.raises(ConfigurationError, match="cycles.py:other is no function"):
+        cycle_formula(m)

@@ -1,18 +1,21 @@
-# attn_scores_hd: token-major attention scores for head_dim in (16, 32, 48,
-# 64, 72, 96, 128, 256), keys in the lanes, FP32: s[h, i, keys] = q_h . k^T_g (+ m), or
+# attn_scores_hd: token-major attention scores for an even head_dim of 6 to 128,
+# or 256, keys in the lanes, FP32: s[h, i, keys] = q_h . k^T_g (+ m), or
 # tanh(q_h . k^T_g scale / cap) (+ m scale / cap) with a softcap (Gemma-2's
 # cap tanh(scale q k / cap) once the softmax multiplies by cap). MHA / GQA / MQA. One
-# binary for every shape and variant (attn_scores_hd.asm). attn_scores_tm is
+# binary for every shape and variant (attn_scores_hd.asm), one more for batch > 1
+# (q's batches stacked token rows, as gemm_tm writes them). attn_scores_tm is
 # the faster head-pair kernel for head_dim 64.
 [kernel]
 op = "attn_scores_hd"
 formats = ["fp32"]                       # ACTIVATE.EXACT identity / tanh stores
 tables = "tables.py:tables"
+cycles = "cycles.py:cycles"
 
 [params]
-heads       = { type = "int", min = 1, max = 64 }
-kv_heads    = { type = "int", min = 1, max = 64 }       # heads % kv_heads == 0 (MQA: 1)
-head_dim    = { type = "int", choices = [16, 32, 48, 64, 72, 96, 128, 256], default = 64 }
+batch       = { type = "int", min = 1, max = 64, default = 1 }    # batches of heads: q stacked in tokens, k and s in heads; > 1 needs kv_tiles and q_tiles dense
+heads       = { type = "int", min = 1, max = 64 }       # a batch
+kv_heads    = { type = "int", min = 1, max = 64 }       # a batch; heads % kv_heads == 0 (MQA: 1)
+head_dim    = { type = "int", min = 6, max = 256, multiple_of = 2, default = 64 }   # 130 .. 254 refused (derived wide)
 lq          = { type = "int", min = 1, max = 2048 }
 lk          = { type = "int", min = 1, max = 8192 }
 q_tiles     = { type = "int", min = 0, max = 128, default = 0 }   # q row tiles a token (0: ceil(heads head_dim / 128))
@@ -27,31 +30,34 @@ ktiles = "ceil(lk / 128)"
 kts    = "max(kv_tiles, ktiles)"          # Ts: the layout's key tiles
 np     = "ceil(lq / 2)"
 tq     = "max(q_tiles, ceil(heads * head_dim / 128))"
+batched = "min(1, batch - 1)"
+wide   = "head_dim / min(head_dim, 128)" # whole (1, 2) or refused: a head past 128 straddles 3 row tiles
+dense  = "1 / (1 + batched * (kts - ktiles + tq - ceil(heads * head_dim / 128)))"   # whole or refused: batch > 1 takes no kv_tiles / q_tiles padding
 tl     = "halves(ktiles - 1, lq)"
 dq     = "halves(head_dim - 1, tq - 1)"
-dt     = "halves(head_dim * kts, kts)"
+dt     = "halves((head_dim * kts + batched * (1 + kts - 2 * head_dim * kts) + 65536) % 65536, kts)"   # .L: D Ts; batch > 1: the K step 1 - (D - 1) Ts to the next tile
 tg     = "halves(2 * ktiles, group)"
 qrew   = "lq * tq"
-slast  = "2 * heads * np * ktiles - 1"
+slast  = "2 * batch * heads * np * ktiles - 1"
 ds_qf  = "halves(ds(128), 2 * np)"
-mk     = "halves(1 + kts - ktiles, kts - ktiles)"   # LOW: masked (non-zero), the mask step at a last tile; HIGH: Ts - T
-mk_u   = "halves(0, kts - ktiles)"
+mk     = "halves(1 + kts - ktiles, kts - ktiles + batched * heads)"   # LOW: masked (non-zero), the mask step at a last tile; HIGH: Ts - T; batch > 1 (Ts = T): heads
+mk_u   = "halves(0, kts - ktiles + batched * heads)"
 
 [inputs.q]
-shape = ["lq", "128 * tq"]               # row i * tq + j, heads at stride head_dim
+shape = ["batch * lq", "128 * tq"]       # row (b lq + i) * tq + j, heads at stride head_dim
 
 [inputs.k]
-shape = ["kv_heads * head_dim", "max(lk, 128 * kv_tiles)"]    # row (head_dim g + c) * Ts + kt (gemm_tm cm_out)
+shape = ["batch * kv_heads * head_dim", "max(lk, 128 * kv_tiles)"]    # row (head_dim (b kv_heads + g) + c) * Ts + kt (gemm_tm cm_out)
 
 [inputs.m]
-shape = ["lq", "max(lk, 128 * kv_tiles)"] # row i * Ts + kt: 0 or -1e30
+shape = ["lq", "max(lk, 128 * kv_tiles)"] # row i * Ts + kt: 0 or -1e30, every batch's
 when = "masked"
 
 [outputs.s]
-shape = ["heads * np * ktiles * 2", 128] # row ((h * np + p) * ktiles + kt) * 2 + m, query 2 p + m
+shape = ["batch * heads * np * ktiles * 2", 128] # row ((h * np + p) * ktiles + kt) * 2 + m, query 2 p + m, h over every batch's heads
 
 [scratch.qs]                             # q * softcap_inv (softcap only)
-shape = ["lq", "128 * tq"]
+shape = ["batch * lq", "128 * tq"]
 
 [scratch.no_mask]
 shape = [1, 128]
@@ -91,7 +97,7 @@ generator = "gen.py:qkm"
 [cases.head_dims]                        # every head_dim, GQA 2, odd lq, a partial key tile
 heads = 4
 kv_heads = 2
-head_dim = [16, 32, 48, 64, 72, 96, 128, 256]
+head_dim = [6, 16, 32, 36, 48, 60, 64, 72, 96, 100, 126, 128, 256]
 lq = 3
 lk = 130
 mask_kind = "causal"
@@ -173,6 +179,38 @@ lq = 3
 lk = 140
 kv_tiles = 3
 softcap_inv = 0.0024999999441206455  # fp32(scale / cap) = fp32(1 / (8 * 50))
+mask_kind = "causal"
+generator = "gen.py:qkm"
+
+[cases.batch]                            # MobileViT: 4 stacked batches; heads straddling Q tiles, full (3 x 128) and partial last ones
+batch = 4
+heads = 4
+kv_heads = 4
+head_dim = [36, 48, 60, 96]
+lq = 3
+lk = 16
+masked = false
+generator = "gen.py:qkm"
+
+[cases.batch_gqa]                        # MQA and GQA over 2 key tiles, causal, odd lq
+batch = 2
+heads = 4
+kv_heads = [1, 2]
+head_dim = [36, 60, 256]
+lq = 3
+lk = 130
+mask_kind = "causal"
+generator = "gen.py:qkm"
+
+[cases.batch_softcap]                    # the softcap's passes over every batch
+batch = 3
+heads = 2
+kv_heads = 1
+head_dim = 36
+lq = 3
+lk = 140
+softcap_inv = 0.0024999999441206455  # fp32(scale / cap) = fp32(1 / (8 * 50))
+masked = [true, false]
 mask_kind = "causal"
 generator = "gen.py:qkm"
 

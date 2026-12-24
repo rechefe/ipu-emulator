@@ -31,6 +31,7 @@ from ipu_harness.expressions import evaluate
 from ipu_harness.family import REGISTRY_NAME, Entry, invalid_name, load_entry, read_registry
 from ipu_harness.manifest import TOML_NAME, KernelManifest, load_manifest
 from ipu_harness.params import ParamCheck, PlanError, Value, check_params
+from ipu_harness.schemas import OpSchema, load_schemas, violations
 from ipu_harness.variants import Variant, variant
 
 __all__ = [
@@ -218,6 +219,26 @@ def _left_out(tied: Sequence[KernelManifest], params: Mapping[str, object]) -> l
     return [n for n in sorted(names) if len({repr(m.fixed[n]) for m in tied}) > 1]
 
 
+def _variant_or_none(format: Variant | str | None) -> Variant | None:
+    return None if format is None else (format if isinstance(format, Variant) else variant(format))
+
+
+def _verdict(
+    item: tuple[float, KernelManifest, ParamCheck],
+    fmt: Variant | None,
+    alternatives: tuple[str, ...] = (),
+) -> Verdict:
+    cost, best, check = item
+    return Verdict(
+        True,
+        f"{best.name} accepts it, at cost {cost:g}",
+        kernel=best,
+        params=check.params,
+        formats=check.formats if fmt is None else (fmt,),
+        alternatives=alternatives,
+    )
+
+
 def _declared_at(manifest: KernelManifest) -> str:
     """Where a kernel is declared, for a name clash."""
     if manifest.registry is not None:
@@ -241,6 +262,22 @@ class _Found:
                     f"{_declared_at(known[manifest.name])}"
                 )
         into[manifest.name] = manifest
+
+    def hold_to(self, schemas: Mapping[str, OpSchema]) -> None:
+        """Move every kernel that leaves its op's query schema (E06-16,
+        ``query_schemas.toml``) out of routing, into ``invalid``, with why."""
+        for table in (self.manifests, self.templates):
+            for name, manifest in list(table.items()):
+                problems = violations(manifest, schemas)
+                if problems:
+                    del table[name]
+                    where = manifest.directory / TOML_NAME
+                    if manifest.registry is not None:
+                        where = manifest.registry.parent / name
+                    self.invalid[where] = ConfigurationError(
+                        f"{_declared_at(manifest)}: {manifest.name} leaves the {manifest.op} "
+                        f"query schema: {'; '.join(problems)}"
+                    )
 
     def family(self, family: Path) -> None:
         registry = family / REGISTRY_NAME
@@ -323,6 +360,7 @@ class Registry:
                 found.family(family)
         names = [f.name for f in family_dirs if wanted is None or f.name in wanted]
         adapters = _LayerAdapters(f"{package}.{n}.layers" for n in names)
+        found.hold_to(load_schemas(root))
         return cls(
             MappingProxyType(found.manifests),
             MappingProxyType(found.invalid),
@@ -398,13 +436,51 @@ class Registry:
                 open by leaving one out is a refusal that names it).
             ExpressionError: A kernel's cost expression does not evaluate.
         """
-        fmt = (
-            None if format is None else (format if isinstance(format, Variant) else variant(format))
-        )
+        fmt = _variant_or_none(format)
+        accepted, refusal = self._accepted(op, fmt, params)
+        if refusal is not None:
+            return refusal
+        if len(accepted) > 1 and accepted[0][0] == accepted[1][0]:
+            tied = [m for c, m, _ in accepted if c == accepted[0][0]]
+            missing = _left_out(tied, params)
+            if missing:
+                return Verdict(
+                    False,
+                    f"{', '.join(m.name for m in tied)} each fix {', '.join(missing)}, "
+                    f"which the query leaves out; give {' and '.join(missing)}",
+                )
+            a, b = accepted[0][1].name, accepted[1][1].name
+            raise ConfigurationError(
+                f"{a} and {b} both accept this {op} query at cost {accepted[0][0]:g}; "
+                f"their [kernel] cost must tell them apart"
+            )
+        return _verdict(accepted[0], fmt, tuple(m.name for _, m, _ in accepted[1:]))
+
+    def accepting(
+        self, op: str, /, *, format: Variant | str | None = None, **params: object
+    ) -> tuple[Verdict, ...]:
+        """Every kernel of ``op`` that accepts ``params``, cheapest first, as
+        a verdict each: the choices a compiler weighs against each other
+        (a costlier kernel may store its tensors as the next step reads them).
+        Empty when none accepts (:meth:`resolve` says why).
+
+        Args: as :meth:`resolve`.
+        """
+        fmt = _variant_or_none(format)
+        accepted, refusal = self._accepted(op, fmt, params)
+        if refusal is not None:
+            return ()
+        return tuple(_verdict(item, fmt) for item in accepted)
+
+    def _accepted(
+        self, op: str, fmt: Variant | None, params: Mapping[str, object]
+    ) -> tuple[list[tuple[float, KernelManifest, ParamCheck]], Verdict | None]:
+        """The kernels of ``op`` that accept ``params``, cheapest first; or
+        the refusal naming why none does."""
         candidates = self.kernels(op)
         if not candidates:
             known = ", ".join(self.operations()) or "none"
-            return Verdict(
+            return [], Verdict(
                 False, f"no kernels are registered for operation {op!r} (known operations: {known})"
             )
         accepted: list[tuple[float, KernelManifest, ParamCheck]] = []
@@ -427,31 +503,9 @@ class Registry:
                 accepted.append((_cost(m, check), m, check))
         if not accepted:
             detail = "; ".join(_distinct(refusals, len(candidates)))
-            return Verdict(False, f"no {op} kernel covers this query -- {detail}")
+            return [], Verdict(False, f"no {op} kernel covers this query -- {detail}")
         accepted.sort(key=lambda item: item[0])
-        if len(accepted) > 1 and accepted[0][0] == accepted[1][0]:
-            tied = [m for c, m, _ in accepted if c == accepted[0][0]]
-            missing = _left_out(tied, params)
-            if missing:
-                return Verdict(
-                    False,
-                    f"{', '.join(m.name for m in tied)} each fix {', '.join(missing)}, "
-                    f"which the query leaves out; give {' and '.join(missing)}",
-                )
-            a, b = accepted[0][1].name, accepted[1][1].name
-            raise ConfigurationError(
-                f"{a} and {b} both accept this {op} query at cost {accepted[0][0]:g}; "
-                f"their [kernel] cost must tell them apart"
-            )
-        cost, best, check = accepted[0]
-        return Verdict(
-            True,
-            f"{best.name} accepts it, at cost {cost:g}",
-            kernel=best,
-            params=check.params,
-            formats=check.formats if fmt is None else (fmt,),
-            alternatives=tuple(m.name for _, m, _ in accepted[1:]),
-        )
+        return accepted, None
 
     def from_layer(self, layer: object, shape: Sequence[int]) -> Verdict:
         """Route ``layer`` applied to an input of ``shape``, through its adapter.

@@ -13,7 +13,7 @@ LANES = 128
 
 def _common(plan, rng, inp):
     p = plan.params
-    out, tokens = p["out_features"], p["tokens"]
+    out, tokens = p["out_features"], p["batch"] * p["tokens"]
     bound = 1.0 / np.sqrt(inp)
     data = {"w": rng.uniform(-bound, bound, (out, inp)).astype(np.float32)}
     if p["has_bias"]:
@@ -28,7 +28,9 @@ def _common(plan, rng, inp):
 def fan_in(plan, rng):
     p = plan.params
     data = _common(plan, rng, p["in_features"])
-    data["x"] = rng.uniform(-2.0, 2.0, (p["tokens"], p["in_features"])).astype(np.float32)
+    data["x"] = rng.uniform(-2.0, 2.0, (p["batch"] * p["tokens"], p["in_features"])).astype(
+        np.float32
+    )
     return data
 
 
@@ -36,7 +38,7 @@ def gated(plan, rng):
     """g and u in gemm_tm's gu layout (tiles alternating), zero past in in
     both; g spans [-4, 4] (silu's curve), u [-2, 2]."""
     p = plan.params
-    inp, tokens = p["in_features"], p["tokens"]
+    inp, tokens = p["in_features"], p["batch"] * p["tokens"]
     data = _common(plan, rng, inp)
     ct = -(-inp // LANES)
     gu = np.zeros((tokens, ct, 2, LANES), dtype=np.float32)
@@ -48,3 +50,8 @@ def gated(plan, rng):
     gu[:, :, 1] = u.reshape(tokens, ct, LANES)
     data["gu"] = gu.reshape(tokens, 2 * ct * LANES)
     return data
+
+
+def seeded(plan, rng):
+    """``gated`` or ``fan_in``, as the case is gated or not (a sweep over both)."""
+    return (gated if plan.params["gated"] else fan_in)(plan, rng)

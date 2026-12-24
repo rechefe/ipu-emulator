@@ -1,6 +1,7 @@
 """attn_scores_hd: the cycle count of the header, outputs a broken kernel could
-not produce, one program for every case, and the softcap against Gemma-2's
-formula in torch."""
+not produce, one program for every case (one more with batches), stacked
+batches against one call a batch, the head sizes it refuses, and the softcap
+against Gemma-2's formula in torch."""
 
 from __future__ import annotations
 
@@ -13,8 +14,9 @@ import torch
 
 from ipu_harness.assembly import AssemblyCache, assemble
 from ipu_harness.chain import Chain
+from ipu_harness.cycles import cycle_formula
 from ipu_harness.manifest import load_manifest
-from ipu_harness.params import plan_case
+from ipu_harness.params import PlanError, plan_case
 from ipu_isa.formats import ElementFormat
 
 FP32 = ElementFormat.FP32
@@ -22,23 +24,24 @@ LANES = 128
 _SOFTMAX = Path(__file__).resolve().parent.parent / "attn_softmax_tm"  # BUILD: uses
 
 
-def expected_cycles(  # noqa: PLR0913 -- one argument per shape parameter
-    heads, kv_heads, head_dim, lq, lk, masked, softcap=False, q_tiles=0
-):
-    """Per head 10 + per KV group 1 + per (head, query) 2 + T (D + masked);
-    the phantom query of an odd lq 1 + T a head; 2 a 128-lane crossing of
-    the head offsets; softcap: 3 + lq tq - heads (q / cap, a shorter dispatch), with a mask 2 + per head
-    np (5 T + 3) + 1 (adding m / cap); 7 to start and stop."""
-    t, npq = -(-lk // LANES), -(-lq // 2)
-    tq = max(q_tiles, -(-heads * head_dim // LANES))
-    seed = int(masked and not softcap)
-    cycles = 7 + 10 * heads + heads * lq * (2 + t * (head_dim + seed))
-    cycles += (lq % 2) * heads * (1 + t) + kv_heads + 2 * (heads * head_dim // LANES)
-    if softcap:
-        cycles += 3 + lq * tq - heads  # q / cap; one dispatch word less a head
-        if masked:
-            cycles += 2 + heads * (npq * (5 * t + 3) + 1)
-    return cycles
+_CYCLES = cycle_formula(load_manifest(Path(__file__).parent))
+
+
+def expected_cycles(heads, kv_heads, head_dim, lq, lk, masked, softcap=False, q_tiles=0, batch=1):  # noqa: PLR0913 -- one argument per shape parameter
+    """cycles.py's count, for the tests here and the chains that add it up."""
+    return _CYCLES(
+        {
+            "heads": heads,
+            "kv_heads": kv_heads,
+            "head_dim": head_dim,
+            "lq": lq,
+            "lk": lk,
+            "masked": masked,
+            "softcap_inv": float(softcap),
+            "q_tiles": q_tiles,
+            "batch": batch,
+        }
+    )
 
 
 def _plan(kernel, case):
@@ -59,6 +62,7 @@ def test_cycles_follow_the_header_formula(kernel, cases, run_case):
             p["masked"],
             bool(p["softcap_inv"]),
             p["q_tiles"],
+            p["batch"],
         )
         assert result.cycles == want, (case.name, result.cycles, want)
 
@@ -83,9 +87,54 @@ def test_scores_are_not_degenerate(cases, run_case, name):
 
 
 def test_every_case_renders_one_program(kernel, cases):
+    """One program without batches, one with: a batch count is a register's."""
     cache = AssemblyCache()
-    words = {assemble(_plan(kernel, c), cache).words for c in cases}
-    assert len(words) == 1
+    words = {True: set(), False: set()}
+    for plan in (_plan(kernel, c) for c in cases):
+        words[plan.params["batch"] > 1].add(assemble(plan, cache).words)
+    assert {batched: len(programs) for batched, programs in words.items()} == {True: 1, False: 1}
+
+
+@pytest.mark.parametrize("head_dim", [130, 192, 254])
+def test_a_head_over_three_row_tiles_is_refused(kernel, head_dim):
+    with pytest.raises(PlanError, match="wide"):
+        plan_case(kernel, _small(head_dim=head_dim), FP32)
+
+
+@pytest.mark.parametrize("padded", [{"kv_tiles": 2}, {"q_tiles": 3}])
+def test_batches_of_a_padded_layout_are_refused(kernel, padded):
+    plan_case(kernel, _small(**padded), FP32)
+    with pytest.raises(PlanError, match="dense"):
+        plan_case(kernel, _small(batch=2, **padded), FP32)
+
+
+def _small(**values):
+    return {"heads": 4, "kv_heads": 2, "head_dim": 60, "lq": 3, "lk": 20, "masked": False} | values
+
+
+@pytest.mark.parametrize(
+    ("heads", "kv", "d", "lq", "lk"),
+    [(4, 4, 36, 5, 130), (4, 2, 60, 4, 16), (2, 1, 64, 3, 9), (3, 1, 128, 1, 20)],
+)
+def test_batches_are_calls_of_their_own(kernel, heads, kv, d, lq, lk):
+    """The rows of a call over 3 stacked batches are, bit for bit, those of a
+    call a batch on its own Q rows and K^T channels."""
+    batch, rng = 3, np.random.default_rng(3)
+    tq = -(-heads * d // LANES)
+    q = np.zeros((batch, lq, LANES * tq), np.float32)
+    q[:, :, : heads * d] = rng.uniform(-1, 1, (batch, lq, heads * d))
+    k = rng.uniform(-1, 1, (batch, kv * d, lk)).astype(np.float32)
+    params = {"heads": heads, "kv_heads": kv, "head_dim": d, "lq": lq, "lk": lk, "masked": False}
+
+    def scores(q, k, **more):
+        step = Chain(FP32).run(kernel, params | more, {"q": q, "k": k}, check=True)
+        assert step.result.passed, step.result.describe()
+        return np.asarray(step.result.outputs["s"])
+
+    stacked = scores(q.reshape(batch * lq, -1), k.reshape(-1, lk), batch=batch)
+    alone = np.concatenate([scores(q[b], k[b]) for b in range(batch)])
+    np.testing.assert_array_equal(stacked, alone)
+    assert np.abs(stacked).max() > 0.5
 
 
 def test_softcap_is_gemma2s(kernel):

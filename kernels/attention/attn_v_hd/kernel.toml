@@ -1,17 +1,20 @@
-# attn_v_hd: token-major attention output for head_dim in (16, 32, 48, 64, 72, 96,
-# 128, 256), FP32: o[i, D h + c] = rv[h, i] SUM_s e[h, i, s] v^T[(D g + c), s],
+# attn_v_hd: token-major attention output for an even head_dim of 6 to 128, or
+# 256, FP32: o[i, D h + c] = rv[h, i] SUM_s e[h, i, s] v^T[(D g + c), s],
 # e and rv from attn_softmax_tm, V^T channel-major (gemm_tm cm_out), O
 # token-major with heads at stride D. MHA / GQA / MQA, one binary
-# (attn_v_hd.asm). attn_v_tm is the faster query-pair kernel for head_dim 64.
+# (attn_v_hd.asm), one more for batch > 1 (o's batches stacked token rows, as
+# gemm_tm reads them). attn_v_tm is the faster query-pair kernel for head_dim 64.
 [kernel]
 op = "attn_v_hd"
 formats = ["fp32"]                         # ACTIVATE.EXACT identity stores
 tables = "tables.py:tables"
+cycles = "cycles.py:cycles"
 
 [params]
-heads    = { type = "int", min = 1, max = 64 }
-kv_heads = { type = "int", min = 1, max = 64 }
-head_dim = { type = "int", choices = [16, 32, 48, 64, 72, 96, 128, 256], default = 64 }
+batch    = { type = "int", min = 1, max = 64, default = 1 }   # batches of heads: e, rv and v stacked in heads, o in tokens
+heads    = { type = "int", min = 1, max = 64 }                # a batch
+kv_heads = { type = "int", min = 1, max = 64 }                # a batch
+head_dim = { type = "int", min = 6, max = 256, multiple_of = 2, default = 64 }   # 130 .. 254 refused (derived ncb)
 lq       = { type = "int", min = 1, max = 2048 }
 lk       = { type = "int", min = 1, max = 8192 }
 kv_tiles = { type = "int", min = 0, max = 64, default = 0 }   # V^T row tiles Ts (0: ceil(lk / 128)): a call over the first lk keys of a longer layout
@@ -22,10 +25,10 @@ ktiles  = "ceil(lk / 128)"
 kts     = "max(kv_tiles, ktiles)"          # Ts: V^T's key tiles
 np      = "ceil(lq / 2)"
 w       = "min(head_dim, 128)"             # channels a virtual head
-ncb     = "head_dim / w"                   # virtual heads a head (2 at 256)
-hv      = "heads * ncb"
+ncb     = "head_dim / w"                   # virtual heads a head (2 at 256); whole, or refused
+hv      = "heads * ncb"                    # virtual heads a batch
 nbh     = "ceil(np / 64)"                  # rv rows a head
-stlast  = "hv * lq - 1"
+stlast  = "batch * hv * lq - 1"
 tl      = "halves(ktiles - 1, lq)"
 wb      = "halves(w - 1, w - 4)"
 dt      = "halves(head_dim * kts, kts)"
@@ -36,19 +39,19 @@ nt      = "halves(nbh, hv)"
 ds_qf   = "halves(ds(128), kts - ktiles)"
 
 [inputs.e]
-shape = ["heads * np * ktiles * 2", 128]   # attn_softmax_tm's numerators, pair-interleaved
+shape = ["batch * heads * np * ktiles * 2", 128]   # attn_softmax_tm's numerators, pair-interleaved
 
 [inputs.rv]
-shape = ["heads * nbh", 128]               # row h * nbh + i // 128, lane i % 128
+shape = ["batch * heads * nbh", 128]       # row h * nbh + i // 128, lane i % 128, h over every batch's heads
 
 [inputs.v]
-shape = ["kv_heads * head_dim", "max(lk, 128 * kv_tiles)"]   # row (head_dim g + c) * Ts + kt
+shape = ["batch * kv_heads * head_dim", "max(lk, 128 * kv_tiles)"]   # row (head_dim g + c) * Ts + kt
 
 [outputs.o]
-shape = ["lq", "heads * head_dim"]         # row i * ceil(heads head_dim / 128) + j
+shape = ["batch * lq", "heads * head_dim"] # row (b lq + i) * ceil(heads head_dim / 128) + j
 
 [scratch.st]                               # staging rows v * lq + i, then a zero row
-shape = ["hv * lq + 1", 128]
+shape = ["batch * hv * lq + 1", 128]
 
 [abi]
 e       = "CR2"
@@ -81,7 +84,7 @@ generator = "gen.py:pv"
 [cases.head_dims]
 heads = 4
 kv_heads = 2
-head_dim = [16, 32, 48, 64, 72, 96, 128, 256]
+head_dim = [6, 16, 32, 36, 48, 60, 64, 72, 96, 100, 126, 128, 256]
 lq = 3
 lk = 130
 generator = "gen.py:pv"
@@ -117,6 +120,33 @@ head_dim = [32, 72, 256]
 lq = 3
 lk = 200
 kv_tiles = 4
+generator = "gen.py:pv"
+
+[cases.batch]                              # MobileViT: 4 stacked batches; heads straddling O tiles, full (3 x 128) and partial last ones
+batch = 4
+heads = 4
+kv_heads = 4
+head_dim = [36, 48, 60, 96]
+lq = 3
+lk = 16
+generator = "gen.py:pv"
+
+[cases.batch_gqa]                          # MQA and GQA over 2 key tiles, both halves of a 256 head
+batch = 2
+heads = 4
+kv_heads = [1, 2]
+head_dim = [36, 60, 256]
+lq = 3
+lk = 130
+generator = "gen.py:pv"
+
+[cases.batch_many_queries]                 # 128 / 130 queries: one / two rv rows a head, the batch's step over them
+batch = 2
+heads = 2
+kv_heads = 2
+head_dim = 36
+lq = [128, 130]
+lk = 5
 generator = "gen.py:pv"
 
 [cases.many_queries]                       # 130 queries: two rv rows a head

@@ -1,3 +1,5 @@
+from collections.abc import Mapping
+
 import torch
 import torch.nn.functional as F
 
@@ -30,14 +32,22 @@ def gated_input(gu: torch.Tensor, in_features: int, gate_act: int = 0) -> torch.
 
 
 def reference(
-    w: torch.Tensor, *, in_features: int, act_out: int, cm_out: bool, **rest: object
+    w: torch.Tensor,
+    *,
+    in_features: int,
+    act_out: int,
+    cm_out: bool,
+    before: Mapping[str, torch.Tensor] | None = None,
+    **rest: object,
 ) -> dict[str, torch.Tensor]:
     """``y = act_out(r + a @ w.T + b)``, torch's Linear on token rows, ``w``
     ``[out, in]`` as torch holds it; ``a = x``, or ``gate(g) * u`` from ``gu``
     (gated, gate_act: silu / gelu_tanh / gelu / relu); ``b`` / ``r`` only
     when the case has them (``rest`` also holds the other parameters). ``cm_out`` returns ``yc [out, lk]`` = ``y.T`` in
     keys ``key_offset .. + tokens - 1``, 0 elsewhere (a fresh region; with
-    ``cache_write`` those keys are the region's earlier contents)."""
+    ``cache_write`` those keys are the region's earlier contents: ``before["yc"]``
+    where a chain wrote into a cache it holds); ``batch``
+    stacks groups of token rows, each its own ``[out, lk]`` block of ``yc``."""
     gu, b = rest.get("gu"), rest.get("b")
     r = rest.get("r", rest.get("rs"))  # rs: the pitched residual
     a = rest["x"] if gu is None else gated_input(gu, in_features, int(rest.get("gate_act", 0)))
@@ -49,7 +59,9 @@ def reference(
             raise ValueError("gemm_tm: cm_out has no residual or act_out")
         tokens, k0 = int(rest["tokens"]), int(rest["key_offset"])
         lk = int(rest["cache_keys"]) or tokens
-        yc = torch.zeros((y.shape[1], lk), dtype=y.dtype)
-        yc[:, k0 : k0 + tokens] = y.T
-        return {"yc": yc}
+        yc = torch.zeros((y.shape[0] // tokens, y.shape[1], lk), dtype=y.dtype)
+        if before and rest.get("cache_write"):
+            yc = before["yc"].reshape(yc.shape).clone()
+        yc[:, :, k0 : k0 + tokens] = y.reshape(-1, tokens, y.shape[1]).transpose(1, 2)
+        return {"yc": yc.reshape(-1, lk)}
     return {"ys" if rest.get("pitched") else "y": ACTS[act_out](y)}

@@ -78,7 +78,7 @@ KERNELS = {
     ],
     "crm": ["handoff", "scratchpad", "window_matmul"],
     "detect": ["channel_peak", "score_threshold"],
-    "elementwise": ["channel_scale_rows", "gated_residual_rows", "residual_add", "residual_add_rows", "rnn_cell_tm", "rope", "rope_tm", "scale", "selective_scan_tm", "swiglu_gate"],
+    "elementwise": ["affine_act_rows", "channel_scale_rows", "gated_residual_rows", "residual_add", "residual_add_rows", "rnn_cell_tm", "rope", "rope_tm", "scale", "selective_scan_tm", "swiglu_gate"],
     "linear": ["fully_connected", "gather_rows", "gemm_tm", "gemv_act", "onehot_gather", "patchify_tm", "pfn_pillar", "pointnet_layer"],
     "matmul": [
         "matmul_small",
@@ -122,6 +122,7 @@ KERNELS = {
     ],
     "reshape": [
         "concat",
+        "concat_groups",
         "depth_to_space",
         "fold_16x16x192",
         "fold_32x32x144",
@@ -129,6 +130,9 @@ KERNELS = {
         "identity",
         "packed_pack",
         "packed_unpack",
+        "permute_rows",
+        "regroup_rows",
+        "splice_lanes",
         "unfold_16x16x192",
         "unfold_32x32x144",
         "unfold_8x8x240",

@@ -135,6 +135,18 @@ py_pytest_test(
     ],
 )
 
+# One query schema per op (kernels/query_schemas.toml), held by the kernel tree.
+py_pytest_test(
+    name = "test_schemas",
+    srcs = ["test/test_schemas.py"],
+    data = ["//kernels:tree"],
+    deps = [
+        ":ipu_harness_lib",
+        "//src/ipu-emu:ipu_emu_lib",
+        requirement("pytest"),
+    ],
+)
+
 # Registers from [abi] (E06-06), with the projections' old CRs frozen (E07-02);
 # ipu_kernels for the shared pack transforms the projections declare.
 py_pytest_test(

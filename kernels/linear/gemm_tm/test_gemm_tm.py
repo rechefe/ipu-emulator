@@ -19,8 +19,9 @@ import numpy as np
 import pytest
 
 from ipu_harness.assembly import AssemblyCache, assemble
-from ipu_harness.cases import inputs_for
-from ipu_harness.params import plan_case
+from ipu_harness.cases import at_values, inputs_for
+from ipu_harness.chain import Chain
+from ipu_harness.params import PlanError, plan_case
 from ipu_isa.formats import ElementFormat
 
 FP32 = ElementFormat.FP32
@@ -73,64 +74,9 @@ GATES = {0: _silu, 1: _gelu_tanh, 2: _gelu, 3: ACTS[3]}
 # --- the cycle model ----------------------------------------------------------------------
 
 
-def agg_of(inp, out, agg_last=-1):
-    """The kernel's derived agg: the last output tile by AGG when that is cheaper."""
-    if agg_last >= 0:
-        return agg_last
-    r = out - LANES * (_tiles(out) - 1)
-    return int(inp + 1 - _tiles(inp) * r > 0)
-
-
-def expected_cycles(p):
-    """The header's count (gemm_tm.asm, CYCLES)."""
-    tokens, inp, out = p["tokens"], p["in_features"], p["out_features"]
-    ct_in, ct_out = _tiles(inp), _tiles(out)
-    rows = tokens * ct_in
-    pre = 3 * (rows + 1) if p["gated"] else 0
-    if p["gated"] and p.get("gate_act", 0):
-        pre += 4 + p["gate_act"]  # the silu copy's first word, gsel, B dispatch
-    if p["cm_out"]:
-        return pre + cm_cycles(p)
-    agg = agg_of(inp, out, p["agg_last"])
-    n_ve = ct_out - agg
-    r = out - LANES * n_ve
-    s = int(p["has_bias"]) + int(p["has_residual"])
-    aw = 2 if s == 2 else 1
-    token = 2 + n_ve * (inp + ct_in + s) + (aw + ct_in * (r + 1) if agg else 1)
-    return 9 + pre + p["act_out"] + tokens * token
-
-
-def cmr_of(p):
-    """The derived cmr: cm_out at one token by the token-major row when it is
-    cheaper (or cm_row forces it), T <= 255 key tiles."""
-    if p["tokens"] != 1 or _tiles(p.get("cache_keys") or p["tokens"]) > 255:
-        return 0
-    if p.get("cm_row", -1) >= 0:
-        return p["cm_row"]
-    inp, out = p["in_features"], p["out_features"]
-    ct_in, ct_out = _tiles(inp), _tiles(out)
-    return int(out * (2 * ct_in - 1) + 2 - ct_out * (inp + ct_in + 1) > 0)
-
-
-def cm_cycles(p):
-    """cm_out without the gated pass: start, dispatch, per key tile the window
-    touches 6 + [first] + [last] + out (ct_in (nt + 1) + 1 + c0) words (c0 =
-    the seed row's load: bias or cache), the end. cmr (one token by the row):
-    15 + c0 + ct_out (in + ct_in + 1) + 2 out: per output tile the VE walk,
-    TE and the tail, two words an output, one clamp word."""
-    out, ct_in = p["out_features"], _tiles(p["in_features"])
-    tokens, s = p["tokens"], p.get("key_offset", 0) % LANES
-    sel = 1 if p["has_bias"] else (2 if p.get("cache_write") else 0)
-    c0 = int(sel > 0)
-    if cmr_of(p):
-        return 15 + c0 + _tiles(out) * (p["in_features"] + ct_in + 1) + 2 * out
-    n_kw = _tiles(s + tokens)
-    body, t = 0, 0
-    for w in range(n_kw):
-        nt = min(LANES - (s if w == 0 else 0), tokens - t)
-        t += nt
-        body += 6 + out * (ct_in * (nt + 1) + 1 + c0)
-    return 11 + sel + body
+CYCLES = _load("cycles")
+agg_of, cmr_of, cm_cycles = CYCLES.agg_of, CYCLES.cmr_of, CYCLES.cm_cycles
+expected_cycles = CYCLES.cycles
 
 
 def floor_cycles(p):
@@ -445,11 +391,53 @@ def test_cycles_follow_the_header_formula(kernel, cases, run_case):
         assert result.cycles == want, (case.name, result.cycles, want)
 
 
+def test_cycles_with_the_token_major_row_forced_off(kernel, cases, run_case):
+    """``cm_row = 0``, which no case sets: a one-token append takes the key walk."""
+    (case,) = [c for c in cases if c.name == "cm_row[has_bias=false,key_offset=5]"]
+    result = run_case(at_values(case, "cm_row_off", {"cm_row": 0}), FP32)
+    assert result.passed, result.describe()
+    want = expected_cycles(_plan(kernel, at_values(case, "cm_row_off", {"cm_row": 0})).params)
+    assert result.cycles == want
+
+
 def test_every_case_renders_one_program(kernel, cases):
-    cache = AssemblyCache()
-    for case in cases:
-        assemble(_plan(kernel, case), cache)
-    assert cache.assembled == 1, f"{cache.assembled} distinct programs over {len(cases)} cases"
+    """One program without batches, one with: a batch count is a register's."""
+    caches = {False: AssemblyCache(), True: AssemblyCache()}
+    for plan in (_plan(kernel, case) for case in cases):
+        assemble(plan, caches[plan.params["batch"] > 1])
+    assert {b: c.assembled for b, c in caches.items()} == {False: 1, True: 1}
+
+
+@pytest.mark.parametrize("tokens", [1, 64, 130])
+@pytest.mark.parametrize("has_bias", [False, True])
+def test_batches_are_calls_of_their_own(kernel, tokens, has_bias):
+    """yc of a call over 3 stacked batches is, bit for bit, the K^T of a call
+    a batch (the key-tile walk) on its own rows, one after another."""
+    batch, inp, out = 3, 130, 5
+    rng = np.random.default_rng(4)
+    x = rng.uniform(-2, 2, (batch, tokens, inp)).astype(np.float32)
+    weights = {"w": rng.uniform(-0.1, 0.1, (out, inp)).astype(np.float32)}
+    if has_bias:
+        weights["b"] = rng.uniform(-0.1, 0.1, out).astype(np.float32)
+    params = _params(tokens=tokens, in_features=inp, out_features=out, cm_out=True)
+    params |= {"has_bias": has_bias, "cm_row": 0}
+
+    def kt(x, **more):
+        step = Chain(FP32).run(kernel, params | more, {"x": x, **weights}, check=True)
+        assert step.result.passed, step.result.describe()
+        return np.asarray(step.result.outputs["yc"])
+
+    stacked = kt(x.reshape(-1, inp), batch=batch)
+    np.testing.assert_array_equal(stacked, np.concatenate([kt(x[b]) for b in range(batch)]))
+    assert np.abs(stacked).max() > 0.1
+
+
+@pytest.mark.parametrize("window", [{"cache_keys": 40}, {"cache_keys": 40, "key_offset": 7}])
+def test_batches_into_a_key_window_are_refused(kernel, window):
+    params = _params(tokens=20, in_features=8, out_features=4, cm_out=True) | window
+    plan_case(kernel, params, FP32)
+    with pytest.raises(PlanError, match="kmask"):
+        plan_case(kernel, params | {"batch": 2}, FP32)
 
 
 def test_the_derived_split_matches_the_cost_model(kernel, cases):

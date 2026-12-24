@@ -18,6 +18,8 @@ import pytest
 
 from ipu_harness.assembly import AssemblyCache, assemble
 from ipu_harness.cases import inputs_for
+from ipu_harness.cycles import cycle_formula
+from ipu_harness.manifest import load_manifest
 from ipu_harness.params import plan_case
 from ipu_isa.formats import ElementFormat
 
@@ -44,29 +46,7 @@ def conv2d(x, w, b):
     return C64.conv2d(x, w, b, (1, 1, 1, 1))
 
 
-def expected_cycles(p):
-    """The header's count: start + dispatch + the end test + HALT, a word per
-    full block row, per full block its VA, VB, H1, H2 words and MACs and the
-    tail store; then the odd tails (conv2d_tm_c64b.asm, ODD SIZES)."""
-    res = int(p["residual"])
-    odd_w, odd_h = p["w_in"] % 2, p["h_in"] % 2
-    mode = 4 + res if p["act"] == 2 else p["act"] + 2 * res  # the dispatch test that branches
-    total = 6 + mode + p["h_in"] // 2
-    for _, top, bottom, left, right in TABLES.blocks(p):
-        total += 1 + (4 + 384 - 128 * left) + (4 + 384 - 128 * right)
-        total += 3 + res if top else 5 + res + 256 - 64 * left - 63 * right
-        total += 2 + res if bottom else 4 + 256 - 64 * left - 63 * right
-    if odd_w or odd_h:
-        total += 1  # no HALT after the end test; the tails' entry and the half row's test
-        total += odd_w + (not odd_h)  # the column's second setup word; HALT with no half row
-    for _, top, bottom in TABLES.half_column(p):
-        total += 16 + res + 512 - top * (1 + 128) - bottom * (2 - res + 128)
-    if odd_h:
-        total += 1  # the half row's setup word
-        for _, left, right in TABLES.half_row(p):
-            total += 12 + res + 640 - 128 * left - 128 * right
-        total += 1 + (8 + res + 256 if odd_w else 1)  # the corner test; the corner or HALT
-    return total
+expected_cycles = cycle_formula(load_manifest(Path(__file__).parent))
 
 
 def check_not_degenerate(actual, x, w, b):

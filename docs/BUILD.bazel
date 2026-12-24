@@ -177,6 +177,7 @@ py_pytest_test(
 _PACKAGE_SOURCES = [
     "//tools:import_graph.toml",
     "//src/ipu-as:py_sources",
+    "//src/ipu-compiler:py_sources",
     "//src/ipu-debug:py_sources",
     "//src/ipu-emu:py_sources",
     "//src/ipu-gen:py_sources",

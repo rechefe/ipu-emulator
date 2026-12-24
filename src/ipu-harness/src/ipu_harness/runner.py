@@ -28,7 +28,7 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
-from ipu_as.session import AssemblyResult
+from ipu_as.session import AssemblyResult, AssemblySession
 from ipu_emu.errors import ConfigurationError
 from ipu_emu.ipu_state import DEFAULT_CYCLE_LIMIT
 from ipu_emu.reference import ReferenceModel, RunState, Stats
@@ -176,6 +176,11 @@ class SharedModel:
             can, else retags the table.
         kernel_written: The inputs an earlier kernel wrote (not the host): a
             pinned table (``CR0``) takes none of them.
+        kept_ids: Table IDs tensors the chain holds keep (``Chain.keep_id``):
+            a table of the run has one only by its hint.
+        before: What each output written into a resident tensor held before the
+            run, by name: for a reference that takes ``before``
+            (:func:`ipu_harness.reference.evaluate`).
     """
 
     model: ReferenceModel
@@ -188,6 +193,8 @@ class SharedModel:
     step: int = 0
     table_hints: Mapping[str, int] = field(default_factory=lambda: MappingProxyType({}))
     kernel_written: frozenset[str] = frozenset()
+    kept_ids: frozenset[int] = frozenset()
+    before: Mapping[str, Array] = field(default_factory=lambda: MappingProxyType({}))
 
 
 @dataclass(frozen=True)
@@ -373,7 +380,9 @@ def _trace_header(words: tuple[int, ...], fmt: Variant) -> dict[str, str]:
     }
 
 
-def _goldens(case: Case, plan: CasePlan, inputs: Mapping[str, Array]) -> dict[str, Array]:
+def _goldens(
+    case: Case, plan: CasePlan, inputs: Mapping[str, Array], before: Mapping[str, Array]
+) -> dict[str, Array]:
     """Each output's expected values. The reference (and torch) loads only when
     an output has no expected file."""
     outputs = [t.name for t in plan.manifest.tensors.values() if t.role == "output"]
@@ -381,7 +390,7 @@ def _goldens(case: Case, plan: CasePlan, inputs: Mapping[str, Array]) -> dict[st
     if any(name not in case.expected for name in outputs):
         fn = load_reference(plan.manifest)
         if fn is not None:
-            ref_out = evaluate(fn, inputs, plan.params)
+            ref_out = evaluate(fn, inputs, plan.params, before)
     return expected_for(case, plan, ref_out)
 
 
@@ -570,7 +579,8 @@ def binder_for(
     order: tuple[int, ...] | None = None,
 ) -> TableBinder:
     """The table-ID binder of one kernel run: a chain step's resident inputs
-    hint the IDs their producers gave them."""
+    hint the IDs their producers gave them, and the IDs the chain keeps for
+    the tensors it holds go to no other table."""
     ids = tuple(range(MAX_TABLES)) if order is None else order
     if shared is None:
         return TableBinder(plan, placement, order=ids)
@@ -579,8 +589,23 @@ def binder_for(
         placement,
         hints=shared.table_hints,
         kernel_written=shared.kernel_written,
-        order=ids,
+        order=tuple(i for i in ids if i not in shared.kept_ids),
     )
+
+
+def _check_program(
+    manifest: KernelManifest, program: AssemblyResult, cache: AssemblyCache | None
+) -> None:
+    """:func:`check_cr_reads` and :func:`check_table_bases`, parsing the program
+    once; with a ``cache``, once for each program under each set of bindings."""
+    key = repr((manifest.directory, manifest.abi, manifest.tensors, program.rendered))
+    if cache is not None and key in cache.checked:
+        return
+    words = AssemblySession("", name=manifest.asm.name).parse_rendered(program.rendered)
+    check_cr_reads(manifest, program.rendered, parsed=words)
+    check_table_bases(manifest, program.rendered, parsed=words)
+    if cache is not None:
+        cache.checked.add(key)
 
 
 def stage(  # noqa: PLR0913 -- the run's pieces, as run_kernel's
@@ -625,8 +650,7 @@ def stage(  # noqa: PLR0913 -- the run's pieces, as run_kernel's
     fmt = as_variant(fmt)
     plan, values, placement = _prepare(manifest, case, fmt, inputs, shared)
     program = assemble(plan, cache)
-    check_cr_reads(plan.manifest, program.rendered)  # the case's bindings (``when``)
-    check_table_bases(plan.manifest, program.rendered)
+    _check_program(plan.manifest, program, cache)  # the case's bindings (``when``)
 
     model = ReferenceModel(fmt.mode) if shared is None else shared.model
     model.load_program(program.words)
@@ -842,7 +866,7 @@ def run_kernel(
         assert run.status.fault is not None  # a faulted status names its fault
         fault = RunFault(run.status.fault, run.status.pc, _source_line(ran.rendered, run.status.pc))
     elif shared is None or shared.check:
-        golden = _goldens(case, plan, inputs)
+        golden = _goldens(case, plan, inputs, {} if shared is None else shared.before)
         comparisons = tuple(
             _compared(name, outputs[name], want, plan) for name, want in golden.items()
         )

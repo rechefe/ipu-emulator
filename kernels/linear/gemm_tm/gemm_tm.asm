@@ -52,8 +52,16 @@
     cache_write is refused (CR13 unbound). SigLIP needs no bias here:
     pack.fold_kv_bias moves V's into out_proj's, K's cancels in softmax.
 
+    BATCHES (batch > 1, its own program: batch 1 pays nothing): groups of
+    `tokens` rows stacked in a. Token-major they are more rows (CR12). cm_out
+    gives each its own K^T, yc row (b out + o) T + kt with the batch's token t
+    in key lane t (attn_scores_hd / attn_v_hd number their KV heads through
+    the batches), where one call over all the rows would run the batches on
+    along the lanes. The key-tile walk runs once a batch: yk = kt + b out T
+    places the yc rows, a's rows run on. The key window must be the whole yc.
+
     PASSES (words)
-      gated   3 + 3 R, R = tokens * ct_in: LD g, LD u, LD act(g) a row, the
+      gated   3 + 3 R, R = batch tokens ct_in: LD g, LD u, LD act(g) a row, the
               stores act(g) -> the spare ax row, act(g) * u -> ax.
       VE tile in + ct_in + s (s = seed rows 0 / 1 / 2): TS (seed, or the
               first MAC .FIRST without one), in MAC words, ct_in - 1 a-tile
@@ -74,7 +82,8 @@
     it for every case, and the cm_out count:
       cm_out = 11 + 3 G (R + 1) + sel + SUM_kt (6 + out (ct_in (nt + 1) + 1
                + c0)), sel = 0 / 1 / 2 (zero / bias / cache), c0 = sel > 0,
-    nt the window's tokens in key tile kt. cmr (one token, cheaper or
+    nt the window's tokens in key tile kt. batch > 1: 9 + 3 G (R + 1) + sel,
+    and a batch that sum - T + 4. cmr (one token, cheaper or
     cm_row = 1, T <= 255): 15 + c0 + 3 G (R + 1) + ct_out (in + ct_in + 1)
     + 2 out (the VE walk into a staging row, then per output a seed word
     and a MULT.EE word that stores yc's row; Llama-2 4096 -> 4096 decode
@@ -94,14 +103,15 @@
     AGG tile's input padding (in % 128), never both.
 
     ABI (CR0 = 0, CR1 = 1 hardwired; kernel.toml [abi]):
-      CR2 x | ax, CR3 w, CR4 b, CR5 r, CR6 y | yc, CR7 gu, CR8 R - 1,
+      CR2 x | ax, CR3 w, CR4 b, CR5 r, CR6 y | yc, CR7 gu, CR8 R - 1 (cm batches: read too),
       CR9 (.L ct_in, .H ct_in - 1 | cm: .H T), CR10 (.L lbl = in tile lanes
       - 2, .H rl2 = r - 2 | cm: lane bounds of the first / last window
       tile), CR11 (.L n_ve - 1, .H agg | cm: .L 128 ct_in, .H window tiles),
       CR12 tokens ct_out - 1 (| cm: -1 - (out - 1) T, negative: selects cm),
       CR13 (.L has_bias, .H has_residual | cm: .L seed 0 / 1 / 2, .H first
       lane - 1), CR14 (.L act_out | cm: first window tile, .H gated), CR15
-      (.L DS, .H pitch gap | cm: .H the second window tile's first a row); cm: CR5 kmask.
+      (.L DS, .H pitch gap | cm: .H the second window tile's first a row; batches: the a rows
+      the last key tile lacks); cm: CR5 kmask.
       cmr: CR10 (.L ct_in - 1, .H in tile lanes - 2), CR11.L 128 T, CR13.L
       3 + seed, kmask row T = the staging row.
     The QF operand is CR0.L (FP32 ignores it). The program sets every LR it
@@ -360,8 +370,9 @@ d_n:
 {%- set l0m1 = pa %}
 {%- set bq = srow %}
 {%- macro cm(S) %}
+{%- set yk = kt if batch == 1 else (bq if S == "w" else rr) %}   {#- the tile's first yc row: kt + b out T -#}
 cm_tile_{{S}}:
-    SET {{nb}} {{c126}} ; SUB {{yp}} {{kt}} {{CM_T}} ; SUB {{yend}} {{kt}} {{CR12}} ;
+    SET {{nb}} {{c126}} ; SUB {{yp}} {{yk}} {{CM_T}} ; SUB {{yend}} {{yk}} {{CR12}} ;
     LD.MASK {{kt}} {{KMASK}} ;
     BNE {{kt}} {{ktl}} cm_h2_{{S}} ;;
     SET {{nb}} {{NBL}} ;;
@@ -404,6 +415,15 @@ cm_ml_{{S}}:
     LD.MULT R0 {{rr}} {{Y}} ;;
 {%- endif %}
 {{ cm_seed(S, "BLT.S " ~ yp ~ " " ~ yend ~ " cm_w_" ~ S) }}
+{%- if batch > 1 %}
+    ADD {{xb}} {{xb}} {{TSTRIDE}} ; INC {{kt}} 1 ; INC {{yk}} 1 ;
+    BLT.S {{kt}} {{ktl}} cm_tile_{{S}} ;;
+{#- the next batch: yc rows from one past the last (yp = that + T - 1), a rows
+    back over the ones the last key tile lacks; done past the last a row #}
+    SUB {{yk}} {{yp}} {{ktl}} ; SUB {{xb}} {{xb}} {{TB1}} ; SET {{kt}} CR0 ;;
+    BLE.S {{xb}} {{PLAST}} cm_tile_{{S}} ;;
+    B done ;;
+{%- else %}
     BEQ {{kt}} {{KT0}} cm_tf_{{S}} ;;
     ADD {{xb}} {{xb}} {{TSTRIDE}} ; INC {{kt}} 1 ;
     BLT.S {{kt}} {{ktl}} cm_tile_{{S}} ;;
@@ -412,6 +432,7 @@ cm_tf_{{S}}:
     SET {{xb}} {{TB1}} ; INC {{kt}} 1 ;
     BLT.S {{kt}} {{ktl}} cm_tile_{{S}} ;;
     B done ;;
+{%- endif %}
 {%- endmacro %}
 
 {#- C1: the next output's head: a row (t0, 0), R_ACC = its seed #}
@@ -496,7 +517,7 @@ cmr_a_{{S}}:
 cm_init:
     SET {{kt}} {{KT0}} ; SET {{xb}} CR0 ; SET {{ktl}} {{NKW}} ;;
     ADD {{ktl}} {{ktl}} {{KT0}} ; DEC {{c126}} 1 ;;
-    DEC {{ktl}} 1 ;
+    DEC {{ktl}} 1 ;{% if batch > 1 %} SET {{rr}} CR0 ; SET {{bq}} CR0 ;{% endif %}
     BEQ {{SEL}} CR0 cm_tile_n ;;
     BEQ {{SEL}} CR1 cm_tile_b ;;
     BEQ {{SEL}} {{c2}} cm_tile_w ;;

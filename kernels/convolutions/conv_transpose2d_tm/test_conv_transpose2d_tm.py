@@ -4,11 +4,15 @@ the real shapes, and the one-binary rule."""
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import numpy as np
 import pytest
 
 from ipu_harness.assembly import AssemblyCache, assemble
 from ipu_harness.cases import inputs_for
+from ipu_harness.cycles import cycle_formula
+from ipu_harness.manifest import load_manifest
 from ipu_harness.params import plan_case
 from ipu_isa.formats import ElementFormat
 
@@ -68,12 +72,12 @@ def _case(kernel, cases, name):
     return case, plan, inputs_for(case, plan).tensors
 
 
+_CYCLES = cycle_formula(load_manifest(Path(__file__).parent))
+
+
 def expected_cycles(cin, cout, h_in, w_in, k, act=0):
-    """The header's count: start + dispatch, per y row-tile cin + ct_in + 1,
-    two words a run, two an input row (the last: its exit test and HALT)."""
-    ct_in, ct_out = _tiles(cin), _tiles(cout)
-    rows = k * k * h_in * w_in * ct_out
-    return 4 + act + rows * (cin + ct_in + 1) + 2 * h_in * k * k * ct_out + 2 * h_in
+    """cycles.py's count, for the tests here and the chains that add it up."""
+    return _CYCLES({"cin": cin, "cout": cout, "h_in": h_in, "w_in": w_in, "k": k, "act": act})
 
 
 def gemm_tm_cycles(tokens, cin, out):

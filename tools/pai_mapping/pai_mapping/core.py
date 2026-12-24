@@ -1,8 +1,8 @@
 """Shared core of the physical-AI whole-model mappings.
 
 A mapping is a list of layers; each layer is priced by a kernel's own cycle
-formula, read from ``kernels/<family>/<name>/test_*.py`` (or ``walk.py`` /
-``tables.py``) and never re-derived here, with one explicit exception: the
+formula, read from ``kernels/<family>/<name>/test_*.py`` (or ``cycles.py`` /
+``walk.py`` / ``tables.py``) and never re-derived here, with one explicit exception: the
 "mirrored header formulas" below, for kernels whose test file does not expose a
 formula function yet. ``test_mirrored_formulas.py`` runs each of those kernels
 on the emulator and holds the mirror to the measured cycles. ``Model`` collects the rows, ``Conv`` and
@@ -22,10 +22,9 @@ from dataclasses import dataclass, field
 from functools import cache
 from pathlib import Path
 
-if sys.version_info >= (3, 11):
-    import tomllib
-else:
-    import tomli as tomllib
+from ipu_harness.cycles import cycle_formula
+from ipu_harness.manifest import load_manifest
+from ipu_harness.params import PlanError, check_params
 
 REPO = Path(__file__).resolve().parents[3]
 KERNELS = REPO / "kernels"
@@ -61,23 +60,35 @@ def kernel_test(family: str, name: str, file: str | None = None):
     return load(f"{family}/{name}/{file or 'test_' + name + '.py'}")
 
 
+#: Kernels that state their formula in cycles.py (``[kernel] cycles``), which takes the
+#: parameters by name: the order the mappings pass them in.
+STATED = {
+    ("elementwise", "channel_scale_rows"): ("rows", "features"),
+    ("elementwise", "rope"): ("heads", "head_dim", "tokens"),
+    ("pooling", "global_avgpool_tm"): ("pixels", "channels"),
+}
+
+
 def cycles_of(family: str, name: str):
-    """A kernel's ``expected_cycles`` function."""
-    return kernel_test(family, name).expected_cycles
+    """A kernel's cycle formula: its test's ``expected_cycles``, or for a ``STATED``
+    kernel the one its manifest names."""
+    names = STATED.get((family, name))
+    if names is None:
+        return kernel_test(family, name).expected_cycles
+    formula = cycle_formula(load_manifest(KERNELS / family / name))
+    return lambda *values: formula(dict(zip(names, values, strict=True)))
 
 
 @cache
-def _head_dims(family: str, name: str) -> tuple[int, ...]:
-    """The ``head_dim`` choices of ``kernels/<family>/<name>/kernel.toml``."""
-    manifest = tomllib.loads((KERNELS / family / name / "kernel.toml").read_text(encoding="utf-8"))
-    return tuple(manifest["params"]["head_dim"]["choices"])
-
-
 def check_head_dim(family: str, name: str, head_dim: int) -> None:
-    """Raise ValueError when the kernel does not take ``head_dim``: its formula would still answer."""
-    choices = _head_dims(family, name)
-    if head_dim not in choices:
-        raise ValueError(f"{name} takes head_dim {choices}, not {head_dim}")
+    """Raise ValueError when the kernel does not take ``head_dim`` (its smallest call with
+    it, every other parameter at its default or least): its formula would still answer."""
+    manifest = load_manifest(KERNELS / family / name)
+    least = {n: int(p.min or 1) for n, p in manifest.params.items() if p.default is None}
+    try:
+        check_params(manifest, {**least, "head_dim": head_dim})
+    except PlanError as error:
+        raise ValueError(f"{name} does not take head_dim {head_dim}: {error.reason}") from error
 
 
 # --- mirrored header formulas ------------------------------------------------

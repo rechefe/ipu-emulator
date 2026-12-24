@@ -1,45 +1,52 @@
 # conv3x3_relu_cin1: conv3x3_relu specialised on one input channel (E07-16).
-# The tiled query vocabulary: a query names in_channels, height, width,
-# out_channels, kernel_size, stride, padding and activation, all required, as
-# the old ConvApp's did; a universal conv2d query (dilation, groups,
-# has_bias, apply_relu) names parameters this kernel does not take.
+# In the conv2d schema's vocabulary (kernels/query_schemas.toml); a query gives
+# every geometry parameter, as the old ConvApp's did. The program reads
+# in_channels, height and out_channels by those names ([derived]).
 [kernel]
 op = "conv2d"
 formats = ["fp32"]
-cost = 0                                        # preferred over conv3x3_relu at in_channels = 1
+cost = 1                                        # preferred over conv3x3_relu (2) at cin = 1; conv2d_tm (0) wins over both
 
 [params]
-in_channels  = { type = "int", choices = [1] }
-height       = { type = "int", min = 1 }
-width        = { type = "int", min = 1 }
-out_channels = { type = "int", min = 1 }
-kernel_size  = { type = "int", choices = [3] }
-stride       = { type = "int", choices = [1] }
-padding      = { type = "int", choices = [1] }
-activation   = { type = "str", choices = ["relu"] }
+cin          = { type = "int", choices = [1] }
+h_in         = { type = "int", min = 1 }
+w_in         = { type = "int", min = 1 }
+cout         = { type = "int", min = 1 }
+kh           = { type = "int", choices = [3] }
+kw           = { type = "int", choices = [3] }
+sh           = { type = "int", choices = [1] }
+sw           = { type = "int", choices = [1] }
+ph           = { type = "int", choices = [1] }
+pw           = { type = "int", choices = [1] }
+act          = { type = "int", choices = [1] }         # ReLU
+residual     = { type = "bool", choices = [false], default = false }   # no shortcut input
+x_p64        = { type = "int", choices = [0], default = 0 }            # x one pixel a row
+y_p64        = { type = "int", choices = [0], default = 0 }            # y one pixel a row
 
 [derived]
-tiles      = "ceil(width / 126)"                # 126-column halo tiles per spatial row
+height = "h_in"
+out_channels = "cout"
+tiles      = "ceil(w_in / 126)"                # 126-column halo tiles per spatial row
 rc_step    = "126"                              # the R_CYCLIC read index step between rows
 lanes      = "128"                              # R_CYCLIC slot 1; R1[0]'s element index
-tiles_last = "ceil(width / 126) - 1"            # the tile branch reads its counter pre-increment
+tiles_last = "ceil(w_in / 126) - 1"            # the tile branch reads its counter pre-increment
 qf         = "case_qf"                          # the case's QF half (0: FP32 ignores it)
 
 # Placed in this order from row 0: x (no guard plane: there is no next channel), w, b, y.
 [inputs.x]
-shape = ["in_channels", "height", "width"]
+shape = ["cin", "h_in", "w_in"]
 pack = "halo_tiled"
 
 [inputs.w]
-shape = ["out_channels", "in_channels", 3, 3]
+shape = ["cout", "cin", 3, 3]
 pack = "conv_weight_groups"
 
 [inputs.b]
-shape = ["out_channels"]
+shape = ["cout"]
 pack = "lane0_rows"
 
 [outputs.y]                                     # one row per (o, y, tile), 126 lanes valid
-shape = ["out_channels", "height", "width"]
+shape = ["cout", "h_in", "w_in"]
 pack = "halo_tiled_output"
 
 [abi]
@@ -57,43 +64,52 @@ qf           = "CR14"
 
 # The XMEM tables (ipu_harness.tables): how the program walks each region.
 [tables]
-x = { repetitions = "out_channels * tiles * tiles", jump_back = "max(0, height - 2)" }
+x = { repetitions = "cout * tiles * tiles", jump_back = "max(0, h_in - 2)" }
 w = {}
 b = {}
 y = {}
 
 [golden]
-op = "conv2d"
+reference = "reference.py:reference"          # the shared conv2d at the kernel's geometry
 tolerance = { fp32 = "FP32_ORDER" }               # measured: max |err| 2.4e-7 over the cases
 
 # The cases' shapes cover the small, partial-group and multi-group layouts;
 # the data is the harness's seeded per-tensor streams (E06-08).
 [cases.default]
-in_channels = 1
-height = 3
-width = 8
-out_channels = 2
-kernel_size = 3
-stride = 1
-padding = 1
-activation = "relu"
+cin = 1
+h_in = 3
+w_in = 8
+cout = 2
+kh = 3
+kw = 3
+sh = 1
+sw = 1
+ph = 1
+pw = 1
+act = 1
 
 [cases.tile_boundary]                           # two column tiles
-in_channels = 1
-height = 2
-width = 133
-out_channels = 2
-kernel_size = 3
-stride = 1
-padding = 1
-activation = "relu"
+cin = 1
+h_in = 2
+w_in = 133
+cout = 2
+kh = 3
+kw = 3
+sh = 1
+sw = 1
+ph = 1
+pw = 1
+act = 1
 
 [cases.single_pixel]
-in_channels = 1
-height = 1
-width = 1
-out_channels = 1
-kernel_size = 3
-stride = 1
-padding = 1
-activation = "relu"
+cin = 1
+h_in = 1
+w_in = 1
+cout = 1
+kh = 3
+kw = 3
+sh = 1
+sw = 1
+ph = 1
+pw = 1
+act = 1

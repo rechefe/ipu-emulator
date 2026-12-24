@@ -59,25 +59,7 @@ def conv2d(x, w, b, geo):
     return y
 
 
-def expected_cycles(p):
-    """The header's count: start, per output row its row words, per group
-    ST, S1-S3, its segments (SEG, MACs, x-row crossings, SEND) and its clips."""
-    d = TABLES.geometry(p)
-    g, w2, sw, pw = d["g"], d["w2"], p["sw"], p["pw"]
-    par = pw % 2
-    aw = par + d["kwu"]
-    d1 = (aw - 1) // 2
-    xre, xrr = w2 - 1 - d1, (p["w_in"] - aw) // 2
-    total = 6 + p["act"] + 3 * p["residual"]
-    total += sum(3 + (ho * p["sh"] - p["ph"] + p["kh"] > p["h_in"]) for ho in range(d["h_out"]))
-    for _, gi, _, khmin, khend, wlo, fs, fe in TABLES.group_windows(p):
-        xr0 = -((pw + 1) // 2) + gi * (g * sw // 2)
-        assert wlo == 2 * xr0 + par
-        nkh, nrows, ncols = khend - khmin, fe // 2 - fs // 2 + 1, fe - fs + 1
-        total += 4 + nkh * (nrows + 1 + HALF * ncols)
-        total += (khmin > 0) * (1 + khmin) + (xr0 < 0) * (2 - xr0)
-        total += (xr0 > xrr) * (4 + xr0 - xre)
-    return total
+expected_cycles = _load("cycles").cycles
 
 
 def check_not_degenerate(actual, x, w, b, p):

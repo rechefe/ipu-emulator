@@ -8,10 +8,12 @@ T + kt (c = 1 .. w - 1), then the next tile's first row (vb after the last);
 the staging row v lq + i; per head the next head's first V^T row. Pass 2: the
 zero row hv lq written and read twice; per query, per head the rv row (h nbh
 + i // 128) and the staging row; one more rv row at the end of a query (past
-rv for the last heads); o rows in order.
+rv for the last heads); o rows in order. Batches: pass 1 over every batch's
+heads, pass 2 a batch at a time on its own staging and rv rows.
 """
 
 import importlib.util
+import itertools
 from pathlib import Path
 
 _spec = importlib.util.spec_from_file_location(
@@ -28,7 +30,8 @@ def walk(p):  # noqa: C901 -- replays the program's loop nest
     group, t, npq = heads // kv, -(-lk // 128), -(-lq // 2)
     w = min(d, 128)
     ncb = d // w
-    hv, nbh = heads * ncb, -(-npq // 64)
+    batch, hvb, nbh = p["batch"], heads * ncb, -(-npq // 64)  # hvb: a batch's virtual heads
+    hv = batch * hvb
     ts = max(p.get("kv_tiles", 0), t)  # V^T's layout tiles
     to = -(-heads * d // 128)
 
@@ -54,19 +57,20 @@ def walk(p):  # noqa: C901 -- replays the program's loop nest
                 nxt += d * ts
             v_rows.append(nxt)
     st_rows += [hv * lq, hv * lq, hv * lq]
-    o_rows = list(range(lq * to))
-    for i in range(lq):
-        for v in range(hv):
+    o_rows = list(range(batch * lq * to))
+    for b, i in itertools.product(range(batch), range(lq)):
+        for v in range(b * hvb, (b + 1) * hvb):
             rv_rows.append((v // ncb) * nbh + i // 128)
             st_rows.append(v * lq + i)
-        rv_rows.append(heads * nbh + i // 128)
+        rv_rows.append((b + 1) * heads * nbh + i // 128)
     return e_rows, v_rows, st_rows, rv_rows, o_rows
 
 
 def tables(plan):
     p = plan.params
     e_rows, v_rows, st_rows, rv_rows, o_rows = walk(p)
-    heads, kv, d, lk = p["heads"], p["kv_heads"], p["head_dim"], p["lk"]
+    heads, kv = p["batch"] * p["heads"], p["batch"] * p["kv_heads"]
+    d, lk = p["head_dim"], p["lk"]
     npq = -(-p["lq"] // 2)
     t = -(-lk // 128)
     v_size, rv_size = kv * d * max(p.get("kv_tiles", 0), t), heads * -(-npq // 64)

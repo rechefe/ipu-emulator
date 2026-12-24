@@ -10,7 +10,8 @@
 [kernel]
 op = "conv2d"
 formats = ["fp32"]
-tables = "tables.py:tables"              # the clipped windows decide the walks
+tables = "tables.py:tables"
+cycles = "cycles.py:cycles"              # the clipped windows decide the walks
 
 [params]
 cin      = { type = "int", min = 1, max = 4096 }   # 1..128, a multiple of 128, or any with kw = 1 (cin_ok)

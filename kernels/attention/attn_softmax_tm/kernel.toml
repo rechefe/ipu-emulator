@@ -8,6 +8,7 @@
 op = "attn_softmax_tm"
 formats = ["fp32"]                         # exp2 / reciprocal ACTIVATE.EXACT
 tables = "tables.py:tables"
+cycles = "cycles.py:cycles"
 
 [params]
 heads      = { type = "int", min = 1, max = 64 }

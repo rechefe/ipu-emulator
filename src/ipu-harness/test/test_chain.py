@@ -363,6 +363,32 @@ def test_only_a_live_resident_of_the_chain_can_be_held_or_released(first):
     chain.release(resident)
 
 
+def test_a_kept_table_id_is_the_held_tensors_in_every_step(free, second):
+    chain = Chain(E4)
+    held = chain.hold(chain.run(free, SCALE_2, {"x": X}).resident["y"])
+    for table_id in (15, 14):  # the last one given is the one it has
+        assert chain.keep_id(held, table_id) is held
+        other = chain.run(free, SCALE_2, {"x": X}).resident["y"]
+        assert other.table_id != table_id  # no table of a step that does not use it
+        into = chain.run(free, SCALE_2, {"x": X}, at={"y": held}).resident["y"]
+        assert into.table_id == table_id
+    chain.run(second, SCALE_TIMES_4, {"x": held}, check=True)
+
+
+def test_a_kept_table_id_is_a_free_one_of_a_held_tensor(free):
+    chain = Chain(E4)
+    a = chain.run(free, SCALE_2, {"x": X}).resident["y"]
+    with pytest.raises(ConfigurationError, match="does not hold"):
+        chain.keep_id(a, 15)
+    chain.keep_id(chain.hold(a), 15)
+    b = chain.hold(chain.run(free, SCALE_2, {"x": X}).resident["y"])
+    for table_id, match in ((15, "is rows"), (16, "one of 0"), (-1, "one of 0")):
+        with pytest.raises(ConfigurationError, match=match):
+            chain.keep_id(b, table_id)
+    chain.release(a)  # and gives its ID up
+    chain.keep_id(b, 15)
+
+
 # --- kernel start: R_MASK is all ones unless the kernel keeps it -----------------------
 
 ALL_LANES = bytes([255]) * 128
@@ -472,6 +498,31 @@ def test_a_target_keeps_its_tensor_live_only_if_the_rest_is_unwritten(first, fre
     with pytest.raises(ConfigurationError, match="no longer in XMEM"):
         chain.run(second, FOUR_ROWS, {"x": whole})  # x went over its rows 64..65
     out = chain.run(second, {"rows": 2, "s": 1.0}, {"x": step.resident["y"]}).result.outputs["y"]
+    np.testing.assert_array_equal(out, X * 4)
+
+
+def test_reserve_at_a_row_places_it_there_but_not_on_a_held_tensor(first):
+    chain = Chain(E4)
+    assert chain.reserve(3, at=10).base_row == 10
+    chain.hold(chain.run(first, SCALE_2, {"x": X}).resident["y"])  # rows 64..65
+    with pytest.raises(ConfigurationError, match="reach the held tensor"):
+        chain.reserve(2, at=63)
+    with pytest.raises(ConfigurationError, match="not a row"):
+        chain.reserve(2, at=-1)
+
+
+def test_one_resident_may_be_two_inputs_of_a_step(tmp_path, first):
+    """x and r on the same rows: two reads of one tensor, no host copy."""
+    directory = _kernel(tmp_path, "twice")
+    toml = (directory / "kernel.toml").read_text()
+    toml = toml.replace("[outputs.y]", '[inputs.r]\nshape = ["rows", 128]\n\n[outputs.y]')
+    (directory / "kernel.toml").write_text(
+        toml.replace('s    = "CR5"', 's    = "CR5"\nr    = "CR6"')
+    )
+    twice = load_manifest(directory)
+    chain = Chain(E4)
+    y = chain.run(first, SCALE_2, {"x": X}).resident["y"]
+    out = chain.run(twice, SCALE_2, {"x": y, "r": y}).result.outputs["y"]
     np.testing.assert_array_equal(out, X * 4)
 
 
