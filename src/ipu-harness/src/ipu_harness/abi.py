@@ -38,6 +38,7 @@ import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
+from typing import Any
 
 from ipu_as.session import AssemblySession
 from ipu_emu.errors import ConfigurationError
@@ -279,6 +280,7 @@ def check_cr_reads(
     *,
     abi: Mapping[str, str] | None = None,
     name: str | None = None,
+    parsed: list[dict[str, Any]] | None = None,
 ) -> None:
     """Fail a rendered program that reads a CR neither hardwired nor bound.
 
@@ -292,6 +294,7 @@ def check_cr_reads(
             ``AssemblyResult.rendered``); it is parsed, not rendered again.
         abi: The names bound in place of its ``[abi]`` (a stage's, E06-14).
         name: The program's file name for messages; its ``.asm`` by default.
+        parsed: ``rendered``'s words, where the caller has parsed it already.
 
     Raises:
         ConfigurationError: A read of an unbound CR, naming the line and its
@@ -305,7 +308,9 @@ def check_cr_reads(
     view = isa()
     types, cr_types = _operand_types(view), _cr_types(view)
     lines = rendered.splitlines()
-    for word in AssemblySession("", name=program).parse_rendered(rendered):
+    if parsed is None:
+        parsed = AssemblySession("", name=program).parse_rendered(rendered)
+    for word in parsed:
         for instruction in word["instructions"]:
             mnemonic = instruction["opcode"].token.value
             for kind, operand in zip(types[mnemonic.lower()], instruction["operands"], strict=True):

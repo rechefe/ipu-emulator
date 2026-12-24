@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping
+from typing import Any
 
 from ipu_as.session import AssemblySession
 from ipu_emu.errors import ConfigurationError
@@ -62,6 +63,7 @@ def check_table_bases(
     *,
     abi: Mapping[str, str] | None = None,
     name: str | None = None,
+    parsed: list[dict[str, Any]] | None = None,
 ) -> None:
     """Fail a program that reaches a tensor other than through its table CR.
 
@@ -71,6 +73,7 @@ def check_table_bases(
             (``AssemblyResult.rendered``); it is parsed, not rendered again.
         abi: The names bound in place of its ``[abi]`` (a stage's).
         name: The program's file name for messages; its ``.asm`` by default.
+        parsed: ``rendered``'s words, where the caller has parsed it already.
 
     Raises:
         ConfigurationError: An XMEM instruction whose base CR is bound to no
@@ -83,7 +86,9 @@ def check_table_bases(
     operands = _base_operands(isa())
     lines = rendered.splitlines()
     zero = int(ZERO_REGISTER[2:])
-    for word in AssemblySession("", name=program).parse_rendered(rendered):
+    if parsed is None:
+        parsed = AssemblySession("", name=program).parse_rendered(rendered)
+    for word in parsed:
         for instruction in word["instructions"]:
             mnemonic = instruction["opcode"].token.value.lower()
             base = operands.get(mnemonic)

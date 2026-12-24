@@ -28,7 +28,7 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
-from ipu_as.session import AssemblyResult
+from ipu_as.session import AssemblyResult, AssemblySession
 from ipu_emu.errors import ConfigurationError
 from ipu_emu.ipu_state import DEFAULT_CYCLE_LIMIT
 from ipu_emu.reference import ReferenceModel, RunState, Stats
@@ -583,6 +583,21 @@ def binder_for(
     )
 
 
+def _check_program(
+    manifest: KernelManifest, program: AssemblyResult, cache: AssemblyCache | None
+) -> None:
+    """:func:`check_cr_reads` and :func:`check_table_bases`, parsing the program
+    once; with a ``cache``, once for each program under each set of bindings."""
+    key = repr((manifest.directory, manifest.abi, manifest.tensors, program.rendered))
+    if cache is not None and key in cache.checked:
+        return
+    words = AssemblySession("", name=manifest.asm.name).parse_rendered(program.rendered)
+    check_cr_reads(manifest, program.rendered, parsed=words)
+    check_table_bases(manifest, program.rendered, parsed=words)
+    if cache is not None:
+        cache.checked.add(key)
+
+
 def stage(  # noqa: PLR0913 -- the run's pieces, as run_kernel's
     manifest: KernelManifest,
     case: Case,
@@ -625,8 +640,7 @@ def stage(  # noqa: PLR0913 -- the run's pieces, as run_kernel's
     fmt = as_variant(fmt)
     plan, values, placement = _prepare(manifest, case, fmt, inputs, shared)
     program = assemble(plan, cache)
-    check_cr_reads(plan.manifest, program.rendered)  # the case's bindings (``when``)
-    check_table_bases(plan.manifest, program.rendered)
+    _check_program(plan.manifest, program, cache)  # the case's bindings (``when``)
 
     model = ReferenceModel(fmt.mode) if shared is None else shared.model
     model.load_program(program.words)
