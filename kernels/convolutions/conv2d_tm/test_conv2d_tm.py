@@ -57,32 +57,7 @@ def conv2d(x, w, b, geo):
     return y
 
 
-def expected_cycles(p):
-    """The header's count: start, per output row (pass ot, pixel) its words,
-    per image row the row step and bottom-clip word, per pass the pass step."""
-    cin, cout, h_in, w_in, kh, kw = (p[k] for k in ("cin", "cout", "h_in", "w_in", "kh", "kw"))
-    sh, sw, ph, pw, act, residual = (p[k] for k in ("sh", "sw", "ph", "pw", "act", "residual"))
-    ct_in, ct_out = _tiles(cin), _tiles(cout)
-    h_out = (h_in + 2 * ph - kh) // sh + 1
-    w_out = (w_in + 2 * pw - kw) // sw + 1
-    tail = cin > LANES and cin % LANES > 0  # bodies 6-11: kw = 1, a part-filled last x tile
-    assert not tail or kw == 1
-    mode = act + 3 * residual + 6 * tail
-    pixels = 0
-    rows = 0
-    for ho in range(h_out):
-        hlo = ho * sh - ph
-        khmin, khend = max(0, -hlo), min(kh, h_in - hlo)
-        nkh = khend - khmin
-        rows += 3 + (hlo + kh > h_in)
-        for wo in range(w_out):
-            wlo = wo * sw - pw
-            kwmin, kwend = max(0, -wlo), min(kw, w_in - wlo)
-            nkw, kwr = kwend - kwmin, kw - kwend
-            pixels += nkh * nkw * (cin + ct_in) + (1 if tail else 2) * nkh + 5
-            pixels += (khmin > 0) * (1 + khmin) + (kwmin > 0) * (1 + kwmin) + (kwr > 0) * (1 + kwr)
-            pixels += (kwmin + kwr > 0) * (nkh - 1)
-    return ct_out * (pixels + rows) + 3 * ct_out + 4 + mode
+expected_cycles = _load("cycles").cycles
 
 
 def check_not_degenerate(actual, x, w, b, p):

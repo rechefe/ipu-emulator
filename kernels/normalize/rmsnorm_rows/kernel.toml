@@ -8,6 +8,7 @@
 op = "rmsnorm_rows"                      # x [tokens, features]; rmsnorm takes [channels, tokens]
 formats = ["fp32"]                       # r and H go through memory as FP32 rows; ACTIVATE.EXACT mish / silu
 tables = "tables.py:tables"              # tile-outer walks: restarts depend on the group sizes
+cycles = "cycles.py:cycles"
 
 [params]
 tokens   = { type = "int", min = 1 }                 # one row group each; 128 a group in the lanes of R_ACC

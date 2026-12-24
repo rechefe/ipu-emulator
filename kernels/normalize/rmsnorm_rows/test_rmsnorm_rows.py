@@ -11,12 +11,16 @@ are right.
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import numpy as np
 import pytest
 
 from ipu_harness.assembly import AssemblyCache, assemble
 from ipu_harness.cases import inputs_for
 from ipu_harness.chain import Chain
+from ipu_harness.cycles import cycle_formula
+from ipu_harness.manifest import load_manifest
 from ipu_harness.params import plan_case
 from ipu_isa.formats import ElementFormat
 
@@ -61,15 +65,10 @@ def _case(kernel, cases, name):
 
 
 def expected_cycles(tokens, features, weight, modulate=False):
-    """The header's count: weight 3 tokens T + G (T + 5) + 6, without
-    2 tokens T + 5 G + 6, modulate 4 tokens T + G (T + 6) + 6 (G = groups
-    of 128 tokens)."""
-    t, g = _tiles(features), -(-tokens // LANES)
-    if modulate:
-        return 4 * tokens * t + g * (t + 6) + 6
-    if weight:
-        return 3 * tokens * t + g * (t + 5) + 6
-    return 2 * tokens * t + 5 * g + 6
+    """cycles.py's count, for the tests here and the chains that add it up."""
+    formula = cycle_formula(load_manifest(Path(__file__).parent))
+    params = {"tokens": tokens, "features": features, "weight": weight, "modulate": modulate}
+    return formula(params)
 
 
 @pytest.mark.parametrize(

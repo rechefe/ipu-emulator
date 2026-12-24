@@ -5,6 +5,7 @@
 op = "dwconv2d_cm"
 formats = ["fp32"]                       # ACTIVATE.EXACT silu
 tables = "tables.py:tables"
+cycles = "cycles.py:cycles"
 
 [params]
 channels = { type = "int", min = 1, max = 4096 }

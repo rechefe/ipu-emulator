@@ -24,8 +24,9 @@ import numpy as np
 import pytest
 
 from ipu_harness.assembly import AssemblyCache, assemble
-from ipu_harness.cases import inputs_for
+from ipu_harness.cases import at_values, inputs_for
 from ipu_harness.chain import Chain
+from ipu_harness.cycles import cycle_formula
 from ipu_harness.params import PlanError, plan_case
 from ipu_harness.runner import RunOptions, run_kernel
 from ipu_isa.formats import ElementFormat
@@ -124,17 +125,23 @@ def test_identity_tables_pass_x_through_bit_exact(kernel, d):
 
 
 def test_cycles_follow_the_header_formula(kernel, cases, run_case):
+    formula = cycle_formula(kernel)
     """3 words a row + 4 on the shift path; 2 a row + 5 with head_dim 256."""
     for case in cases:
         result = run_case(case, FP32)
         assert result.passed, result.describe()
         p = case.values
-        rows = -(-p["features"] // LANES)
-        if p["head_dim"] == 256:
-            want = 2 * rows * p["tokens"] + 5
-        else:
-            want = 3 * rows * p["tokens"] + 4
+        want = formula(p)
         assert result.cycles == want, (case.name, result.cycles, want)
+
+
+@pytest.mark.parametrize("head_dim", [4, 8, 32])  # the head sizes no case takes
+def test_cycles_at_the_other_head_sizes(kernel, cases, run_case, head_dim):
+    default = next(case for case in cases if case.name == "default")
+    values = {"tokens": 3, "width": 256, "features": 128, "head_dim": head_dim}
+    result = run_case(at_values(default, f"head_dim_{head_dim}", values), FP32)
+    assert result.passed, result.describe()
+    assert result.cycles == cycle_formula(kernel)(values)
 
 
 def test_every_case_renders_one_program(kernel, cases):

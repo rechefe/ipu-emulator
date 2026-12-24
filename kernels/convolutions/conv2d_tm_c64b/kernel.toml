@@ -8,6 +8,7 @@ op = "conv2d"
 cost = -1                                # wins over conv2d_tm_c64 wherever it applies (h, w >= 2; test_routing_tm)
 formats = ["fp32"]
 tables = "tables.py:tables"              # the edge paths decide the walks
+cycles = "cycles.py:cycles"
 
 [params]
 cin      = { type = "int", min = 1, max = 64 }

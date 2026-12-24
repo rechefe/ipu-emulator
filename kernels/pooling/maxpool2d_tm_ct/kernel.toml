@@ -9,6 +9,7 @@
 op = "maxpool2d_tm_ct"
 formats = ["fp32"]
 tables = "tables.py:tables"              # each tile walks the output row's image rows
+cycles = "cycles.py:cycles"
 
 [params]
 channels = { type = "int", min = 1, max = 2048 }

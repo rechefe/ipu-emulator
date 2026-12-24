@@ -24,6 +24,11 @@ Schema
     for a kernel whose formulas the shape grammar cannot say: ``fn(plan)``
     returns ``{tensor: {key: value}}`` with ``[tables]``'s keys, evaluated;
     not with ``[tables]``.
+    ``cycles`` (``"file.py:fn"``): the kernel's exact cycle count, stated once:
+    ``fn(params)`` takes the parameter values by name (as a case resolves
+    them, a parameter left out taking its default) and returns the cycles of a run as an int. The kernel's test holds
+    it to emulator runs and the model compiler predicts with it
+    (:mod:`ipu_harness.cycles`); the file is in the kernel directory.
     ``keeps_mask`` (bool, default false): the program reads the R_MASK the
     kernel before it left. By default every kernel starts with R_MASK all ones
     (every lane on) and every other register undefined (the harness fills
@@ -308,6 +313,7 @@ class _KernelTable:
     cost: int | float | str
     tables: str | None
     keeps_mask: bool
+    cycles: str | None
 
 
 def _kernel(r: Reader, directory: Path, raw: object) -> _KernelTable:
@@ -334,7 +340,20 @@ def _kernel(r: Reader, directory: Path, raw: object) -> _KernelTable:
         r.function(directory, table["tables"], ("kernel", "tables")) if "tables" in table else None
     )
     keeps_mask = r.typed(table.get("keeps_mask", False), bool, ("kernel", "keeps_mask"))
-    return _KernelTable(op, formats, asm, stages, cost, tables, keeps_mask)
+    cycles = _cycles(r, directory, table)
+    return _KernelTable(op, formats, asm, stages, cost, tables, keeps_mask, cycles)
+
+
+def _cycles(r: Reader, directory: Path, table: Mapping[str, object]) -> str | None:
+    """``[kernel] cycles``, its file checked to be in the kernel directory."""
+    if "cycles" not in table:
+        return None
+    path = ("kernel", "cycles")
+    hook = r.function(directory, table["cycles"], path)
+    file = hook.partition(":")[0]
+    if not (directory / file).is_file():
+        raise r.fail(path, f"[kernel] cycles: {file} is not in the kernel directory")
+    return hook
 
 
 @dataclass(frozen=True)
@@ -504,6 +523,7 @@ def load_manifest(
         stage_tables=MappingProxyType({k: MappingProxyType(v) for k, v in stage_tables.items()}),
         tables_hook=kernel.tables,
         keeps_mask=kernel.keeps_mask,
+        cycles_hook=kernel.cycles,
     )
     raw_cases = r.table(data.get("cases", {}), ("cases",))
     if "default" not in raw_cases:

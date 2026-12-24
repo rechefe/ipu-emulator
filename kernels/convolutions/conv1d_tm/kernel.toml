@@ -5,6 +5,7 @@
 op = "conv1d"
 formats = ["fp32"]
 tables = "tables.py:tables"              # the clipped tap ranges decide the walks
+cycles = "cycles.py:cycles"
 
 [params]
 cin    = { type = "int", min = 1, max = 4096 }   # input channels, in the lanes of x

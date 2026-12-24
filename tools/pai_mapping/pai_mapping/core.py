@@ -1,8 +1,8 @@
 """Shared core of the physical-AI whole-model mappings.
 
 A mapping is a list of layers; each layer is priced by a kernel's own cycle
-formula, read from ``kernels/<family>/<name>/test_*.py`` (or ``walk.py`` /
-``tables.py``) and never re-derived here, with one explicit exception: the
+formula, read from ``kernels/<family>/<name>/test_*.py`` (or ``cycles.py`` /
+``walk.py`` / ``tables.py``) and never re-derived here, with one explicit exception: the
 "mirrored header formulas" below, for kernels whose test file does not expose a
 formula function yet. ``test_mirrored_formulas.py`` runs each of those kernels
 on the emulator and holds the mirror to the measured cycles. ``Model`` collects the rows, ``Conv`` and
@@ -22,6 +22,7 @@ from dataclasses import dataclass, field
 from functools import cache
 from pathlib import Path
 
+from ipu_harness.cycles import cycle_formula
 from ipu_harness.manifest import load_manifest
 from ipu_harness.params import PlanError, check_params
 
@@ -59,9 +60,23 @@ def kernel_test(family: str, name: str, file: str | None = None):
     return load(f"{family}/{name}/{file or 'test_' + name + '.py'}")
 
 
+#: Kernels that state their formula in cycles.py (``[kernel] cycles``), which takes the
+#: parameters by name: the order the mappings pass them in.
+STATED = {
+    ("elementwise", "channel_scale_rows"): ("rows", "features"),
+    ("elementwise", "rope"): ("heads", "head_dim", "tokens"),
+    ("pooling", "global_avgpool_tm"): ("pixels", "channels"),
+}
+
+
 def cycles_of(family: str, name: str):
-    """A kernel's ``expected_cycles`` function."""
-    return kernel_test(family, name).expected_cycles
+    """A kernel's cycle formula: its test's ``expected_cycles``, or for a ``STATED``
+    kernel the one its manifest names."""
+    names = STATED.get((family, name))
+    if names is None:
+        return kernel_test(family, name).expected_cycles
+    formula = cycle_formula(load_manifest(KERNELS / family / name))
+    return lambda *values: formula(dict(zip(names, values, strict=True)))
 
 
 @cache

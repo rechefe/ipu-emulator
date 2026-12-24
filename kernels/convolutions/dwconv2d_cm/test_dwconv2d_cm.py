@@ -12,6 +12,8 @@ import pytest
 
 from ipu_harness.assembly import AssemblyCache, assemble
 from ipu_harness.cases import inputs_for
+from ipu_harness.cycles import cycle_formula
+from ipu_harness.manifest import load_manifest
 from ipu_harness.params import plan_case
 from ipu_isa.formats import ElementFormat
 
@@ -26,13 +28,7 @@ _spec.loader.exec_module(PACK)
 NAMES = ["default", "k5", "wide", "small"]
 
 
-def expected_cycles(p):
-    """The header's count: start + prime + dispatch, per channel 1 + nb blocks."""
-    k, g = p["k"], PACK.geometry(p)
-    kp = (k - 1) // 2
-    hi = (127 + kp * g["pitch"] + kp) // LANES
-    mode = p["act"] + 2 * (k - 3)
-    return 7 + hi + mode + p["channels"] * (1 + g["nb"] * (k * k + 1))
+expected_cycles = cycle_formula(load_manifest(Path(__file__).parent))
 
 
 def utilisation(p):
