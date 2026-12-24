@@ -1,0 +1,75 @@
+load("@ipu_deps//:requirements.bzl", "requirement")
+load("@rules_python//python:defs.bzl", "py_binary", "py_library")
+load("@rules_python_pytest//python_pytest:defs.bzl", "py_pytest_test")
+load("//tools:runtime_deps.bzl", "runtime_deps_manifest")
+load("//tools:typecheck.bzl", "mypy_test")
+load(":deps.bzl", "RUNTIME_DEPS")
+load("//tools:lint.bzl", "ruff_test")
+
+package(default_visibility = ["//visibility:public"])
+
+exports_files([
+    "pyproject.toml",
+])
+
+# RUNTIME_DEPS as JSON, for //tools:test_deps_consistency.
+runtime_deps_manifest(
+    name = "runtime_deps",
+    runtime_deps = RUNTIME_DEPS,
+)
+
+# The package's Python sources, for //tools:test_import_graph.
+filegroup(
+    name = "py_sources",
+    srcs = glob(["src/**/*.py"]),
+)
+
+# The package's test sources, for //tools:test_import_graph's private-name check.
+filegroup(
+    name = "py_test_sources",
+    srcs = glob(["test/**/*.py"], allow_empty = True),
+)
+
+# The model compiler's front half: a torch model covered by the kernel
+# library (capture, planner, memory, execute, report). It routes through the
+# registry, so it reads the kernel tree (and the families' pack transforms).
+py_library(
+    name = "ipu_compiler_lib",
+    srcs = glob(["src/ipu_compiler/**/*.py"]),
+    data = [
+        "//kernels:all_kernels",
+    ],
+    imports = ["src"],
+    deps = [
+        "//kernels:all_kernels",
+        "//src/ipu-as:ipu_as_lib",
+        "//src/ipu-harness:ipu_harness_lib",
+        "//src/ipu-isa:ipu_isa_lib",
+        "//src/ipu-kernels:ipu_kernels_lib",
+    ] + [requirement(dep) for dep in RUNTIME_DEPS],
+)
+
+# mypy over the library (tools/typecheck.bzl). `medium`: it reads torch's stubs.
+mypy_test(
+    name = "mypy",
+    size = "medium",
+    lib = ":ipu_compiler_lib",
+)
+
+# Index-only ops and concatenations, decided on index tensors.
+py_pytest_test(
+    name = "test_storage",
+    size = "small",
+    srcs = ["test/test_storage.py"],
+    data = ["pytest.ini"],
+    deps = [
+        ":ipu_compiler_lib",
+        requirement("pytest"),
+    ],
+)
+
+# Ruff lint and format over this package's Python files (tools/lint.bzl).
+ruff_test(
+    name = "ruff",
+    srcs = glob(["**/*.py"]),
+)
