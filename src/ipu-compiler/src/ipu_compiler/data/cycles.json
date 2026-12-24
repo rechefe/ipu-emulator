@@ -1,0 +1,1656 @@
+{
+ "kernels": {
+  "affine_act_rows": {
+   "op": "affine_act_rows",
+   "format": "fp32",
+   "terms": [[["affine_act_rows_cycles", "raw"]]],
+   "coefficients": [1.0000000000000002],
+   "max_rel_error": 2.220446049250313e-16,
+   "loo_max_rel_error": 6.658899585890871e-16,
+   "fitted_points": 84,
+   "range": {
+    "act": [0.0, 14.0],
+    "batch": [1.0, 8.0],
+    "features": [1.0, 4096.0],
+    "rows": [1.0, 32768.0],
+    "shift": [0.0, 1.0],
+    "tokens": [1.0, 4096.0]
+   },
+   "values": {
+    "shift": [false, true]
+   }
+  },
+  "attn_scores_hd": {
+   "op": "attn_scores_hd",
+   "format": "fp32",
+   "terms": [[["attn_scores_hd_cycles", "raw"]]],
+   "coefficients": [1.0000000000000002],
+   "max_rel_error": 2.220446049250313e-16,
+   "loo_max_rel_error": 5.316609714183135e-16,
+   "fitted_points": 87,
+   "range": {
+    "all_heads": [1.0, 64.0],
+    "batch": [1.0, 4.0],
+    "head_dim": [16.0, 128.0],
+    "heads": [1.0, 16.0],
+    "kv_heads": [1.0, 16.0],
+    "kv_tiles": [0.0, 0.0],
+    "lk": [9.0, 256.0],
+    "lq": [4.0, 256.0],
+    "masked": [0.0, 1.0],
+    "q_tiles": [0.0, 0.0]
+   },
+   "values": {
+    "mask_kind": ["random"],
+    "masked": [false, true]
+   }
+  },
+  "attn_softmax_tm": {
+   "op": "attn_softmax_tm",
+   "format": "fp32",
+   "terms": [[["attn_softmax_tm_cycles", "raw"]]],
+   "coefficients": [1.0000000000000002],
+   "max_rel_error": 2.220446049250313e-16,
+   "loo_max_rel_error": 5.075305255429287e-16,
+   "fitted_points": 30,
+   "range": {
+    "heads": [1.0, 16.0],
+    "lk": [9.0, 256.0],
+    "lq": [4.0, 256.0]
+   },
+   "values": {
+    "mask_kind": ["random"]
+   }
+  },
+  "attn_v_hd": {
+   "op": "attn_v_hd",
+   "format": "fp32",
+   "terms": [[["attn_v_hd_cycles", "raw"]]],
+   "coefficients": [1.0],
+   "max_rel_error": 0.0,
+   "loo_max_rel_error": 0.0,
+   "fitted_points": 74,
+   "range": {
+    "all_heads": [1.0, 64.0],
+    "batch": [1.0, 4.0],
+    "head_dim": [16.0, 128.0],
+    "heads": [1.0, 16.0],
+    "kv_heads": [1.0, 16.0],
+    "kv_tiles": [0.0, 0.0],
+    "lk": [9.0, 256.0],
+    "lq": [4.0, 256.0]
+   },
+   "values": {}
+  },
+  "channel_scale_rows": {
+   "op": "channel_scale_rows",
+   "format": "fp32",
+   "terms": [[["channel_scale_rows_cycles", "raw"]]],
+   "coefficients": [0.9999999999999998],
+   "max_rel_error": 2.220446049250313e-16,
+   "loo_max_rel_error": 2.220446049250313e-16,
+   "fitted_points": 40,
+   "range": {
+    "features": [16.0, 1152.0],
+    "gate": [0.0, 1.0],
+    "rows": [1.0, 12544.0]
+   },
+   "values": {}
+  },
+  "cm_tm_convert": {
+   "op": "cm_tm_convert",
+   "format": "fp32",
+   "terms": [[["cm_tm_convert_cycles", "raw"]]],
+   "coefficients": [1.0000000000000002],
+   "max_rel_error": 2.220446049250313e-16,
+   "loo_max_rel_error": 5.320756835645056e-16,
+   "fitted_points": 101,
+   "range": {
+    "channels": [4.0, 640.0],
+    "h": [1.0, 64.0],
+    "pad": [0.0, 2.0],
+    "plane": [15.0, 17544.0],
+    "stride": [1.0, 1.0],
+    "swap_words": [24.0, 19712.0],
+    "to_cm": [0.0, 1.0],
+    "w": [4.0, 256.0]
+   },
+   "values": {
+    "to_cm": [false, true]
+   }
+  },
+  "cm_tm_convert_bf": {
+   "op": "cm_tm_convert",
+   "format": "fp32",
+   "terms": [[["cm_tm_convert_bf_cycles", "raw"]]],
+   "coefficients": [0.9999999999999996],
+   "max_rel_error": 4.440892098500626e-16,
+   "loo_max_rel_error": 4.440892098500626e-16,
+   "fitted_points": 75,
+   "range": {
+    "channels": [16.0, 640.0],
+    "h": [1.0, 64.0],
+    "pad": [0.0, 2.0],
+    "plane": [15.0, 5160.0],
+    "stride": [1.0, 1.0],
+    "swap_words": [64.0, 19712.0],
+    "to_cm": [0.0, 1.0],
+    "w": [4.0, 256.0]
+   },
+   "values": {
+    "to_cm": [false, true]
+   }
+  },
+  "concat_16x16x128x128": {
+   "op": "concat",
+   "reason": "the compiler's queries of this op name no parameters this kernel accepts"
+  },
+  "concat_32x32x96x96": {
+   "op": "concat",
+   "reason": "the compiler's queries of this op name no parameters this kernel accepts"
+  },
+  "concat_8x8x160x160": {
+   "op": "concat",
+   "reason": "the compiler's queries of this op name no parameters this kernel accepts"
+  },
+  "concat_groups": {
+   "op": "concat_groups",
+   "format": "fp32",
+   "terms": [[["concat_groups_cycles", "raw"]]],
+   "coefficients": [0.9999999999999998],
+   "max_rel_error": 2.220446049250313e-16,
+   "loo_max_rel_error": 2.220446049250313e-16,
+   "fitted_points": 40,
+   "range": {
+    "groups": [1.0, 256.0],
+    "rows_a": [1.0, 16.0],
+    "rows_b": [1.0, 16.0]
+   },
+   "values": {}
+  },
+  "concat_rows": {
+   "op": "concat",
+   "format": "fp32",
+   "terms": [[], [["c_a", "raw"]], [["c_b", "raw"]]],
+   "coefficients": [13.0, 3.0, 2.9999999999999996],
+   "max_rel_error": 2.220446049250313e-16,
+   "loo_max_rel_error": 1.2946543797479406e-15,
+   "fitted_points": 25,
+   "range": {
+    "c_a": [1.0, 4096.0],
+    "c_b": [1.0, 4096.0],
+    "h": [1.0, 1.0],
+    "w": [1.0, 1.0]
+   },
+   "values": {},
+   "sweep": {
+    "variables": ["c_a", "c_b"],
+    "points": [
+     {"params": {"h": 1, "w": 1, "c_a": 1, "c_b": 1}, "kernel": {"h": 1, "w": 1, "c_a": 1, "c_b": 1, "one": 1.0}, "cycles": 19},
+     {"params": {"h": 1, "w": 1, "c_a": 1, "c_b": 8}, "kernel": {"h": 1, "w": 1, "c_a": 1, "c_b": 8, "one": 1.0}, "cycles": 40},
+     {"params": {"h": 1, "w": 1, "c_a": 1, "c_b": 64}, "kernel": {"h": 1, "w": 1, "c_a": 1, "c_b": 64, "one": 1.0}, "cycles": 208},
+     {"params": {"h": 1, "w": 1, "c_a": 1, "c_b": 400}, "kernel": {"h": 1, "w": 1, "c_a": 1, "c_b": 400, "one": 1.0}, "cycles": 1216},
+     {"params": {"h": 1, "w": 1, "c_a": 1, "c_b": 4096}, "kernel": {"h": 1, "w": 1, "c_a": 1, "c_b": 4096, "one": 1.0}, "cycles": 12304},
+     {"params": {"h": 1, "w": 1, "c_a": 8, "c_b": 1}, "kernel": {"h": 1, "w": 1, "c_a": 8, "c_b": 1, "one": 1.0}, "cycles": 40},
+     {"params": {"h": 1, "w": 1, "c_a": 8, "c_b": 8}, "kernel": {"h": 1, "w": 1, "c_a": 8, "c_b": 8, "one": 1.0}, "cycles": 61},
+     {"params": {"h": 1, "w": 1, "c_a": 8, "c_b": 64}, "kernel": {"h": 1, "w": 1, "c_a": 8, "c_b": 64, "one": 1.0}, "cycles": 229},
+     {"params": {"h": 1, "w": 1, "c_a": 8, "c_b": 400}, "kernel": {"h": 1, "w": 1, "c_a": 8, "c_b": 400, "one": 1.0}, "cycles": 1237},
+     {"params": {"h": 1, "w": 1, "c_a": 8, "c_b": 4096}, "kernel": {"h": 1, "w": 1, "c_a": 8, "c_b": 4096, "one": 1.0}, "cycles": 12325},
+     {"params": {"h": 1, "w": 1, "c_a": 64, "c_b": 1}, "kernel": {"h": 1, "w": 1, "c_a": 64, "c_b": 1, "one": 1.0}, "cycles": 208},
+     {"params": {"h": 1, "w": 1, "c_a": 64, "c_b": 8}, "kernel": {"h": 1, "w": 1, "c_a": 64, "c_b": 8, "one": 1.0}, "cycles": 229},
+     {"params": {"h": 1, "w": 1, "c_a": 64, "c_b": 64}, "kernel": {"h": 1, "w": 1, "c_a": 64, "c_b": 64, "one": 1.0}, "cycles": 397},
+     {"params": {"h": 1, "w": 1, "c_a": 64, "c_b": 400}, "kernel": {"h": 1, "w": 1, "c_a": 64, "c_b": 400, "one": 1.0}, "cycles": 1405},
+     {"params": {"h": 1, "w": 1, "c_a": 64, "c_b": 4096}, "kernel": {"h": 1, "w": 1, "c_a": 64, "c_b": 4096, "one": 1.0}, "cycles": 12493},
+     {"params": {"h": 1, "w": 1, "c_a": 400, "c_b": 1}, "kernel": {"h": 1, "w": 1, "c_a": 400, "c_b": 1, "one": 1.0}, "cycles": 1216},
+     {"params": {"h": 1, "w": 1, "c_a": 400, "c_b": 8}, "kernel": {"h": 1, "w": 1, "c_a": 400, "c_b": 8, "one": 1.0}, "cycles": 1237},
+     {"params": {"h": 1, "w": 1, "c_a": 400, "c_b": 64}, "kernel": {"h": 1, "w": 1, "c_a": 400, "c_b": 64, "one": 1.0}, "cycles": 1405},
+     {"params": {"h": 1, "w": 1, "c_a": 400, "c_b": 400}, "kernel": {"h": 1, "w": 1, "c_a": 400, "c_b": 400, "one": 1.0}, "cycles": 2413},
+     {"params": {"h": 1, "w": 1, "c_a": 400, "c_b": 4096}, "kernel": {"h": 1, "w": 1, "c_a": 400, "c_b": 4096, "one": 1.0}, "cycles": 13501},
+     {"params": {"h": 1, "w": 1, "c_a": 4096, "c_b": 1}, "kernel": {"h": 1, "w": 1, "c_a": 4096, "c_b": 1, "one": 1.0}, "cycles": 12304},
+     {"params": {"h": 1, "w": 1, "c_a": 4096, "c_b": 8}, "kernel": {"h": 1, "w": 1, "c_a": 4096, "c_b": 8, "one": 1.0}, "cycles": 12325},
+     {"params": {"h": 1, "w": 1, "c_a": 4096, "c_b": 64}, "kernel": {"h": 1, "w": 1, "c_a": 4096, "c_b": 64, "one": 1.0}, "cycles": 12493},
+     {"params": {"h": 1, "w": 1, "c_a": 4096, "c_b": 400}, "kernel": {"h": 1, "w": 1, "c_a": 4096, "c_b": 400, "one": 1.0}, "cycles": 13501},
+     {"params": {"h": 1, "w": 1, "c_a": 4096, "c_b": 4096}, "kernel": {"h": 1, "w": 1, "c_a": 4096, "c_b": 4096, "one": 1.0}, "cycles": 24589}
+    ],
+    "skipped": 0
+   }
+  },
+  "conv1d_tm": {
+   "op": "conv1d",
+   "format": "fp32",
+   "terms": [[["conv1d_tm_cycles", "raw"]]],
+   "coefficients": [1.0],
+   "max_rel_error": 0.0,
+   "loo_max_rel_error": 6.599981961682896e-16,
+   "fitted_points": 73,
+   "range": {
+    "cin": [16.0, 4096.0],
+    "cout": [16.0, 2048.0],
+    "k": [1.0, 5.0],
+    "pad": [0.0, 2.0],
+    "stride": [1.0, 2.0],
+    "t_in": [4.0, 64.0],
+    "t_out": [2.0, 64.0]
+   },
+   "values": {}
+  },
+  "conv1d_tm_c64": {
+   "op": "conv1d",
+   "format": "fp32",
+   "terms": [[["cin", "raw"], ["t_out", "raw"], ["k", "raw"]], [["cin", "raw"], ["cout", "raw"], ["k", "raw"]], [["cin", "raw"], ["t_out", "raw"], ["stride", "raw"]], [["cout", "raw"], ["t_out", "raw"], ["stride", "raw"]], [["cin", "raw"], ["k", "raw"]], [["t_out", "raw"], ["stride", "raw"]]],
+   "coefficients": [0.42815923152657803, -0.00013471222155352763, 0.6962403403892153, 0.027331123841099352, -0.5541166292087488, 6.05016914833175],
+   "max_rel_error": 0.0558698108773934,
+   "loo_max_rel_error": 0.14041556969284708,
+   "fitted_points": 19,
+   "range": {
+    "cin": [16.0, 4096.0],
+    "cout": [16.0, 64.0],
+    "k": [3.0, 5.0],
+    "pad": [1.0, 2.0],
+    "stride": [1.0, 2.0],
+    "t_in": [4.0, 64.0],
+    "t_out": [2.0, 64.0]
+   },
+   "values": {},
+   "sweep": {
+    "variables": ["cin", "cout", "t_out", "k", "stride"],
+    "points": [
+     {"params": {"cin": 16, "cout": 16, "t_in": 64, "k": 3, "stride": 1, "pad": 1}, "kernel": {"cin": 16, "cout": 16, "t_in": 64, "k": 3, "stride": 1, "pad": 1}, "cycles": 2374},
+     {"params": {"cin": 16, "cout": 16, "t_in": 64, "k": 5, "stride": 1, "pad": 2}, "kernel": {"cin": 16, "cout": 16, "t_in": 64, "k": 5, "stride": 1, "pad": 2}, "cycles": 3428},
+     {"params": {"cin": 16, "cout": 64, "t_in": 64, "k": 5, "stride": 1, "pad": 2}, "kernel": {"cin": 16, "cout": 64, "t_in": 64, "k": 5, "stride": 1, "pad": 2}, "cycles": 3428},
+     {"params": {"cin": 64, "cout": 16, "t_in": 4, "k": 3, "stride": 2, "pad": 1}, "kernel": {"cin": 64, "cout": 16, "t_in": 4, "k": 3, "stride": 2, "pad": 1}, "cycles": 274},
+     {"params": {"cin": 64, "cout": 16, "t_in": 16, "k": 5, "stride": 2, "pad": 2}, "kernel": {"cin": 64, "cout": 16, "t_in": 16, "k": 5, "stride": 2, "pad": 2}, "cycles": 1661},
+     {"params": {"cin": 64, "cout": 64, "t_in": 16, "k": 5, "stride": 2, "pad": 2}, "kernel": {"cin": 64, "cout": 64, "t_in": 16, "k": 5, "stride": 2, "pad": 2}, "cycles": 1661},
+     {"params": {"cin": 128, "cout": 64, "t_in": 4, "k": 3, "stride": 1, "pad": 1}, "kernel": {"cin": 128, "cout": 64, "t_in": 4, "k": 3, "stride": 1, "pad": 1}, "cycles": 796},
+     {"params": {"cin": 128, "cout": 64, "t_in": 4, "k": 3, "stride": 2, "pad": 1}, "kernel": {"cin": 128, "cout": 64, "t_in": 4, "k": 3, "stride": 2, "pad": 1}, "cycles": 530},
+     {"params": {"cin": 128, "cout": 64, "t_in": 64, "k": 3, "stride": 1, "pad": 1}, "kernel": {"cin": 128, "cout": 64, "t_in": 64, "k": 3, "stride": 1, "pad": 1}, "cycles": 16486},
+     {"params": {"cin": 512, "cout": 16, "t_in": 8, "k": 3, "stride": 1, "pad": 1}, "kernel": {"cin": 512, "cout": 16, "t_in": 8, "k": 3, "stride": 1, "pad": 1}, "cycles": 7261},
+     {"params": {"cin": 512, "cout": 64, "t_in": 8, "k": 3, "stride": 1, "pad": 1}, "kernel": {"cin": 512, "cout": 64, "t_in": 8, "k": 3, "stride": 1, "pad": 1}, "cycles": 7261},
+     {"params": {"cin": 512, "cout": 64, "t_in": 16, "k": 3, "stride": 1, "pad": 1}, "kernel": {"cin": 512, "cout": 64, "t_in": 16, "k": 3, "stride": 1, "pad": 1}, "cycles": 15545},
+     {"params": {"cin": 512, "cout": 64, "t_in": 64, "k": 5, "stride": 2, "pad": 2}, "kernel": {"cin": 512, "cout": 64, "t_in": 64, "k": 5, "stride": 2, "pad": 2}, "cycles": 56365},
+     {"params": {"cin": 2048, "cout": 16, "t_in": 16, "k": 5, "stride": 2, "pad": 2}, "kernel": {"cin": 2048, "cout": 16, "t_in": 16, "k": 5, "stride": 2, "pad": 2}, "cycles": 51637},
+     {"params": {"cin": 2048, "cout": 64, "t_in": 8, "k": 5, "stride": 2, "pad": 2}, "kernel": {"cin": 2048, "cout": 64, "t_in": 8, "k": 5, "stride": 2, "pad": 2}, "cycles": 22727},
+     {"params": {"cin": 2048, "cout": 64, "t_in": 64, "k": 5, "stride": 1, "pad": 2}, "kernel": {"cin": 2048, "cout": 64, "t_in": 64, "k": 5, "stride": 1, "pad": 2}, "cycles": 388265},
+     {"params": {"cin": 4096, "cout": 16, "t_in": 16, "k": 5, "stride": 1, "pad": 2}, "kernel": {"cin": 4096, "cout": 16, "t_in": 16, "k": 5, "stride": 1, "pad": 2}, "cycles": 181697},
+     {"params": {"cin": 4096, "cout": 64, "t_in": 4, "k": 5, "stride": 2, "pad": 2}, "kernel": {"cin": 4096, "cout": 64, "t_in": 4, "k": 5, "stride": 2, "pad": 2}, "cycles": 16528},
+     {"params": {"cin": 4096, "cout": 64, "t_in": 64, "k": 3, "stride": 2, "pad": 1}, "kernel": {"cin": 4096, "cout": 64, "t_in": 64, "k": 3, "stride": 2, "pad": 1}, "cycles": 326232}
+    ],
+    "skipped": 0
+   }
+  },
+  "conv1x1": {
+   "op": "conv2d",
+   "format": "fp32",
+   "terms": [[["cin", "raw"], ["cout", "raw"], ["out_pixels", "tile"]], [["cin", "tile"], ["cout", "raw"]], [["cin", "raw"], ["cout", "raw"]], [["cin", "tile"], ["cout", "raw"], ["out_pixels", "tile"]], [["cout", "raw"], ["out_pixels", "raw"]], [["cin", "raw"], ["cout", "raw"], ["out_pixels", "raw"]]],
+   "coefficients": [4.222056133552802, 108.25041572921796, 15.473857965532753, 38.77746998974054, -0.15994726493147304, -0.012710635300237527],
+   "max_rel_error": 0.36282993078333836,
+   "loo_max_rel_error": 1.2869944234731678,
+   "fitted_points": 20,
+   "range": {
+    "act": [0.0, 0.0],
+    "cin": [3.0, 256.0],
+    "cout": [16.0, 640.0],
+    "h_in": [7.0, 128.0],
+    "kh": [1.0, 1.0],
+    "kw": [1.0, 1.0],
+    "out_pixels": [49.0, 16384.0],
+    "ph": [0.0, 0.0],
+    "pw": [0.0, 0.0],
+    "residual": [0.0, 0.0],
+    "sh": [1.0, 1.0],
+    "sw": [1.0, 1.0],
+    "taps": [1.0, 1.0],
+    "w_in": [7.0, 128.0],
+    "x_p64": [0.0, 0.0],
+    "y_p64": [0.0, 0.0]
+   },
+   "values": {
+    "residual": [false]
+   },
+   "sweep": {
+    "variables": ["cin", "cout", "out_pixels", "taps", "sh", "residual", "act", "x_p64", "y_p64"],
+    "points": [
+     {"params": {"cin": 3, "cout": 16, "h_in": 7, "kh": 1, "sh": 1, "residual": false, "act": 0, "ph": 0, "pw": 0, "kw": 1, "w_in": 7, "sw": 1, "x_p64": 0, "y_p64": 0}, "kernel": {"cin": 3, "h_in": 7, "w_in": 7, "cout": 16, "kh": 1, "kw": 1, "sh": 1, "sw": 1, "ph": 0, "pw": 0, "act": 0, "residual": false, "x_p64": 0, "y_p64": 0}, "cycles": 2307},
+     {"params": {"cin": 3, "cout": 16, "h_in": 8, "kh": 1, "sh": 1, "residual": false, "act": 0, "ph": 0, "pw": 0, "kw": 1, "w_in": 8, "sw": 1, "x_p64": 0, "y_p64": 0}, "kernel": {"cin": 3, "h_in": 8, "w_in": 8, "cout": 16, "kh": 1, "kw": 1, "sh": 1, "sw": 1, "ph": 0, "pw": 0, "act": 0, "residual": false, "x_p64": 0, "y_p64": 0}, "cycles": 2627},
+     {"params": {"cin": 3, "cout": 16, "h_in": 14, "kh": 1, "sh": 1, "residual": false, "act": 0, "ph": 0, "pw": 0, "kw": 1, "w_in": 14, "sw": 1, "x_p64": 0, "y_p64": 0}, "kernel": {"cin": 3, "h_in": 14, "w_in": 14, "cout": 16, "kh": 1, "kw": 1, "sh": 1, "sw": 1, "ph": 0, "pw": 0, "act": 0, "residual": false, "x_p64": 0, "y_p64": 0}, "cycles": 4547},
+     {"params": {"cin": 3, "cout": 16, "h_in": 16, "kh": 1, "sh": 1, "residual": false, "act": 0, "ph": 0, "pw": 0, "kw": 1, "w_in": 16, "sw": 1, "x_p64": 0, "y_p64": 0}, "kernel": {"cin": 3, "h_in": 16, "w_in": 16, "cout": 16, "kh": 1, "kw": 1, "sh": 1, "sw": 1, "ph": 0, "pw": 0, "act": 0, "residual": false, "x_p64": 0, "y_p64": 0}, "cycles": 5187},
+     {"params": {"cin": 3, "cout": 16, "h_in": 28, "kh": 1, "sh": 1, "residual": false, "act": 0, "ph": 0, "pw": 0, "kw": 1, "w_in": 28, "sw": 1, "x_p64": 0, "y_p64": 0}, "kernel": {"cin": 3, "h_in": 28, "w_in": 28, "cout": 16, "kh": 1, "kw": 1, "sh": 1, "sw": 1, "ph": 0, "pw": 0, "act": 0, "residual": false, "x_p64": 0, "y_p64": 0}, "cycles": 9027},
+     {"params": {"cin": 3, "cout": 16, "h_in": 56, "kh": 1, "sh": 1, "residual": false, "act": 0, "ph": 0, "pw": 0, "kw": 1, "w_in": 56, "sw": 1, "x_p64": 0, "y_p64": 0}, "kernel": {"cin": 3, "h_in": 56, "w_in": 56, "cout": 16, "kh": 1, "kw": 1, "sh": 1, "sw": 1, "ph": 0, "pw": 0, "act": 0, "residual": false, "x_p64": 0, "y_p64": 0}, "cycles": 17987},
+     {"params": {"cin": 3, "cout": 16, "h_in": 128, "kh": 1, "sh": 1, "residual": false, "act": 0, "ph": 0, "pw": 0, "kw": 1, "w_in": 128, "sw": 1, "x_p64": 0, "y_p64": 0}, "kernel": {"cin": 3, "h_in": 128, "w_in": 128, "cout": 16, "kh": 1, "kw": 1, "sh": 1, "sw": 1, "ph": 0, "pw": 0, "act": 0, "residual": false, "x_p64": 0, "y_p64": 0}, "cycles": 41027},
+     {"params": {"cin": 3, "cout": 64, "h_in": 128, "kh": 1, "sh": 1, "residual": false, "act": 0, "ph": 0, "pw": 0, "kw": 1, "w_in": 128, "sw": 1, "x_p64": 0, "y_p64": 0}, "kernel": {"cin": 3, "h_in": 128, "w_in": 128, "cout": 64, "kh": 1, "kw": 1, "sh": 1, "sw": 1, "ph": 0, "pw": 0, "act": 0, "residual": false, "x_p64": 0, "y_p64": 0}, "cycles": 164099},
+     {"params": {"cin": 3, "cout": 128, "h_in": 128, "kh": 1, "sh": 1, "residual": false, "act": 0, "ph": 0, "pw": 0, "kw": 1, "w_in": 128, "sw": 1, "x_p64": 0, "y_p64": 0}, "kernel": {"cin": 3, "h_in": 128, "w_in": 128, "cout": 128, "kh": 1, "kw": 1, "sh": 1, "sw": 1, "ph": 0, "pw": 0, "act": 0, "residual": false, "x_p64": 0, "y_p64": 0}, "cycles": 328195},
+     {"params": {"cin": 3, "cout": 256, "h_in": 128, "kh": 1, "sh": 1, "residual": false, "act": 0, "ph": 0, "pw": 0, "kw": 1, "w_in": 128, "sw": 1, "x_p64": 0, "y_p64": 0}, "kernel": {"cin": 3, "h_in": 128, "w_in": 128, "cout": 256, "kh": 1, "kw": 1, "sh": 1, "sw": 1, "ph": 0, "pw": 0, "act": 0, "residual": false, "x_p64": 0, "y_p64": 0}, "cycles": 656387},
+     {"params": {"cin": 3, "cout": 640, "h_in": 28, "kh": 1, "sh": 1, "residual": false, "act": 0, "ph": 0, "pw": 0, "kw": 1, "w_in": 28, "sw": 1, "x_p64": 0, "y_p64": 0}, "kernel": {"cin": 3, "h_in": 28, "w_in": 28, "cout": 640, "kh": 1, "kw": 1, "sh": 1, "sw": 1, "ph": 0, "pw": 0, "act": 0, "residual": false, "x_p64": 0, "y_p64": 0}, "cycles": 360963},
+     {"params": {"cin": 3, "cout": 640, "h_in": 128, "kh": 1, "sh": 1, "residual": false, "act": 0, "ph": 0, "pw": 0, "kw": 1, "w_in": 128, "sw": 1, "x_p64": 0, "y_p64": 0}, "kernel": {"cin": 3, "h_in": 128, "w_in": 128, "cout": 640, "kh": 1, "kw": 1, "sh": 1, "sw": 1, "ph": 0, "pw": 0, "act": 0, "residual": false, "x_p64": 0, "y_p64": 0}, "cycles": 1640963},
+     {"params": {"cin": 16, "cout": 16, "h_in": 128, "kh": 1, "sh": 1, "residual": false, "act": 0, "ph": 0, "pw": 0, "kw": 1, "w_in": 128, "sw": 1, "x_p64": 0, "y_p64": 0}, "kernel": {"cin": 16, "h_in": 128, "w_in": 128, "cout": 16, "kh": 1, "kw": 1, "sh": 1, "sw": 1, "ph": 0, "pw": 0, "act": 0, "residual": false, "x_p64": 0, "y_p64": 0}, "cycles": 94275},
+     {"params": {"cin": 16, "cout": 64, "h_in": 16, "kh": 1, "sh": 1, "residual": false, "act": 0, "ph": 0, "pw": 0, "kw": 1, "w_in": 16, "sw": 1, "x_p64": 0, "y_p64": 0}, "kernel": {"cin": 16, "h_in": 16, "w_in": 16, "cout": 64, "kh": 1, "kw": 1, "sh": 1, "sw": 1, "ph": 0, "pw": 0, "act": 0, "residual": false, "x_p64": 0, "y_p64": 0}, "cycles": 47363},
+     {"params": {"cin": 64, "cout": 16, "h_in": 128, "kh": 1, "sh": 1, "residual": false, "act": 0, "ph": 0, "pw": 0, "kw": 1, "w_in": 128, "sw": 1, "x_p64": 0, "y_p64": 0}, "kernel": {"cin": 64, "h_in": 128, "w_in": 128, "cout": 16, "kh": 1, "kw": 1, "sh": 1, "sw": 1, "ph": 0, "pw": 0, "act": 0, "residual": false, "x_p64": 0, "y_p64": 0}, "cycles": 290883},
+     {"params": {"cin": 128, "cout": 16, "h_in": 16, "kh": 1, "sh": 1, "residual": false, "act": 0, "ph": 0, "pw": 0, "kw": 1, "w_in": 16, "sw": 1, "x_p64": 0, "y_p64": 0}, "kernel": {"cin": 128, "h_in": 16, "w_in": 16, "cout": 16, "kh": 1, "kw": 1, "sh": 1, "sw": 1, "ph": 0, "pw": 0, "act": 0, "residual": false, "x_p64": 0, "y_p64": 0}, "cycles": 69443},
+     {"params": {"cin": 128, "cout": 16, "h_in": 128, "kh": 1, "sh": 1, "residual": false, "act": 0, "ph": 0, "pw": 0, "kw": 1, "w_in": 128, "sw": 1, "x_p64": 0, "y_p64": 0}, "kernel": {"cin": 128, "h_in": 128, "w_in": 128, "cout": 16, "kh": 1, "kw": 1, "sh": 1, "sw": 1, "ph": 0, "pw": 0, "act": 0, "residual": false, "x_p64": 0, "y_p64": 0}, "cycles": 555075},
+     {"params": {"cin": 128, "cout": 64, "h_in": 7, "kh": 1, "sh": 1, "residual": false, "act": 0, "ph": 0, "pw": 0, "kw": 1, "w_in": 7, "sw": 1, "x_p64": 0, "y_p64": 0}, "kernel": {"cin": 128, "h_in": 7, "w_in": 7, "cout": 64, "kh": 1, "kw": 1, "sh": 1, "sw": 1, "ph": 0, "pw": 0, "act": 0, "residual": false, "x_p64": 0, "y_p64": 0}, "cycles": 121667},
+     {"params": {"cin": 128, "cout": 640, "h_in": 14, "kh": 1, "sh": 1, "residual": false, "act": 0, "ph": 0, "pw": 0, "kw": 1, "w_in": 14, "sw": 1, "x_p64": 0, "y_p64": 0}, "kernel": {"cin": 128, "h_in": 14, "w_in": 14, "cout": 640, "kh": 1, "kw": 1, "sh": 1, "sw": 1, "ph": 0, "pw": 0, "act": 0, "residual": false, "x_p64": 0, "y_p64": 0}, "cycles": 2430723},
+     {"params": {"cin": 256, "cout": 128, "h_in": 28, "kh": 1, "sh": 1, "residual": false, "act": 0, "ph": 0, "pw": 0, "kw": 1, "w_in": 28, "sw": 1, "x_p64": 0, "y_p64": 0}, "kernel": {"cin": 256, "h_in": 28, "w_in": 28, "cout": 128, "kh": 1, "kw": 1, "sh": 1, "sw": 1, "ph": 0, "pw": 0, "act": 0, "residual": false, "x_p64": 0, "y_p64": 0}, "cycles": 1914371}
+    ],
+    "skipped": 0
+   }
+  },
+  "conv1x1_tm_c64": {
+   "op": "conv2d",
+   "format": "fp32",
+   "terms": [[["conv1x1_tm_c64_cycles", "raw"]]],
+   "coefficients": [0.9999999999999998],
+   "max_rel_error": 2.220446049250313e-16,
+   "loo_max_rel_error": 2.8726933094533423e-16,
+   "fitted_points": 8,
+   "range": {
+    "act": [0.0, 2.0],
+    "cin": [128.0, 512.0],
+    "cout": [16.0, 64.0],
+    "h_in": [7.0, 128.0],
+    "kh": [1.0, 1.0],
+    "kw": [1.0, 1.0],
+    "out_pixels": [49.0, 16384.0],
+    "ph": [0.0, 0.0],
+    "pw": [0.0, 0.0],
+    "residual": [0.0, 0.0],
+    "sh": [1.0, 2.0],
+    "sw": [1.0, 2.0],
+    "taps": [1.0, 1.0],
+    "w_in": [7.0, 128.0],
+    "x_p64": [0.0, 0.0],
+    "y_p64": [1.0, 1.0]
+   },
+   "values": {
+    "residual": [false]
+   }
+  },
+  "conv2d_cm_cps": {
+   "op": "conv2d_cm_cps",
+   "format": "fp32",
+   "terms": [[["conv2d_cm_cps_cycles", "raw"]]],
+   "coefficients": [1.0],
+   "max_rel_error": 0.0,
+   "loo_max_rel_error": 0.0,
+   "fitted_points": 52,
+   "range": {
+    "act": [0.0, 1.0],
+    "cin": [1.0, 256.0],
+    "cout": [1.0, 256.0],
+    "h": [2.0, 56.0],
+    "pad": [1.0, 1.0],
+    "plane": [20.0, 7366.0],
+    "w": [4.0, 126.0]
+   },
+   "values": {}
+  },
+  "conv2d_cm_s1": {
+   "op": "conv2d_cm_s1",
+   "format": "fp32",
+   "terms": [[["conv2d_cm_s1_cycles", "raw"]]],
+   "coefficients": [1.0],
+   "max_rel_error": 0.0,
+   "loo_max_rel_error": 0.0,
+   "fitted_points": 48,
+   "range": {
+    "act": [0.0, 1.0],
+    "cin": [1.0, 320.0],
+    "cout": [1.0, 160.0],
+    "h": [2.0, 32.0],
+    "pad": [1.0, 1.0],
+    "plane": [20.0, 4318.0],
+    "w": [4.0, 126.0]
+   },
+   "values": {}
+  },
+  "conv2d_cm_s2": {
+   "op": "conv2d_cm_s2",
+   "format": "fp32",
+   "terms": [[["conv2d_cm_s2_cycles", "raw"]]],
+   "coefficients": [1.0],
+   "max_rel_error": 0.0,
+   "loo_max_rel_error": 0.0,
+   "fitted_points": 49,
+   "range": {
+    "act": [0.0, 1.0],
+    "cin": [1.0, 64.0],
+    "cout": [1.0, 64.0],
+    "ho": [2.0, 128.0],
+    "plane": [20.0, 16770.0],
+    "wo": [4.0, 128.0]
+   },
+   "values": {}
+  },
+  "conv2d_tm": {
+   "op": "conv2d",
+   "format": "fp32",
+   "terms": [[["conv2d_tm_cycles", "raw"]]],
+   "coefficients": [0.9999999999999998],
+   "max_rel_error": 2.220446049250313e-16,
+   "loo_max_rel_error": 2.957653746679678e-16,
+   "fitted_points": 163,
+   "range": {
+    "act": [0.0, 2.0],
+    "cin": [3.0, 512.0],
+    "cout": [16.0, 640.0],
+    "h_in": [7.0, 128.0],
+    "kh": [1.0, 7.0],
+    "kw": [1.0, 7.0],
+    "out_pixels": [16.0, 16384.0],
+    "ph": [0.0, 3.0],
+    "pw": [0.0, 3.0],
+    "residual": [0.0, 1.0],
+    "sh": [1.0, 2.0],
+    "sw": [1.0, 2.0],
+    "taps": [1.0, 49.0],
+    "w_in": [7.0, 128.0],
+    "x_p64": [0.0, 0.0],
+    "y_p64": [0.0, 0.0]
+   },
+   "values": {
+    "residual": [false, true]
+   }
+  },
+  "conv2d_tm_agg": {
+   "op": "conv2d",
+   "format": "fp32",
+   "terms": [[["conv2d_tm_agg_cycles", "raw"]]],
+   "coefficients": [1.0000000000000004],
+   "max_rel_error": 4.440892098500626e-16,
+   "loo_max_rel_error": 9.839605269660546e-16,
+   "fitted_points": 114,
+   "range": {
+    "act": [0.0, 2.0],
+    "cin": [3.0, 512.0],
+    "cout": [16.0, 128.0],
+    "h_in": [7.0, 128.0],
+    "kh": [3.0, 7.0],
+    "kw": [3.0, 7.0],
+    "out_pixels": [16.0, 16384.0],
+    "ph": [1.0, 3.0],
+    "pw": [1.0, 3.0],
+    "residual": [0.0, 1.0],
+    "sh": [1.0, 2.0],
+    "sw": [1.0, 2.0],
+    "taps": [9.0, 49.0],
+    "w_in": [7.0, 128.0],
+    "x_p64": [0.0, 0.0],
+    "y_p64": [0.0, 1.0]
+   },
+   "values": {
+    "residual": [false, true]
+   }
+  },
+  "conv2d_tm_c64": {
+   "op": "conv2d",
+   "format": "fp32",
+   "terms": [[["conv2d_tm_c64_cycles", "raw"]]],
+   "coefficients": [0.9999999999999998],
+   "max_rel_error": 2.220446049250313e-16,
+   "loo_max_rel_error": 6.403764842618752e-16,
+   "fitted_points": 81,
+   "range": {
+    "act": [0.0, 2.0],
+    "cin": [3.0, 64.0],
+    "cout": [16.0, 128.0],
+    "h_in": [7.0, 128.0],
+    "kh": [1.0, 7.0],
+    "kw": [1.0, 7.0],
+    "out_pixels": [16.0, 16384.0],
+    "ph": [0.0, 3.0],
+    "pw": [0.0, 3.0],
+    "residual": [0.0, 1.0],
+    "sh": [1.0, 2.0],
+    "sw": [1.0, 2.0],
+    "taps": [1.0, 49.0],
+    "w_in": [7.0, 128.0],
+    "x_p64": [1.0, 1.0],
+    "y_p64": [0.0, 1.0]
+   },
+   "values": {
+    "residual": [false, true]
+   }
+  },
+  "conv2d_tm_c64b": {
+   "op": "conv2d",
+   "format": "fp32",
+   "terms": [[["conv2d_tm_c64b_cycles", "raw"]]],
+   "coefficients": [1.0000000000000004],
+   "max_rel_error": 4.440892098500626e-16,
+   "loo_max_rel_error": 4.440892098500626e-16,
+   "fitted_points": 3,
+   "range": {
+    "act": [0.0, 2.0],
+    "cin": [3.0, 64.0],
+    "cout": [16.0, 64.0],
+    "h_in": [14.0, 128.0],
+    "kh": [3.0, 3.0],
+    "kw": [3.0, 3.0],
+    "out_pixels": [196.0, 16384.0],
+    "ph": [1.0, 1.0],
+    "pw": [1.0, 1.0],
+    "residual": [0.0, 1.0],
+    "sh": [1.0, 1.0],
+    "sw": [1.0, 1.0],
+    "taps": [9.0, 9.0],
+    "w_in": [14.0, 128.0],
+    "x_p64": [1.0, 1.0],
+    "y_p64": [1.0, 1.0]
+   },
+   "values": {
+    "residual": [false, true]
+   }
+  },
+  "conv3x3_relu": {
+   "op": "conv2d",
+   "format": "fp32",
+   "terms": [[]],
+   "coefficients": [595977.0],
+   "max_rel_error": 1.1102230246251565e-16,
+   "loo_max_rel_error": null,
+   "fitted_points": 1,
+   "range": {
+    "act": [1.0, 1.0],
+    "cin": [16.0, 16.0],
+    "cout": [256.0, 256.0],
+    "h_in": [14.0, 14.0],
+    "kh": [3.0, 3.0],
+    "kw": [3.0, 3.0],
+    "out_pixels": [196.0, 196.0],
+    "ph": [1.0, 1.0],
+    "pw": [1.0, 1.0],
+    "residual": [0.0, 0.0],
+    "sh": [1.0, 1.0],
+    "sw": [1.0, 1.0],
+    "taps": [9.0, 9.0],
+    "w_in": [14.0, 14.0],
+    "x_p64": [0.0, 0.0],
+    "y_p64": [0.0, 0.0]
+   },
+   "values": {
+    "residual": [false]
+   },
+   "sweep": {
+    "variables": ["cin", "cout", "out_pixels", "taps", "sh", "residual", "act", "x_p64", "y_p64"],
+    "points": [
+     {"params": {"cin": 16, "cout": 256, "h_in": 14, "kh": 3, "sh": 1, "residual": false, "act": 1, "ph": 1, "pw": 1, "kw": 3, "w_in": 14, "sw": 1, "x_p64": 0, "y_p64": 0}, "kernel": {"cin": 16, "h_in": 14, "w_in": 14, "cout": 256, "kh": 3, "kw": 3, "sh": 1, "sw": 1, "ph": 1, "pw": 1, "act": 1, "residual": false, "x_p64": 0, "y_p64": 0}, "cycles": 595977}
+    ],
+    "skipped": 0
+   }
+  },
+  "conv3x3_relu_cin1": {
+   "op": "conv2d",
+   "reason": "the compiler's queries of this op name no parameters this kernel accepts"
+  },
+  "conv_first_layer": {
+   "op": "conv2d",
+   "reason": "the compiler's queries of this op name no parameters this kernel accepts"
+  },
+  "conv_transpose1d_tm": {
+   "op": "conv_transpose1d",
+   "format": "fp32",
+   "terms": [[["conv_transpose1d_tm_cycles", "raw"]]],
+   "coefficients": [0.9999999999999998],
+   "max_rel_error": 2.220446049250313e-16,
+   "loo_max_rel_error": 4.40653329549165e-16,
+   "fitted_points": 27,
+   "range": {
+    "cin": [16.0, 1024.0],
+    "cout": [16.0, 1024.0],
+    "k": [4.0, 4.0],
+    "pad": [1.0, 1.0],
+    "stride": [2.0, 2.0],
+    "t_in": [4.0, 32.0],
+    "t_out_transposed": [8.0, 64.0]
+   },
+   "values": {}
+  },
+  "conv_transpose2d_tm": {
+   "op": "conv_transpose2d",
+   "format": "fp32",
+   "terms": [[["conv_transpose2d_tm_cycles", "raw"]]],
+   "coefficients": [1.0000000000000004],
+   "max_rel_error": 4.440892098500626e-16,
+   "loo_max_rel_error": 4.440892098500626e-16,
+   "fitted_points": 71,
+   "range": {
+    "act": [0.0, 1.0],
+    "cin": [16.0, 512.0],
+    "cout": [1.0, 256.0],
+    "h_in": [4.0, 32.0],
+    "k": [2.0, 4.0],
+    "pixels_in": [16.0, 1024.0],
+    "w_in": [4.0, 32.0]
+   },
+   "values": {}
+  },
+  "conv_universal": {
+   "op": "conv2d",
+   "format": "fp32",
+   "terms": [[["cout", "raw"]]],
+   "coefficients": [4973.690580120596],
+   "max_rel_error": 0.033155352068698796,
+   "loo_max_rel_error": null,
+   "fitted_points": 2,
+   "range": {
+    "act": [0.0, 0.0],
+    "cin": [3.0, 256.0],
+    "cout": [16.0, 128.0],
+    "h_in": [8.0, 128.0],
+    "kh": [3.0, 3.0],
+    "kw": [3.0, 3.0],
+    "out_pixels": [64.0, 16384.0],
+    "ph": [1.0, 1.0],
+    "pw": [1.0, 1.0],
+    "residual": [0.0, 0.0],
+    "sh": [1.0, 1.0],
+    "sw": [1.0, 1.0],
+    "taps": [9.0, 9.0],
+    "w_in": [8.0, 128.0],
+    "x_p64": [0.0, 0.0],
+    "y_p64": [0.0, 0.0]
+   },
+   "values": {
+    "has_bias": [false],
+    "residual": [false]
+   },
+   "sweep": {
+    "variables": ["cin", "cout", "out_pixels", "taps", "sh", "residual", "act", "x_p64", "y_p64"],
+    "points": [
+     {"params": {"cin": 3, "cout": 16, "h_in": 128, "kh": 3, "sh": 1, "residual": false, "act": 0, "ph": 1, "pw": 1, "kw": 3, "w_in": 128, "sw": 1, "x_p64": 0, "y_p64": 0}, "kernel": {"cin": 3, "cout": 16, "h_in": 128, "kh": 3, "kw": 3, "ph": 1, "pw": 1, "sh": 1, "sw": 1, "act": 0, "w_in": 128, "has_bias": false, "residual": false, "x_p64": 0, "y_p64": 0}, "cycles": 82308},
+     {"params": {"cin": 256, "cout": 128, "h_in": 8, "kh": 3, "sh": 1, "residual": false, "act": 0, "ph": 1, "pw": 1, "kw": 3, "w_in": 8, "sw": 1, "x_p64": 0, "y_p64": 0}, "kernel": {"cin": 256, "cout": 128, "h_in": 8, "kh": 3, "kw": 3, "ph": 1, "pw": 1, "sh": 1, "sw": 1, "act": 0, "w_in": 8, "has_bias": false, "residual": false, "x_p64": 0, "y_p64": 0}, "cycles": 616202}
+    ],
+    "skipped": 0
+   }
+  },
+  "conv_universal_bias": {
+   "op": "conv2d",
+   "format": "fp32",
+   "terms": [[["cout", "raw"]]],
+   "coefficients": [4973.690580120596],
+   "max_rel_error": 0.033155352068698796,
+   "loo_max_rel_error": null,
+   "fitted_points": 2,
+   "range": {
+    "act": [0.0, 0.0],
+    "cin": [3.0, 256.0],
+    "cout": [16.0, 128.0],
+    "h_in": [8.0, 128.0],
+    "kh": [3.0, 3.0],
+    "kw": [3.0, 3.0],
+    "out_pixels": [64.0, 16384.0],
+    "ph": [1.0, 1.0],
+    "pw": [1.0, 1.0],
+    "residual": [0.0, 0.0],
+    "sh": [1.0, 1.0],
+    "sw": [1.0, 1.0],
+    "taps": [9.0, 9.0],
+    "w_in": [8.0, 128.0],
+    "x_p64": [0.0, 0.0],
+    "y_p64": [0.0, 0.0]
+   },
+   "values": {
+    "has_bias": [true],
+    "residual": [false]
+   },
+   "sweep": {
+    "variables": ["cin", "cout", "out_pixels", "taps", "sh", "residual", "act", "x_p64", "y_p64"],
+    "points": [
+     {"params": {"cin": 3, "cout": 16, "h_in": 128, "kh": 3, "sh": 1, "residual": false, "act": 0, "ph": 1, "pw": 1, "kw": 3, "w_in": 128, "sw": 1, "x_p64": 0, "y_p64": 0}, "kernel": {"cin": 3, "cout": 16, "h_in": 128, "kh": 3, "kw": 3, "ph": 1, "pw": 1, "sh": 1, "sw": 1, "act": 0, "w_in": 128, "has_bias": true, "residual": false, "x_p64": 0, "y_p64": 0}, "cycles": 82308},
+     {"params": {"cin": 256, "cout": 128, "h_in": 8, "kh": 3, "sh": 1, "residual": false, "act": 0, "ph": 1, "pw": 1, "kw": 3, "w_in": 8, "sw": 1, "x_p64": 0, "y_p64": 0}, "kernel": {"cin": 256, "cout": 128, "h_in": 8, "kh": 3, "kw": 3, "ph": 1, "pw": 1, "sh": 1, "sw": 1, "act": 0, "w_in": 8, "has_bias": true, "residual": false, "x_p64": 0, "y_p64": 0}, "cycles": 616202}
+    ],
+    "skipped": 0
+   }
+  },
+  "conv_universal_bn_activation": {
+   "op": "conv2d",
+   "reason": "the compiler's queries of this op name no parameters this kernel accepts"
+  },
+  "conv_universal_wide384": {
+   "op": "conv2d",
+   "reason": "the compiler's queries of this op name no parameters this kernel accepts"
+  },
+  "depthwise_conv_stride2_128": {
+   "op": "dwconv2d",
+   "format": "fp32",
+   "terms": [[["channels", "raw"]]],
+   "coefficients": [1533.001284194219],
+   "max_rel_error": 0.006319050919320057,
+   "loo_max_rel_error": null,
+   "fitted_points": 2,
+   "range": {
+    "act": [0.0, 0.0],
+    "channels": [16.0, 32.0],
+    "h_in": [128.0, 128.0],
+    "kh": [3.0, 3.0],
+    "kw": [3.0, 3.0],
+    "out_pixels": [4096.0, 4096.0],
+    "ph": [1.0, 1.0],
+    "pw": [1.0, 1.0],
+    "sh": [2.0, 2.0],
+    "sw": [2.0, 2.0],
+    "taps": [9.0, 9.0],
+    "w_in": [128.0, 128.0],
+    "x_p64": [0.0, 0.0],
+    "y_p64": [0.0, 0.0]
+   },
+   "values": {
+    "has_bias": [false]
+   },
+   "sweep": {
+    "variables": ["channels", "out_pixels", "taps", "sh", "act", "x_p64", "y_p64"],
+    "points": [
+     {"params": {"channels": 16, "h_in": 128, "kh": 3, "sh": 2, "act": 0, "ph": 1, "pw": 1, "kw": 3, "w_in": 128, "sw": 2, "x_p64": 0, "y_p64": 0}, "kernel": {"channels": 16, "h_in": 128, "w_in": 128, "kh": 3, "kw": 3, "sh": 2, "sw": 2, "ph": 1, "pw": 1, "act": 0, "has_bias": false, "x_p64": 0, "y_p64": 0}, "cycles": 24684},
+     {"params": {"channels": 32, "h_in": 128, "kh": 3, "sh": 2, "act": 0, "ph": 1, "pw": 1, "kw": 3, "w_in": 128, "sw": 2, "x_p64": 0, "y_p64": 0}, "kernel": {"channels": 32, "h_in": 128, "w_in": 128, "kh": 3, "kw": 3, "sh": 2, "sw": 2, "ph": 1, "pw": 1, "act": 0, "has_bias": false, "x_p64": 0, "y_p64": 0}, "cycles": 48748}
+    ],
+    "skipped": 0
+   }
+  },
+  "depthwise_conv_stride2_16": {
+   "op": "dwconv2d",
+   "format": "fp32",
+   "terms": [[["channels", "raw"]]],
+   "coefficients": [30.0032535137949],
+   "max_rel_error": 0.020301926080166455,
+   "loo_max_rel_error": null,
+   "fitted_points": 2,
+   "range": {
+    "act": [0.0, 0.0],
+    "channels": [16.0, 64.0],
+    "h_in": [16.0, 16.0],
+    "kh": [3.0, 3.0],
+    "kw": [3.0, 3.0],
+    "out_pixels": [64.0, 64.0],
+    "ph": [1.0, 1.0],
+    "pw": [1.0, 1.0],
+    "sh": [2.0, 2.0],
+    "sw": [2.0, 2.0],
+    "taps": [9.0, 9.0],
+    "w_in": [16.0, 16.0],
+    "x_p64": [0.0, 0.0],
+    "y_p64": [0.0, 0.0]
+   },
+   "values": {
+    "has_bias": [false]
+   },
+   "sweep": {
+    "variables": ["channels", "out_pixels", "taps", "sh", "act", "x_p64", "y_p64"],
+    "points": [
+     {"params": {"channels": 16, "h_in": 16, "kh": 3, "sh": 2, "act": 0, "ph": 1, "pw": 1, "kw": 3, "w_in": 16, "sw": 2, "x_p64": 0, "y_p64": 0}, "kernel": {"channels": 16, "h_in": 16, "w_in": 16, "kh": 3, "kw": 3, "sh": 2, "sw": 2, "ph": 1, "pw": 1, "act": 0, "has_bias": false, "x_p64": 0, "y_p64": 0}, "cycles": 490},
+     {"params": {"channels": 64, "h_in": 16, "kh": 3, "sh": 2, "act": 0, "ph": 1, "pw": 1, "kw": 3, "w_in": 16, "sw": 2, "x_p64": 0, "y_p64": 0}, "kernel": {"channels": 64, "h_in": 16, "w_in": 16, "kh": 3, "kw": 3, "sh": 2, "sw": 2, "ph": 1, "pw": 1, "act": 0, "has_bias": false, "x_p64": 0, "y_p64": 0}, "cycles": 1882}
+    ],
+    "skipped": 0
+   }
+  },
+  "depthwise_conv_stride2_narrow": {
+   "op": "dwconv2d",
+   "format": "fp32",
+   "terms": [[]],
+   "coefficients": [7481.526660430309],
+   "max_rel_error": 0.014031805425631427,
+   "loo_max_rel_error": null,
+   "fitted_points": 2,
+   "range": {
+    "act": [0.0, 0.0],
+    "channels": [16.0, 64.0],
+    "h_in": [32.0, 64.0],
+    "kh": [3.0, 3.0],
+    "kw": [3.0, 3.0],
+    "out_pixels": [256.0, 1024.0],
+    "ph": [1.0, 1.0],
+    "pw": [1.0, 1.0],
+    "sh": [2.0, 2.0],
+    "sw": [2.0, 2.0],
+    "taps": [9.0, 9.0],
+    "w_in": [32.0, 64.0],
+    "x_p64": [0.0, 0.0],
+    "y_p64": [0.0, 0.0]
+   },
+   "values": {
+    "has_bias": [false]
+   },
+   "sweep": {
+    "variables": ["channels", "out_pixels", "taps", "sh", "act", "x_p64", "y_p64"],
+    "points": [
+     {"params": {"channels": 16, "h_in": 64, "kh": 3, "sh": 2, "act": 0, "ph": 1, "pw": 1, "kw": 3, "w_in": 64, "sw": 2, "x_p64": 0, "y_p64": 0}, "kernel": {"channels": 16, "h_in": 64, "w_in": 64, "kh": 3, "kw": 3, "sh": 2, "sw": 2, "ph": 1, "pw": 1, "act": 0, "has_bias": false, "x_p64": 0, "y_p64": 0}, "cycles": 7588},
+     {"params": {"channels": 64, "h_in": 32, "kh": 3, "sh": 2, "act": 0, "ph": 1, "pw": 1, "kw": 3, "w_in": 32, "sw": 2, "x_p64": 0, "y_p64": 0}, "kernel": {"channels": 64, "h_in": 32, "w_in": 32, "kh": 3, "kw": 3, "sh": 2, "sw": 2, "ph": 1, "pw": 1, "act": 0, "has_bias": false, "x_p64": 0, "y_p64": 0}, "cycles": 7378}
+    ],
+    "skipped": 0
+   }
+  },
+  "depthwise_conv_universal": {
+   "op": "dwconv2d",
+   "format": "fp32",
+   "terms": [[["channels", "raw"], ["out_pixels", "tile"]], [["channels", "raw"], ["out_pixels", "raw"]], [["out_pixels", "tile"]]],
+   "coefficients": [29.275578306088562, -0.1542379951686313, 8.506712227428968],
+   "max_rel_error": 0.012559735250508242,
+   "loo_max_rel_error": 0.026293902003150838,
+   "fitted_points": 11,
+   "range": {
+    "act": [0.0, 0.0],
+    "channels": [16.0, 512.0],
+    "fpb": [28.0, 28.0],
+    "h_in": [8.0, 128.0],
+    "kh": [3.0, 3.0],
+    "kw": [3.0, 3.0],
+    "out_pixels": [64.0, 16384.0],
+    "ph": [1.0, 1.0],
+    "pw": [1.0, 1.0],
+    "sh": [1.0, 1.0],
+    "sw": [1.0, 1.0],
+    "taps": [9.0, 9.0],
+    "w_in": [8.0, 128.0],
+    "x_p64": [0.0, 0.0],
+    "y_p64": [0.0, 0.0]
+   },
+   "values": {
+    "has_bias": [false]
+   },
+   "sweep": {
+    "variables": ["channels", "out_pixels", "taps", "sh", "act", "x_p64", "y_p64"],
+    "points": [
+     {"params": {"channels": 16, "h_in": 8, "kh": 3, "sh": 1, "act": 0, "ph": 1, "pw": 1, "kw": 3, "w_in": 8, "sw": 1, "x_p64": 0, "y_p64": 0}, "kernel": {"channels": 16, "h_in": 8, "kh": 3, "kw": 3, "ph": 1, "pw": 1, "sh": 1, "sw": 1, "act": 0, "w_in": 8, "has_bias": false, "fpb": 28, "x_p64": 0, "y_p64": 0}, "cycles": 323},
+     {"params": {"channels": 16, "h_in": 16, "kh": 3, "sh": 1, "act": 0, "ph": 1, "pw": 1, "kw": 3, "w_in": 16, "sw": 1, "x_p64": 0, "y_p64": 0}, "kernel": {"channels": 16, "h_in": 16, "kh": 3, "kw": 3, "ph": 1, "pw": 1, "sh": 1, "sw": 1, "act": 0, "w_in": 16, "has_bias": false, "fpb": 28, "x_p64": 0, "y_p64": 0}, "cycles": 323},
+     {"params": {"channels": 16, "h_in": 32, "kh": 3, "sh": 1, "act": 0, "ph": 1, "pw": 1, "kw": 3, "w_in": 32, "sw": 1, "x_p64": 0, "y_p64": 0}, "kernel": {"channels": 16, "h_in": 32, "kh": 3, "kw": 3, "ph": 1, "pw": 1, "sh": 1, "sw": 1, "act": 0, "w_in": 32, "has_bias": false, "fpb": 28, "x_p64": 0, "y_p64": 0}, "cycles": 1277},
+     {"params": {"channels": 16, "h_in": 64, "kh": 3, "sh": 1, "act": 0, "ph": 1, "pw": 1, "kw": 3, "w_in": 64, "sw": 1, "x_p64": 0, "y_p64": 0}, "kernel": {"channels": 16, "h_in": 64, "kh": 3, "kw": 3, "ph": 1, "pw": 1, "sh": 1, "sw": 1, "act": 0, "w_in": 64, "has_bias": false, "fpb": 28, "x_p64": 0, "y_p64": 0}, "cycles": 5093},
+     {"params": {"channels": 16, "h_in": 128, "kh": 3, "sh": 1, "act": 0, "ph": 1, "pw": 1, "kw": 3, "w_in": 128, "sw": 1, "x_p64": 0, "y_p64": 0}, "kernel": {"channels": 16, "h_in": 128, "kh": 3, "kw": 3, "ph": 1, "pw": 1, "sh": 1, "sw": 1, "act": 0, "w_in": 128, "has_bias": false, "fpb": 28, "x_p64": 0, "y_p64": 0}, "cycles": 20357},
+     {"params": {"channels": 32, "h_in": 16, "kh": 3, "sh": 1, "act": 0, "ph": 1, "pw": 1, "kw": 3, "w_in": 16, "sw": 1, "x_p64": 0, "y_p64": 0}, "kernel": {"channels": 32, "h_in": 16, "kh": 3, "kw": 3, "ph": 1, "pw": 1, "sh": 1, "sw": 1, "act": 0, "w_in": 16, "has_bias": false, "fpb": 28, "x_p64": 0, "y_p64": 0}, "cycles": 635},
+     {"params": {"channels": 32, "h_in": 128, "kh": 3, "sh": 1, "act": 0, "ph": 1, "pw": 1, "kw": 3, "w_in": 128, "sw": 1, "x_p64": 0, "y_p64": 0}, "kernel": {"channels": 32, "h_in": 128, "kh": 3, "kw": 3, "ph": 1, "pw": 1, "sh": 1, "sw": 1, "act": 0, "w_in": 128, "has_bias": false, "fpb": 28, "x_p64": 0, "y_p64": 0}, "cycles": 40325},
+     {"params": {"channels": 64, "h_in": 8, "kh": 3, "sh": 1, "act": 0, "ph": 1, "pw": 1, "kw": 3, "w_in": 8, "sw": 1, "x_p64": 0, "y_p64": 0}, "kernel": {"channels": 64, "h_in": 8, "kh": 3, "kw": 3, "ph": 1, "pw": 1, "sh": 1, "sw": 1, "act": 0, "w_in": 8, "has_bias": false, "fpb": 28, "x_p64": 0, "y_p64": 0}, "cycles": 1235},
+     {"params": {"channels": 64, "h_in": 128, "kh": 3, "sh": 1, "act": 0, "ph": 1, "pw": 1, "kw": 3, "w_in": 128, "sw": 1, "x_p64": 0, "y_p64": 0}, "kernel": {"channels": 64, "h_in": 128, "kh": 3, "kw": 3, "ph": 1, "pw": 1, "sh": 1, "sw": 1, "act": 0, "w_in": 128, "has_bias": false, "fpb": 28, "x_p64": 0, "y_p64": 0}, "cycles": 78725},
+     {"params": {"channels": 256, "h_in": 128, "kh": 3, "sh": 1, "act": 0, "ph": 1, "pw": 1, "kw": 3, "w_in": 128, "sw": 1, "x_p64": 0, "y_p64": 0}, "kernel": {"channels": 256, "h_in": 128, "kh": 3, "kw": 3, "ph": 1, "pw": 1, "sh": 1, "sw": 1, "act": 0, "w_in": 128, "has_bias": false, "fpb": 28, "x_p64": 0, "y_p64": 0}, "cycles": 310661},
+     {"params": {"channels": 512, "h_in": 64, "kh": 3, "sh": 1, "act": 0, "ph": 1, "pw": 1, "kw": 3, "w_in": 64, "sw": 1, "x_p64": 0, "y_p64": 0}, "kernel": {"channels": 512, "h_in": 64, "kh": 3, "kw": 3, "ph": 1, "pw": 1, "sh": 1, "sw": 1, "act": 0, "w_in": 64, "has_bias": false, "fpb": 28, "x_p64": 0, "y_p64": 0}, "cycles": 154853}
+    ],
+    "skipped": 0
+   }
+  },
+  "depthwise_conv_universal_bias": {
+   "op": "dwconv2d",
+   "format": "fp32",
+   "terms": [[["channels", "raw"], ["out_pixels", "tile"]], [["channels", "raw"], ["out_pixels", "raw"]], [["channels", "tile"], ["out_pixels", "tile"]]],
+   "coefficients": [32.27673258362508, -0.16986937699540686, 8.500607172770275],
+   "max_rel_error": 0.01140763607653783,
+   "loo_max_rel_error": 0.023805387167043415,
+   "fitted_points": 11,
+   "range": {
+    "act": [0.0, 0.0],
+    "channels": [16.0, 512.0],
+    "fpb": [25.0, 25.0],
+    "h_in": [8.0, 128.0],
+    "kh": [3.0, 3.0],
+    "kw": [3.0, 3.0],
+    "out_pixels": [64.0, 16384.0],
+    "ph": [1.0, 1.0],
+    "pw": [1.0, 1.0],
+    "sh": [1.0, 1.0],
+    "sw": [1.0, 1.0],
+    "taps": [9.0, 9.0],
+    "w_in": [8.0, 128.0],
+    "x_p64": [0.0, 0.0],
+    "y_p64": [0.0, 0.0]
+   },
+   "values": {
+    "has_bias": [true]
+   },
+   "sweep": {
+    "variables": ["channels", "out_pixels", "taps", "sh", "act", "x_p64", "y_p64"],
+    "points": [
+     {"params": {"channels": 16, "h_in": 8, "kh": 3, "sh": 1, "act": 0, "ph": 1, "pw": 1, "kw": 3, "w_in": 8, "sw": 1, "x_p64": 0, "y_p64": 0}, "kernel": {"channels": 16, "h_in": 8, "kh": 3, "kw": 3, "ph": 1, "pw": 1, "sh": 1, "sw": 1, "act": 0, "w_in": 8, "has_bias": true, "fpb": 25, "x_p64": 0, "y_p64": 0}, "cycles": 355},
+     {"params": {"channels": 16, "h_in": 16, "kh": 3, "sh": 1, "act": 0, "ph": 1, "pw": 1, "kw": 3, "w_in": 16, "sw": 1, "x_p64": 0, "y_p64": 0}, "kernel": {"channels": 16, "h_in": 16, "kh": 3, "kw": 3, "ph": 1, "pw": 1, "sh": 1, "sw": 1, "act": 0, "w_in": 16, "has_bias": true, "fpb": 25, "x_p64": 0, "y_p64": 0}, "cycles": 355},
+     {"params": {"channels": 16, "h_in": 32, "kh": 3, "sh": 1, "act": 0, "ph": 1, "pw": 1, "kw": 3, "w_in": 32, "sw": 1, "x_p64": 0, "y_p64": 0}, "kernel": {"channels": 16, "h_in": 32, "kh": 3, "kw": 3, "ph": 1, "pw": 1, "sh": 1, "sw": 1, "act": 0, "w_in": 32, "has_bias": true, "fpb": 25, "x_p64": 0, "y_p64": 0}, "cycles": 1405},
+     {"params": {"channels": 16, "h_in": 64, "kh": 3, "sh": 1, "act": 0, "ph": 1, "pw": 1, "kw": 3, "w_in": 64, "sw": 1, "x_p64": 0, "y_p64": 0}, "kernel": {"channels": 16, "h_in": 64, "kh": 3, "kw": 3, "ph": 1, "pw": 1, "sh": 1, "sw": 1, "act": 0, "w_in": 64, "has_bias": true, "fpb": 25, "x_p64": 0, "y_p64": 0}, "cycles": 5605},
+     {"params": {"channels": 16, "h_in": 128, "kh": 3, "sh": 1, "act": 0, "ph": 1, "pw": 1, "kw": 3, "w_in": 128, "sw": 1, "x_p64": 0, "y_p64": 0}, "kernel": {"channels": 16, "h_in": 128, "kh": 3, "kw": 3, "ph": 1, "pw": 1, "sh": 1, "sw": 1, "act": 0, "w_in": 128, "has_bias": true, "fpb": 25, "x_p64": 0, "y_p64": 0}, "cycles": 22405},
+     {"params": {"channels": 32, "h_in": 16, "kh": 3, "sh": 1, "act": 0, "ph": 1, "pw": 1, "kw": 3, "w_in": 16, "sw": 1, "x_p64": 0, "y_p64": 0}, "kernel": {"channels": 32, "h_in": 16, "kh": 3, "kw": 3, "ph": 1, "pw": 1, "sh": 1, "sw": 1, "act": 0, "w_in": 16, "has_bias": true, "fpb": 25, "x_p64": 0, "y_p64": 0}, "cycles": 699},
+     {"params": {"channels": 32, "h_in": 128, "kh": 3, "sh": 1, "act": 0, "ph": 1, "pw": 1, "kw": 3, "w_in": 128, "sw": 1, "x_p64": 0, "y_p64": 0}, "kernel": {"channels": 32, "h_in": 128, "kh": 3, "kw": 3, "ph": 1, "pw": 1, "sh": 1, "sw": 1, "act": 0, "w_in": 128, "has_bias": true, "fpb": 25, "x_p64": 0, "y_p64": 0}, "cycles": 44421},
+     {"params": {"channels": 64, "h_in": 8, "kh": 3, "sh": 1, "act": 0, "ph": 1, "pw": 1, "kw": 3, "w_in": 8, "sw": 1, "x_p64": 0, "y_p64": 0}, "kernel": {"channels": 64, "h_in": 8, "kh": 3, "kw": 3, "ph": 1, "pw": 1, "sh": 1, "sw": 1, "act": 0, "w_in": 8, "has_bias": true, "fpb": 25, "x_p64": 0, "y_p64": 0}, "cycles": 1363},
+     {"params": {"channels": 64, "h_in": 128, "kh": 3, "sh": 1, "act": 0, "ph": 1, "pw": 1, "kw": 3, "w_in": 128, "sw": 1, "x_p64": 0, "y_p64": 0}, "kernel": {"channels": 64, "h_in": 128, "kh": 3, "kw": 3, "ph": 1, "pw": 1, "sh": 1, "sw": 1, "act": 0, "w_in": 128, "has_bias": true, "fpb": 25, "x_p64": 0, "y_p64": 0}, "cycles": 86917},
+     {"params": {"channels": 256, "h_in": 128, "kh": 3, "sh": 1, "act": 0, "ph": 1, "pw": 1, "kw": 3, "w_in": 128, "sw": 1, "x_p64": 0, "y_p64": 0}, "kernel": {"channels": 256, "h_in": 128, "kh": 3, "kw": 3, "ph": 1, "pw": 1, "sh": 1, "sw": 1, "act": 0, "w_in": 128, "has_bias": true, "fpb": 25, "x_p64": 0, "y_p64": 0}, "cycles": 344965},
+     {"params": {"channels": 512, "h_in": 64, "kh": 3, "sh": 1, "act": 0, "ph": 1, "pw": 1, "kw": 3, "w_in": 64, "sw": 1, "x_p64": 0, "y_p64": 0}, "kernel": {"channels": 512, "h_in": 64, "kh": 3, "kw": 3, "ph": 1, "pw": 1, "sh": 1, "sw": 1, "act": 0, "w_in": 64, "has_bias": true, "fpb": 25, "x_p64": 0, "y_p64": 0}, "cycles": 172005}
+    ],
+    "skipped": 0
+   }
+  },
+  "depthwise_conv_universal_bn_activation": {
+   "op": "dwconv2d",
+   "format": "fp32",
+   "terms": [[["channels", "raw"], ["out_pixels", "tile"]]],
+   "coefficients": [14.112463947125603],
+   "max_rel_error": 0.3298820302633432,
+   "loo_max_rel_error": 0.4835996581121337,
+   "fitted_points": 4,
+   "range": {
+    "act": [1.0, 1.0],
+    "channels": [16.0, 512.0],
+    "fpb": [25.0, 25.0],
+    "h_in": [8.0, 128.0],
+    "kh": [3.0, 3.0],
+    "kw": [3.0, 3.0],
+    "out_pixels": [64.0, 16384.0],
+    "ph": [1.0, 1.0],
+    "pw": [1.0, 1.0],
+    "sh": [1.0, 1.0],
+    "sw": [1.0, 1.0],
+    "taps": [9.0, 9.0],
+    "w_in": [8.0, 128.0],
+    "x_p64": [0.0, 0.0],
+    "y_p64": [0.0, 0.0]
+   },
+   "values": {
+    "has_bias": [true]
+   },
+   "sweep": {
+    "variables": ["channels", "out_pixels", "taps", "sh", "act", "x_p64", "y_p64"],
+    "points": [
+     {"params": {"channels": 16, "h_in": 16, "kh": 3, "sh": 1, "act": 1, "ph": 1, "pw": 1, "kw": 3, "w_in": 16, "sw": 1, "x_p64": 0, "y_p64": 0}, "kernel": {"channels": 16, "h_in": 16, "kh": 3, "kw": 3, "ph": 1, "pw": 1, "sh": 1, "sw": 1, "act": 1, "w_in": 16, "has_bias": true, "fpb": 25, "x_p64": 0, "y_p64": 0}, "cycles": 355},
+     {"params": {"channels": 16, "h_in": 128, "kh": 3, "sh": 1, "act": 1, "ph": 1, "pw": 1, "kw": 3, "w_in": 128, "sw": 1, "x_p64": 0, "y_p64": 0}, "kernel": {"channels": 16, "h_in": 128, "kh": 3, "kw": 3, "ph": 1, "pw": 1, "sh": 1, "sw": 1, "act": 1, "w_in": 128, "has_bias": true, "fpb": 25, "x_p64": 0, "y_p64": 0}, "cycles": 22405},
+     {"params": {"channels": 64, "h_in": 64, "kh": 3, "sh": 1, "act": 1, "ph": 1, "pw": 1, "kw": 3, "w_in": 64, "sw": 1, "x_p64": 0, "y_p64": 0}, "kernel": {"channels": 64, "h_in": 64, "kh": 3, "kw": 3, "ph": 1, "pw": 1, "sh": 1, "sw": 1, "act": 1, "w_in": 64, "has_bias": true, "fpb": 25, "x_p64": 0, "y_p64": 0}, "cycles": 21733},
+     {"params": {"channels": 512, "h_in": 8, "kh": 3, "sh": 1, "act": 1, "ph": 1, "pw": 1, "kw": 3, "w_in": 8, "sw": 1, "x_p64": 0, "y_p64": 0}, "kernel": {"channels": 512, "h_in": 8, "kh": 3, "kw": 3, "ph": 1, "pw": 1, "sh": 1, "sw": 1, "act": 1, "w_in": 8, "has_bias": true, "fpb": 25, "x_p64": 0, "y_p64": 0}, "cycles": 10755}
+    ],
+    "skipped": 0
+   }
+  },
+  "depthwise_conv_universal_relu": {
+   "op": "dwconv2d",
+   "format": "fp32",
+   "terms": [[["channels", "raw"], ["out_pixels", "tile"]]],
+   "coefficients": [14.112463947125603],
+   "max_rel_error": 0.3298820302633432,
+   "loo_max_rel_error": 0.4835996581121337,
+   "fitted_points": 4,
+   "range": {
+    "act": [1.0, 1.0],
+    "channels": [16.0, 512.0],
+    "fpb": [25.0, 25.0],
+    "h_in": [8.0, 128.0],
+    "kh": [3.0, 3.0],
+    "kw": [3.0, 3.0],
+    "out_pixels": [64.0, 16384.0],
+    "ph": [1.0, 1.0],
+    "pw": [1.0, 1.0],
+    "sh": [1.0, 1.0],
+    "sw": [1.0, 1.0],
+    "taps": [9.0, 9.0],
+    "w_in": [8.0, 128.0],
+    "x_p64": [0.0, 0.0],
+    "y_p64": [0.0, 0.0]
+   },
+   "values": {
+    "has_bias": [false]
+   },
+   "sweep": {
+    "variables": ["channels", "out_pixels", "taps", "sh", "act", "x_p64", "y_p64"],
+    "points": [
+     {"params": {"channels": 16, "h_in": 16, "kh": 3, "sh": 1, "act": 1, "ph": 1, "pw": 1, "kw": 3, "w_in": 16, "sw": 1, "x_p64": 0, "y_p64": 0}, "kernel": {"channels": 16, "h_in": 16, "kh": 3, "kw": 3, "ph": 1, "pw": 1, "sh": 1, "sw": 1, "act": 1, "w_in": 16, "has_bias": false, "fpb": 25, "x_p64": 0, "y_p64": 0}, "cycles": 355},
+     {"params": {"channels": 16, "h_in": 128, "kh": 3, "sh": 1, "act": 1, "ph": 1, "pw": 1, "kw": 3, "w_in": 128, "sw": 1, "x_p64": 0, "y_p64": 0}, "kernel": {"channels": 16, "h_in": 128, "kh": 3, "kw": 3, "ph": 1, "pw": 1, "sh": 1, "sw": 1, "act": 1, "w_in": 128, "has_bias": false, "fpb": 25, "x_p64": 0, "y_p64": 0}, "cycles": 22405},
+     {"params": {"channels": 64, "h_in": 64, "kh": 3, "sh": 1, "act": 1, "ph": 1, "pw": 1, "kw": 3, "w_in": 64, "sw": 1, "x_p64": 0, "y_p64": 0}, "kernel": {"channels": 64, "h_in": 64, "kh": 3, "kw": 3, "ph": 1, "pw": 1, "sh": 1, "sw": 1, "act": 1, "w_in": 64, "has_bias": false, "fpb": 25, "x_p64": 0, "y_p64": 0}, "cycles": 21733},
+     {"params": {"channels": 512, "h_in": 8, "kh": 3, "sh": 1, "act": 1, "ph": 1, "pw": 1, "kw": 3, "w_in": 8, "sw": 1, "x_p64": 0, "y_p64": 0}, "kernel": {"channels": 512, "h_in": 8, "kh": 3, "kw": 3, "ph": 1, "pw": 1, "sh": 1, "sw": 1, "act": 1, "w_in": 8, "has_bias": false, "fpb": 25, "x_p64": 0, "y_p64": 0}, "cycles": 10755}
+    ],
+    "skipped": 0
+   }
+  },
+  "dwconv2d_cm": {
+   "op": "dwconv2d_cm",
+   "format": "fp32",
+   "terms": [[["dwconv2d_cm_cycles", "raw"]]],
+   "coefficients": [1.0],
+   "max_rel_error": 0.0,
+   "loo_max_rel_error": 0.0,
+   "fitted_points": 48,
+   "range": {
+    "act": [0.0, 2.0],
+    "channels": [4.0, 256.0],
+    "h": [4.0, 128.0],
+    "k": [3.0, 5.0],
+    "pad": [1.0, 2.0],
+    "plane": [48.0, 20064.0],
+    "w": [4.0, 150.0]
+   },
+   "values": {}
+  },
+  "dwconv2d_tm": {
+   "op": "dwconv2d",
+   "format": "fp32",
+   "terms": [[["dwconv2d_tm_cycles", "raw"]]],
+   "coefficients": [0.9999999999999998],
+   "max_rel_error": 2.220446049250313e-16,
+   "loo_max_rel_error": 3.9960224155225316e-16,
+   "fitted_points": 70,
+   "range": {
+    "act": [0.0, 2.0],
+    "channels": [16.0, 512.0],
+    "h_in": [8.0, 128.0],
+    "kh": [3.0, 5.0],
+    "kw": [3.0, 5.0],
+    "out_pixels": [16.0, 16384.0],
+    "ph": [1.0, 2.0],
+    "pw": [1.0, 2.0],
+    "sh": [1.0, 2.0],
+    "sw": [1.0, 2.0],
+    "taps": [9.0, 25.0],
+    "w_in": [8.0, 128.0],
+    "x_p64": [0.0, 0.0],
+    "y_p64": [0.0, 0.0]
+   },
+   "values": {}
+  },
+  "dwconv2d_tm_c64": {
+   "op": "dwconv2d",
+   "format": "fp32",
+   "terms": [[["dwconv2d_tm_c64_cycles", "raw"]]],
+   "coefficients": [1.0],
+   "max_rel_error": 0.0,
+   "loo_max_rel_error": 0.0,
+   "fitted_points": 48,
+   "range": {
+    "act": [0.0, 2.0],
+    "channels": [16.0, 64.0],
+    "h_in": [8.0, 128.0],
+    "kh": [3.0, 5.0],
+    "kw": [3.0, 5.0],
+    "out_pixels": [16.0, 16384.0],
+    "ph": [1.0, 2.0],
+    "pw": [1.0, 2.0],
+    "sh": [1.0, 2.0],
+    "sw": [1.0, 2.0],
+    "taps": [9.0, 25.0],
+    "w_in": [8.0, 128.0],
+    "x_p64": [1.0, 1.0],
+    "y_p64": [1.0, 1.0]
+   },
+   "values": {}
+  },
+  "gated_residual_rows": {
+   "op": "gated_residual_rows",
+   "format": "fp32",
+   "terms": [[["gated_residual_rows_cycles", "raw"]]],
+   "coefficients": [1.0],
+   "max_rel_error": 0.0,
+   "loo_max_rel_error": 2.9605947323337506e-16,
+   "fitted_points": 32,
+   "range": {
+    "act": [0.0, 1.0],
+    "features": [4.0, 2048.0],
+    "tokens": [4.0, 2048.0]
+   },
+   "values": {}
+  },
+  "gemm_tm": {
+   "op": "linear_tm",
+   "format": "fp32",
+   "terms": [[["gemm_tm_cycles", "raw"]]],
+   "coefficients": [1.000000000000001],
+   "max_rel_error": 1.1102230246251565e-15,
+   "loo_max_rel_error": 1.1102230246251565e-15,
+   "fitted_points": 254,
+   "range": {
+    "act_out": [0.0, 7.0],
+    "agg_last": [-1.0, -1.0],
+    "batch": [1.0, 4.0],
+    "cache_keys": [0.0, 0.0],
+    "cm_out": [0.0, 1.0],
+    "cm_row": [-1.0, -1.0],
+    "gate_act": [0.0, 0.0],
+    "gemm_tm_cycles": [23.0, 1609914.0],
+    "has_bias": [0.0, 1.0],
+    "has_residual": [0.0, 1.0],
+    "in_features": [16.0, 768.0],
+    "key_offset": [0.0, 0.0],
+    "out_features": [10.0, 1000.0],
+    "out_pitch": [0.0, 0.0],
+    "rows": [1.0, 4096.0],
+    "tokens": [1.0, 1024.0]
+   },
+   "values": {
+    "cache_write": [false],
+    "cm_out": [false, true],
+    "gated": [false],
+    "has_bias": [false, true],
+    "has_residual": [false, true],
+    "pitched": [false]
+   }
+  },
+  "gemv_act": {
+   "op": "linear_act",
+   "format": "fp32",
+   "terms": [[["gemv_act_cycles", "raw"]]],
+   "coefficients": [0.9999999999999994],
+   "max_rel_error": 5.551115123125783e-16,
+   "loo_max_rel_error": 8.735167313984544e-16,
+   "fitted_points": 80,
+   "range": {
+    "act_in": [0.0, 2.0],
+    "act_out": [0.0, 2.0],
+    "batch": [1.0, 8.0],
+    "in_features": [16.0, 640.0],
+    "out_features": [10.0, 4096.0]
+   },
+   "values": {}
+  },
+  "global_avgpool_tm": {
+   "op": "global_avgpool",
+   "format": "fp32",
+   "terms": [[["global_avgpool_tm_cycles", "raw"]]],
+   "coefficients": [1.0000000000000002],
+   "max_rel_error": 2.220446049250313e-16,
+   "loo_max_rel_error": 2.681293342490944e-16,
+   "fitted_points": 9,
+   "range": {
+    "channels": [16.0, 640.0],
+    "pixels": [16.0, 256.0]
+   },
+   "values": {}
+  },
+  "groupnorm_mish_tm": {
+   "op": "groupnorm_mish_tm",
+   "format": "fp32",
+   "terms": [[], [["channels", "raw"]], [["T", "raw"]], [["groups", "raw"]], [["channels", "tile"], ["T", "raw"]], [["channels", "tile"], ["T", "raw"], ["film", "flag"]], [["channels", "tile"]], [["film", "flag"]], [["channels", "raw"], ["film", "flag"]]],
+   "coefficients": [37.84715646596565, -0.02575541406922452, 0.07069233329406144, 6.963895361740167, 3.9824930464721984, 1.9917168290358938, 11.095499283001077, 3.2660854370017094, 0.007591437199136912],
+   "max_rel_error": 0.024844720498568562,
+   "loo_max_rel_error": 0.046785024503143945,
+   "fitted_points": 60,
+   "range": {
+    "T": [4.0, 64.0],
+    "act": [0.0, 4.0],
+    "channels": [32.0, 2048.0],
+    "film": [0.0, 1.0],
+    "groups": [4.0, 8.0],
+    "w64": [0.0, 0.0]
+   },
+   "values": {
+    "film": [false, true]
+   },
+   "sweep": {
+    "variables": ["channels", "T", "groups", "film", "act"],
+    "points": [
+     {"params": {"eps": 9.999999747378752e-06, "w64": 0, "channels": 32, "T": 4, "groups": 4, "film": false, "act": 1}, "kernel": {"channels": 32, "T": 4, "groups": 4, "eps": 9.999999747378752e-06, "film": false, "act": 1, "w64": 0}, "cycles": 92},
+     {"params": {"eps": 9.999999747378752e-06, "w64": 0, "channels": 32, "T": 4, "groups": 4, "film": true, "act": 1}, "kernel": {"channels": 32, "T": 4, "groups": 4, "eps": 9.999999747378752e-06, "film": true, "act": 1, "w64": 0}, "cycles": 104},
+     {"params": {"eps": 9.999999747378752e-06, "w64": 0, "channels": 32, "T": 4, "groups": 4, "film": true, "act": 2}, "kernel": {"channels": 32, "T": 4, "groups": 4, "eps": 9.999999747378752e-06, "film": true, "act": 2, "w64": 0}, "cycles": 104},
+     {"params": {"eps": 9.999999747378752e-06, "w64": 0, "channels": 32, "T": 4, "groups": 4, "film": true, "act": 4}, "kernel": {"channels": 32, "T": 4, "groups": 4, "eps": 9.999999747378752e-06, "film": true, "act": 4, "w64": 0}, "cycles": 104},
+     {"params": {"eps": 9.999999747378752e-06, "w64": 0, "channels": 32, "T": 4, "groups": 8, "film": true, "act": 0}, "kernel": {"channels": 32, "T": 4, "groups": 8, "eps": 9.999999747378752e-06, "film": true, "act": 0, "w64": 0}, "cycles": 132},
+     {"params": {"eps": 9.999999747378752e-06, "w64": 0, "channels": 32, "T": 4, "groups": 8, "film": true, "act": 2}, "kernel": {"channels": 32, "T": 4, "groups": 8, "eps": 9.999999747378752e-06, "film": true, "act": 2, "w64": 0}, "cycles": 132},
+     {"params": {"eps": 9.999999747378752e-06, "w64": 0, "channels": 32, "T": 16, "groups": 4, "film": true, "act": 0}, "kernel": {"channels": 32, "T": 16, "groups": 4, "eps": 9.999999747378752e-06, "film": true, "act": 0, "w64": 0}, "cycles": 176},
+     {"params": {"eps": 9.999999747378752e-06, "w64": 0, "channels": 32, "T": 16, "groups": 4, "film": true, "act": 1}, "kernel": {"channels": 32, "T": 16, "groups": 4, "eps": 9.999999747378752e-06, "film": true, "act": 1, "w64": 0}, "cycles": 176},
+     {"params": {"eps": 9.999999747378752e-06, "w64": 0, "channels": 32, "T": 16, "groups": 4, "film": true, "act": 4}, "kernel": {"channels": 32, "T": 16, "groups": 4, "eps": 9.999999747378752e-06, "film": true, "act": 4, "w64": 0}, "cycles": 176},
+     {"params": {"eps": 9.999999747378752e-06, "w64": 0, "channels": 32, "T": 16, "groups": 8, "film": false, "act": 0}, "kernel": {"channels": 32, "T": 16, "groups": 8, "eps": 9.999999747378752e-06, "film": false, "act": 0, "w64": 0}, "cycles": 168},
+     {"params": {"eps": 9.999999747378752e-06, "w64": 0, "channels": 32, "T": 16, "groups": 8, "film": false, "act": 1}, "kernel": {"channels": 32, "T": 16, "groups": 8, "eps": 9.999999747378752e-06, "film": false, "act": 1, "w64": 0}, "cycles": 168},
+     {"params": {"eps": 9.999999747378752e-06, "w64": 0, "channels": 32, "T": 64, "groups": 8, "film": false, "act": 0}, "kernel": {"channels": 32, "T": 64, "groups": 8, "eps": 9.999999747378752e-06, "film": false, "act": 0, "w64": 0}, "cycles": 360},
+     {"params": {"eps": 9.999999747378752e-06, "w64": 0, "channels": 32, "T": 64, "groups": 8, "film": false, "act": 1}, "kernel": {"channels": 32, "T": 64, "groups": 8, "eps": 9.999999747378752e-06, "film": false, "act": 1, "w64": 0}, "cycles": 360},
+     {"params": {"eps": 9.999999747378752e-06, "w64": 0, "channels": 32, "T": 64, "groups": 8, "film": true, "act": 0}, "kernel": {"channels": 32, "T": 64, "groups": 8, "eps": 9.999999747378752e-06, "film": true, "act": 0, "w64": 0}, "cycles": 492},
+     {"params": {"eps": 9.999999747378752e-06, "w64": 0, "channels": 128, "T": 4, "groups": 4, "film": false, "act": 0}, "kernel": {"channels": 128, "T": 4, "groups": 4, "eps": 9.999999747378752e-06, "film": false, "act": 0, "w64": 0}, "cycles": 92},
+     {"params": {"eps": 9.999999747378752e-06, "w64": 0, "channels": 128, "T": 4, "groups": 4, "film": true, "act": 1}, "kernel": {"channels": 128, "T": 4, "groups": 4, "eps": 9.999999747378752e-06, "film": true, "act": 1, "w64": 0}, "cycles": 104},
+     {"params": {"eps": 9.999999747378752e-06, "w64": 0, "channels": 128, "T": 4, "groups": 8, "film": true, "act": 0}, "kernel": {"channels": 128, "T": 4, "groups": 8, "eps": 9.999999747378752e-06, "film": true, "act": 0, "w64": 0}, "cycles": 132},
+     {"params": {"eps": 9.999999747378752e-06, "w64": 0, "channels": 128, "T": 4, "groups": 8, "film": true, "act": 3}, "kernel": {"channels": 128, "T": 4, "groups": 8, "eps": 9.999999747378752e-06, "film": true, "act": 3, "w64": 0}, "cycles": 132},
+     {"params": {"eps": 9.999999747378752e-06, "w64": 0, "channels": 128, "T": 16, "groups": 4, "film": false, "act": 0}, "kernel": {"channels": 128, "T": 16, "groups": 4, "eps": 9.999999747378752e-06, "film": false, "act": 0, "w64": 0}, "cycles": 140},
+     {"params": {"eps": 9.999999747378752e-06, "w64": 0, "channels": 128, "T": 16, "groups": 4, "film": false, "act": 3}, "kernel": {"channels": 128, "T": 16, "groups": 4, "eps": 9.999999747378752e-06, "film": false, "act": 3, "w64": 0}, "cycles": 140},
+     {"params": {"eps": 9.999999747378752e-06, "w64": 0, "channels": 128, "T": 16, "groups": 4, "film": true, "act": 2}, "kernel": {"channels": 128, "T": 16, "groups": 4, "eps": 9.999999747378752e-06, "film": true, "act": 2, "w64": 0}, "cycles": 176},
+     {"params": {"eps": 9.999999747378752e-06, "w64": 0, "channels": 128, "T": 16, "groups": 8, "film": false, "act": 1}, "kernel": {"channels": 128, "T": 16, "groups": 8, "eps": 9.999999747378752e-06, "film": false, "act": 1, "w64": 0}, "cycles": 168},
+     {"params": {"eps": 9.999999747378752e-06, "w64": 0, "channels": 128, "T": 16, "groups": 8, "film": false, "act": 3}, "kernel": {"channels": 128, "T": 16, "groups": 8, "eps": 9.999999747378752e-06, "film": false, "act": 3, "w64": 0}, "cycles": 168},
+     {"params": {"eps": 9.999999747378752e-06, "w64": 0, "channels": 128, "T": 16, "groups": 8, "film": true, "act": 2}, "kernel": {"channels": 128, "T": 16, "groups": 8, "eps": 9.999999747378752e-06, "film": true, "act": 2, "w64": 0}, "cycles": 204},
+     {"params": {"eps": 9.999999747378752e-06, "w64": 0, "channels": 128, "T": 16, "groups": 8, "film": true, "act": 3}, "kernel": {"channels": 128, "T": 16, "groups": 8, "eps": 9.999999747378752e-06, "film": true, "act": 3, "w64": 0}, "cycles": 204},
+     {"params": {"eps": 9.999999747378752e-06, "w64": 0, "channels": 128, "T": 64, "groups": 8, "film": true, "act": 0}, "kernel": {"channels": 128, "T": 64, "groups": 8, "eps": 9.999999747378752e-06, "film": true, "act": 0, "w64": 0}, "cycles": 492},
+     {"params": {"eps": 9.999999747378752e-06, "w64": 0, "channels": 512, "T": 4, "groups": 4, "film": false, "act": 0}, "kernel": {"channels": 512, "T": 4, "groups": 4, "eps": 9.999999747378752e-06, "film": false, "act": 0, "w64": 0}, "cycles": 157},
+     {"params": {"eps": 9.999999747378752e-06, "w64": 0, "channels": 512, "T": 4, "groups": 4, "film": false, "act": 2}, "kernel": {"channels": 512, "T": 4, "groups": 4, "eps": 9.999999747378752e-06, "film": false, "act": 2, "w64": 0}, "cycles": 157},
+     {"params": {"eps": 9.999999747378752e-06, "w64": 0, "channels": 512, "T": 4, "groups": 4, "film": true, "act": 0}, "kernel": {"channels": 512, "T": 4, "groups": 4, "eps": 9.999999747378752e-06, "film": true, "act": 0, "w64": 0}, "cycles": 196},
+     {"params": {"eps": 9.999999747378752e-06, "w64": 0, "channels": 512, "T": 4, "groups": 4, "film": true, "act": 1}, "kernel": {"channels": 512, "T": 4, "groups": 4, "eps": 9.999999747378752e-06, "film": true, "act": 1, "w64": 0}, "cycles": 196},
+     {"params": {"eps": 9.999999747378752e-06, "w64": 0, "channels": 512, "T": 4, "groups": 4, "film": true, "act": 3}, "kernel": {"channels": 512, "T": 4, "groups": 4, "eps": 9.999999747378752e-06, "film": true, "act": 3, "w64": 0}, "cycles": 196},
+     {"params": {"eps": 9.999999747378752e-06, "w64": 0, "channels": 512, "T": 4, "groups": 4, "film": true, "act": 4}, "kernel": {"channels": 512, "T": 4, "groups": 4, "eps": 9.999999747378752e-06, "film": true, "act": 4, "w64": 0}, "cycles": 196},
+     {"params": {"eps": 9.999999747378752e-06, "w64": 0, "channels": 512, "T": 4, "groups": 8, "film": true, "act": 4}, "kernel": {"channels": 512, "T": 4, "groups": 8, "eps": 9.999999747378752e-06, "film": true, "act": 4, "w64": 0}, "cycles": 224},
+     {"params": {"eps": 9.999999747378752e-06, "w64": 0, "channels": 512, "T": 16, "groups": 4, "film": false, "act": 1}, "kernel": {"channels": 512, "T": 16, "groups": 4, "eps": 9.999999747378752e-06, "film": false, "act": 1, "w64": 0}, "cycles": 349},
+     {"params": {"eps": 9.999999747378752e-06, "w64": 0, "channels": 512, "T": 16, "groups": 4, "film": false, "act": 2}, "kernel": {"channels": 512, "T": 16, "groups": 4, "eps": 9.999999747378752e-06, "film": false, "act": 2, "w64": 0}, "cycles": 349},
+     {"params": {"eps": 9.999999747378752e-06, "w64": 0, "channels": 512, "T": 16, "groups": 4, "film": true, "act": 1}, "kernel": {"channels": 512, "T": 16, "groups": 4, "eps": 9.999999747378752e-06, "film": true, "act": 1, "w64": 0}, "cycles": 484},
+     {"params": {"eps": 9.999999747378752e-06, "w64": 0, "channels": 512, "T": 16, "groups": 4, "film": true, "act": 3}, "kernel": {"channels": 512, "T": 16, "groups": 4, "eps": 9.999999747378752e-06, "film": true, "act": 3, "w64": 0}, "cycles": 484},
+     {"params": {"eps": 9.999999747378752e-06, "w64": 0, "channels": 512, "T": 16, "groups": 8, "film": true, "act": 1}, "kernel": {"channels": 512, "T": 16, "groups": 8, "eps": 9.999999747378752e-06, "film": true, "act": 1, "w64": 0}, "cycles": 512},
+     {"params": {"eps": 9.999999747378752e-06, "w64": 0, "channels": 512, "T": 16, "groups": 8, "film": true, "act": 3}, "kernel": {"channels": 512, "T": 16, "groups": 8, "eps": 9.999999747378752e-06, "film": true, "act": 3, "w64": 0}, "cycles": 512},
+     {"params": {"eps": 9.999999747378752e-06, "w64": 0, "channels": 512, "T": 16, "groups": 8, "film": true, "act": 4}, "kernel": {"channels": 512, "T": 16, "groups": 8, "eps": 9.999999747378752e-06, "film": true, "act": 4, "w64": 0}, "cycles": 512},
+     {"params": {"eps": 9.999999747378752e-06, "w64": 0, "channels": 512, "T": 64, "groups": 4, "film": false, "act": 1}, "kernel": {"channels": 512, "T": 64, "groups": 4, "eps": 9.999999747378752e-06, "film": false, "act": 1, "w64": 0}, "cycles": 1117},
+     {"params": {"eps": 9.999999747378752e-06, "w64": 0, "channels": 512, "T": 64, "groups": 4, "film": true, "act": 0}, "kernel": {"channels": 512, "T": 64, "groups": 4, "eps": 9.999999747378752e-06, "film": true, "act": 0, "w64": 0}, "cycles": 1636},
+     {"params": {"eps": 9.999999747378752e-06, "w64": 0, "channels": 512, "T": 64, "groups": 4, "film": true, "act": 1}, "kernel": {"channels": 512, "T": 64, "groups": 4, "eps": 9.999999747378752e-06, "film": true, "act": 1, "w64": 0}, "cycles": 1636},
+     {"params": {"eps": 9.999999747378752e-06, "w64": 0, "channels": 512, "T": 64, "groups": 4, "film": true, "act": 3}, "kernel": {"channels": 512, "T": 64, "groups": 4, "eps": 9.999999747378752e-06, "film": true, "act": 3, "w64": 0}, "cycles": 1636},
+     {"params": {"eps": 9.999999747378752e-06, "w64": 0, "channels": 512, "T": 64, "groups": 8, "film": false, "act": 1}, "kernel": {"channels": 512, "T": 64, "groups": 8, "eps": 9.999999747378752e-06, "film": false, "act": 1, "w64": 0}, "cycles": 1145},
+     {"params": {"eps": 9.999999747378752e-06, "w64": 0, "channels": 512, "T": 64, "groups": 8, "film": true, "act": 2}, "kernel": {"channels": 512, "T": 64, "groups": 8, "eps": 9.999999747378752e-06, "film": true, "act": 2, "w64": 0}, "cycles": 1664},
+     {"params": {"eps": 9.999999747378752e-06, "w64": 0, "channels": 2048, "T": 4, "groups": 4, "film": false, "act": 3}, "kernel": {"channels": 2048, "T": 4, "groups": 4, "eps": 9.999999747378752e-06, "film": false, "act": 3, "w64": 0}, "cycles": 457},
+     {"params": {"eps": 9.999999747378752e-06, "w64": 0, "channels": 2048, "T": 4, "groups": 4, "film": false, "act": 4}, "kernel": {"channels": 2048, "T": 4, "groups": 4, "eps": 9.999999747378752e-06, "film": false, "act": 4, "w64": 0}, "cycles": 457},
+     {"params": {"eps": 9.999999747378752e-06, "w64": 0, "channels": 2048, "T": 4, "groups": 4, "film": true, "act": 0}, "kernel": {"channels": 2048, "T": 4, "groups": 4, "eps": 9.999999747378752e-06, "film": true, "act": 0, "w64": 0}, "cycles": 604},
+     {"params": {"eps": 9.999999747378752e-06, "w64": 0, "channels": 2048, "T": 4, "groups": 8, "film": false, "act": 4}, "kernel": {"channels": 2048, "T": 4, "groups": 8, "eps": 9.999999747378752e-06, "film": false, "act": 4, "w64": 0}, "cycles": 469},
+     {"params": {"eps": 9.999999747378752e-06, "w64": 0, "channels": 2048, "T": 16, "groups": 4, "film": false, "act": 2}, "kernel": {"channels": 2048, "T": 16, "groups": 4, "eps": 9.999999747378752e-06, "film": false, "act": 2, "w64": 0}, "cycles": 1225},
+     {"params": {"eps": 9.999999747378752e-06, "w64": 0, "channels": 2048, "T": 16, "groups": 4, "film": true, "act": 3}, "kernel": {"channels": 2048, "T": 16, "groups": 4, "eps": 9.999999747378752e-06, "film": true, "act": 3, "w64": 0}, "cycles": 1756},
+     {"params": {"eps": 9.999999747378752e-06, "w64": 0, "channels": 2048, "T": 16, "groups": 8, "film": false, "act": 1}, "kernel": {"channels": 2048, "T": 16, "groups": 8, "eps": 9.999999747378752e-06, "film": false, "act": 1, "w64": 0}, "cycles": 1237},
+     {"params": {"eps": 9.999999747378752e-06, "w64": 0, "channels": 2048, "T": 16, "groups": 8, "film": false, "act": 3}, "kernel": {"channels": 2048, "T": 16, "groups": 8, "eps": 9.999999747378752e-06, "film": false, "act": 3, "w64": 0}, "cycles": 1237},
+     {"params": {"eps": 9.999999747378752e-06, "w64": 0, "channels": 2048, "T": 16, "groups": 8, "film": false, "act": 4}, "kernel": {"channels": 2048, "T": 16, "groups": 8, "eps": 9.999999747378752e-06, "film": false, "act": 4, "w64": 0}, "cycles": 1237},
+     {"params": {"eps": 9.999999747378752e-06, "w64": 0, "channels": 2048, "T": 64, "groups": 4, "film": true, "act": 2}, "kernel": {"channels": 2048, "T": 64, "groups": 4, "eps": 9.999999747378752e-06, "film": true, "act": 2, "w64": 0}, "cycles": 6364},
+     {"params": {"eps": 9.999999747378752e-06, "w64": 0, "channels": 2048, "T": 64, "groups": 8, "film": false, "act": 4}, "kernel": {"channels": 2048, "T": 64, "groups": 8, "eps": 9.999999747378752e-06, "film": false, "act": 4, "w64": 0}, "cycles": 4309},
+     {"params": {"eps": 9.999999747378752e-06, "w64": 0, "channels": 2048, "T": 64, "groups": 8, "film": true, "act": 0}, "kernel": {"channels": 2048, "T": 64, "groups": 8, "eps": 9.999999747378752e-06, "film": true, "act": 0, "w64": 0}, "cycles": 6376},
+     {"params": {"eps": 9.999999747378752e-06, "w64": 0, "channels": 2048, "T": 64, "groups": 8, "film": true, "act": 2}, "kernel": {"channels": 2048, "T": 64, "groups": 8, "eps": 9.999999747378752e-06, "film": true, "act": 2, "w64": 0}, "cycles": 6376},
+     {"params": {"eps": 9.999999747378752e-06, "w64": 0, "channels": 2048, "T": 64, "groups": 8, "film": true, "act": 3}, "kernel": {"channels": 2048, "T": 64, "groups": 8, "eps": 9.999999747378752e-06, "film": true, "act": 3, "w64": 0}, "cycles": 6376}
+    ],
+    "skipped": 0
+   }
+  },
+  "layernorm_rows": {
+   "op": "layernorm_rows",
+   "format": "fp32",
+   "terms": [[["layernorm_rows_cycles", "raw"]]],
+   "coefficients": [1.0],
+   "max_rel_error": 0.0,
+   "loo_max_rel_error": 0.0,
+   "fitted_points": 48,
+   "range": {
+    "act": [0.0, 4.0],
+    "batch": [1.0, 1024.0],
+    "features": [64.0, 256.0]
+   },
+   "values": {}
+  },
+  "maxpool2d_tm_ct": {
+   "op": "maxpool2d_tm_ct",
+   "format": "fp32",
+   "terms": [[["maxpool2d_tm_ct_cycles", "raw"]]],
+   "coefficients": [0.9999999999999998],
+   "max_rel_error": 2.220446049250313e-16,
+   "loo_max_rel_error": 2.220446049250313e-16,
+   "fitted_points": 18,
+   "range": {
+    "channels": [16.0, 128.0],
+    "h_in": [8.0, 112.0],
+    "k": [2.0, 3.0],
+    "pixels_in": [64.0, 12544.0],
+    "w_in": [8.0, 112.0]
+   },
+   "values": {}
+  },
+  "maxpool_points": {
+   "op": "maxpool_points",
+   "format": "fp32",
+   "terms": [[["maxpool_points_cycles", "raw"]]],
+   "coefficients": [0.9999999999999998],
+   "max_rel_error": 2.220446049250313e-16,
+   "loo_max_rel_error": 2.220446049250313e-16,
+   "fitted_points": 40,
+   "range": {
+    "channels": [14.0, 1024.0],
+    "frames": [1.0, 4.0],
+    "points": [
+     1.0,
+     2048.0
+    ]
+   },
+   "values": {}
+  },
+  "permute_rows": {
+   "op": "permute_rows",
+   "format": "fp32",
+   "terms": [[["permute_rows_cycles", "raw"]]],
+   "coefficients": [1.0],
+   "max_rel_error": 0.0,
+   "loo_max_rel_error": 0.0,
+   "fitted_points": 74,
+   "range": {
+    "blocks": [1.0, 4096.0],
+    "n0": [1.0, 16.0],
+    "n1": [1.0, 4.0],
+    "n2": [1.0, 32.0],
+    "n3": [1.0, 32.0],
+    "rows": [1.0, 4.0],
+    "s0": [1.0, 512.0],
+    "s1": [1.0, 2048.0],
+    "s2": [1.0, 4096.0],
+    "s3": [1.0, 1024.0],
+    "source": [17.0, 5120.0],
+    "start": [0.0, 1024.0]
+   },
+   "values": {}
+  },
+  "pointwise_conv_unified": {
+   "op": "conv2d",
+   "format": "fp32",
+   "terms": [[["cin", "raw"], ["cout", "raw"], ["out_pixels", "tile"]], [["cin", "tile"], ["cout", "raw"], ["out_pixels", "tile"]]],
+   "coefficients": [0.9959666057555147, 13.452358071305573],
+   "max_rel_error": 0.006399058062047547,
+   "loo_max_rel_error": 0.015082174124201196,
+   "fitted_points": 8,
+   "range": {
+    "act": [0.0, 0.0],
+    "cin": [16.0, 256.0],
+    "cout": [16.0, 640.0],
+    "h_in": [7.0, 128.0],
+    "kh": [1.0, 1.0],
+    "kw": [1.0, 1.0],
+    "out_pixels": [49.0, 16384.0],
+    "ph": [0.0, 0.0],
+    "pw": [0.0, 0.0],
+    "residual": [0.0, 0.0],
+    "sh": [1.0, 1.0],
+    "sw": [1.0, 1.0],
+    "taps": [1.0, 1.0],
+    "w_in": [7.0, 128.0],
+    "x_p64": [0.0, 0.0],
+    "y_p64": [0.0, 0.0]
+   },
+   "values": {
+    "has_bias": [false],
+    "relu": [false],
+    "residual": [false]
+   },
+   "sweep": {
+    "variables": ["cin", "cout", "out_pixels", "taps", "sh", "residual", "act", "x_p64", "y_p64"],
+    "points": [
+     {"params": {"cin": 16, "cout": 16, "h_in": 128, "kh": 1, "sh": 1, "residual": false, "act": 0, "ph": 0, "pw": 0, "kw": 1, "w_in": 128, "sw": 1, "x_p64": 0, "y_p64": 0}, "kernel": {"h_in": 128, "kh": 1, "kw": 1, "ph": 0, "pw": 0, "sh": 1, "sw": 1, "cin": 16, "cout": 16, "w_in": 128, "act": 0, "has_bias": false, "relu": false, "residual": false, "x_p64": 0, "y_p64": 0}, "cycles": 60553},
+     {"params": {"cin": 16, "cout": 64, "h_in": 16, "kh": 1, "sh": 1, "residual": false, "act": 0, "ph": 0, "pw": 0, "kw": 1, "w_in": 16, "sw": 1, "x_p64": 0, "y_p64": 0}, "kernel": {"h_in": 16, "kh": 1, "kw": 1, "ph": 0, "pw": 0, "sh": 1, "sw": 1, "cin": 16, "cout": 64, "w_in": 16, "act": 0, "has_bias": false, "relu": false, "residual": false, "x_p64": 0, "y_p64": 0}, "cycles": 3739},
+     {"params": {"cin": 64, "cout": 16, "h_in": 128, "kh": 1, "sh": 1, "residual": false, "act": 0, "ph": 0, "pw": 0, "kw": 1, "w_in": 128, "sw": 1, "x_p64": 0, "y_p64": 0}, "kernel": {"h_in": 128, "kh": 1, "kw": 1, "ph": 0, "pw": 0, "sh": 1, "sw": 1, "cin": 64, "cout": 16, "w_in": 128, "act": 0, "has_bias": false, "relu": false, "residual": false, "x_p64": 0, "y_p64": 0}, "cycles": 158857},
+     {"params": {"cin": 128, "cout": 16, "h_in": 16, "kh": 1, "sh": 1, "residual": false, "act": 0, "ph": 0, "pw": 0, "kw": 1, "w_in": 16, "sw": 1, "x_p64": 0, "y_p64": 0}, "kernel": {"h_in": 16, "kh": 1, "kw": 1, "ph": 0, "pw": 0, "sh": 1, "sw": 1, "cin": 128, "cout": 16, "w_in": 16, "act": 0, "has_bias": false, "relu": false, "residual": false, "x_p64": 0, "y_p64": 0}, "cycles": 4539},
+     {"params": {"cin": 128, "cout": 16, "h_in": 128, "kh": 1, "sh": 1, "residual": false, "act": 0, "ph": 0, "pw": 0, "kw": 1, "w_in": 128, "sw": 1, "x_p64": 0, "y_p64": 0}, "kernel": {"h_in": 128, "kh": 1, "kw": 1, "ph": 0, "pw": 0, "sh": 1, "sw": 1, "cin": 128, "cout": 16, "w_in": 128, "act": 0, "has_bias": false, "relu": false, "residual": false, "x_p64": 0, "y_p64": 0}, "cycles": 289929},
+     {"params": {"cin": 128, "cout": 64, "h_in": 7, "kh": 1, "sh": 1, "residual": false, "act": 0, "ph": 0, "pw": 0, "kw": 1, "w_in": 7, "sw": 1, "x_p64": 0, "y_p64": 0}, "kernel": {"h_in": 7, "kh": 1, "kw": 1, "ph": 0, "pw": 0, "sh": 1, "sw": 1, "cin": 128, "cout": 64, "w_in": 7, "act": 0, "has_bias": false, "relu": false, "residual": false, "x_p64": 0, "y_p64": 0}, "cycles": 9042},
+     {"params": {"cin": 128, "cout": 640, "h_in": 14, "kh": 1, "sh": 1, "residual": false, "act": 0, "ph": 0, "pw": 0, "kw": 1, "w_in": 14, "sw": 1, "x_p64": 0, "y_p64": 0}, "kernel": {"h_in": 14, "kh": 1, "kw": 1, "ph": 0, "pw": 0, "sh": 1, "sw": 1, "cin": 128, "cout": 640, "w_in": 14, "act": 0, "has_bias": false, "relu": false, "residual": false, "x_p64": 0, "y_p64": 0}, "cycles": 180507},
+     {"params": {"cin": 256, "cout": 128, "h_in": 28, "kh": 1, "sh": 1, "residual": false, "act": 0, "ph": 0, "pw": 0, "kw": 1, "w_in": 28, "sw": 1, "x_p64": 0, "y_p64": 0}, "kernel": {"h_in": 28, "kh": 1, "kw": 1, "ph": 0, "pw": 0, "sh": 1, "sw": 1, "cin": 256, "cout": 128, "w_in": 28, "act": 0, "has_bias": false, "relu": false, "residual": false, "x_p64": 0, "y_p64": 0}, "cycles": 250952}
+    ],
+    "skipped": 0
+   }
+  },
+  "pointwise_conv_unified_bias": {
+   "op": "conv2d",
+   "format": "fp32",
+   "terms": [[["cin", "raw"], ["cout", "raw"], ["out_pixels", "tile"]], [["cin", "tile"], ["cout", "raw"], ["out_pixels", "tile"]]],
+   "coefficients": [0.9910249825498477, 15.576194469307183],
+   "max_rel_error": 0.0098465019461208,
+   "loo_max_rel_error": 0.016953901189248135,
+   "fitted_points": 8,
+   "range": {
+    "act": [0.0, 0.0],
+    "cin": [16.0, 256.0],
+    "cout": [16.0, 640.0],
+    "h_in": [7.0, 128.0],
+    "kh": [1.0, 1.0],
+    "kw": [1.0, 1.0],
+    "out_pixels": [49.0, 16384.0],
+    "ph": [0.0, 0.0],
+    "pw": [0.0, 0.0],
+    "residual": [0.0, 0.0],
+    "sh": [1.0, 1.0],
+    "sw": [1.0, 1.0],
+    "taps": [1.0, 1.0],
+    "w_in": [7.0, 128.0],
+    "x_p64": [0.0, 0.0],
+    "y_p64": [0.0, 0.0]
+   },
+   "values": {
+    "has_bias": [true],
+    "relu": [false],
+    "residual": [false]
+   },
+   "sweep": {
+    "variables": ["cin", "cout", "out_pixels", "taps", "sh", "residual", "act", "x_p64", "y_p64"],
+    "points": [
+     {"params": {"cin": 16, "cout": 16, "h_in": 128, "kh": 1, "sh": 1, "residual": false, "act": 0, "ph": 0, "pw": 0, "kw": 1, "w_in": 128, "sw": 1, "x_p64": 0, "y_p64": 0}, "kernel": {"h_in": 128, "kh": 1, "kw": 1, "ph": 0, "pw": 0, "sh": 1, "sw": 1, "cin": 16, "cout": 16, "w_in": 128, "act": 0, "has_bias": true, "relu": false, "residual": false, "x_p64": 0, "y_p64": 0}, "cycles": 64649},
+     {"params": {"cin": 16, "cout": 64, "h_in": 16, "kh": 1, "sh": 1, "residual": false, "act": 0, "ph": 0, "pw": 0, "kw": 1, "w_in": 16, "sw": 1, "x_p64": 0, "y_p64": 0}, "kernel": {"h_in": 16, "kh": 1, "kw": 1, "ph": 0, "pw": 0, "sh": 1, "sw": 1, "cin": 16, "cout": 64, "w_in": 16, "act": 0, "has_bias": true, "relu": false, "residual": false, "x_p64": 0, "y_p64": 0}, "cycles": 3995},
+     {"params": {"cin": 64, "cout": 16, "h_in": 128, "kh": 1, "sh": 1, "residual": false, "act": 0, "ph": 0, "pw": 0, "kw": 1, "w_in": 128, "sw": 1, "x_p64": 0, "y_p64": 0}, "kernel": {"h_in": 128, "kh": 1, "kw": 1, "ph": 0, "pw": 0, "sh": 1, "sw": 1, "cin": 64, "cout": 16, "w_in": 128, "act": 0, "has_bias": true, "relu": false, "residual": false, "x_p64": 0, "y_p64": 0}, "cycles": 162953},
+     {"params": {"cin": 128, "cout": 16, "h_in": 16, "kh": 1, "sh": 1, "residual": false, "act": 0, "ph": 0, "pw": 0, "kw": 1, "w_in": 16, "sw": 1, "x_p64": 0, "y_p64": 0}, "kernel": {"h_in": 16, "kh": 1, "kw": 1, "ph": 0, "pw": 0, "sh": 1, "sw": 1, "cin": 128, "cout": 16, "w_in": 16, "act": 0, "has_bias": true, "relu": false, "residual": false, "x_p64": 0, "y_p64": 0}, "cycles": 4603},
+     {"params": {"cin": 128, "cout": 16, "h_in": 128, "kh": 1, "sh": 1, "residual": false, "act": 0, "ph": 0, "pw": 0, "kw": 1, "w_in": 128, "sw": 1, "x_p64": 0, "y_p64": 0}, "kernel": {"h_in": 128, "kh": 1, "kw": 1, "ph": 0, "pw": 0, "sh": 1, "sw": 1, "cin": 128, "cout": 16, "w_in": 128, "act": 0, "has_bias": true, "relu": false, "residual": false, "x_p64": 0, "y_p64": 0}, "cycles": 294025},
+     {"params": {"cin": 128, "cout": 64, "h_in": 7, "kh": 1, "sh": 1, "residual": false, "act": 0, "ph": 0, "pw": 0, "kw": 1, "w_in": 7, "sw": 1, "x_p64": 0, "y_p64": 0}, "kernel": {"h_in": 7, "kh": 1, "kw": 1, "ph": 0, "pw": 0, "sh": 1, "sw": 1, "cin": 128, "cout": 64, "w_in": 7, "act": 0, "has_bias": true, "relu": false, "residual": false, "x_p64": 0, "y_p64": 0}, "cycles": 9170},
+     {"params": {"cin": 128, "cout": 640, "h_in": 14, "kh": 1, "sh": 1, "residual": false, "act": 0, "ph": 0, "pw": 0, "kw": 1, "w_in": 14, "sw": 1, "x_p64": 0, "y_p64": 0}, "kernel": {"h_in": 14, "kh": 1, "kw": 1, "ph": 0, "pw": 0, "sh": 1, "sw": 1, "cin": 128, "cout": 640, "w_in": 14, "act": 0, "has_bias": true, "relu": false, "residual": false, "x_p64": 0, "y_p64": 0}, "cycles": 183067},
+     {"params": {"cin": 256, "cout": 128, "h_in": 28, "kh": 1, "sh": 1, "residual": false, "act": 0, "ph": 0, "pw": 0, "kw": 1, "w_in": 28, "sw": 1, "x_p64": 0, "y_p64": 0}, "kernel": {"h_in": 28, "kh": 1, "kw": 1, "ph": 0, "pw": 0, "sh": 1, "sw": 1, "cin": 256, "cout": 128, "w_in": 28, "act": 0, "has_bias": true, "relu": false, "residual": false, "x_p64": 0, "y_p64": 0}, "cycles": 252744}
+    ],
+    "skipped": 0
+   }
+  },
+  "pointwise_conv_unified_bn_activation": {
+   "op": "conv2d",
+   "reason": "the compiler's queries of this op name no parameters this kernel accepts"
+  },
+  "pwconv2d_cm": {
+   "op": "pwconv2d_cm",
+   "format": "fp32",
+   "terms": [[["pwconv2d_cm_cycles", "raw"]]],
+   "coefficients": [1.0000000000000002],
+   "max_rel_error": 2.220446049250313e-16,
+   "loo_max_rel_error": 1.1872007420075208e-15,
+   "fitted_points": 67,
+   "range": {
+    "act": [0.0, 2.0],
+    "cin": [3.0, 512.0],
+    "cout": [4.0, 640.0],
+    "h": [4.0, 128.0],
+    "pad": [1.0, 2.0],
+    "plane": [30.0, 17160.0],
+    "res": [0.0, 1.0],
+    "w": [4.0, 128.0]
+   },
+   "values": {
+    "res": [false, true]
+   }
+  },
+  "regroup_rows": {
+   "op": "regroup_rows",
+   "format": "fp32",
+   "terms": [[["regroup_rows_cycles", "raw"]]],
+   "coefficients": [0.9999999999999998],
+   "max_rel_error": 2.220446049250313e-16,
+   "loo_max_rel_error": 5.328550151974973e-16,
+   "fitted_points": 44,
+   "range": {
+    "count": [1.0, 8192.0],
+    "join": [0.0, 1.0],
+    "regroup_rows_cycles": [4.0, 24578.0],
+    "slots": [2.0, 128.0],
+    "width": [1.0, 64.0]
+   },
+   "values": {
+    "join": [false, true]
+   }
+  },
+  "resize_bilinear_tm": {
+   "op": "resize_bilinear",
+   "format": "fp32",
+   "terms": [[["resize_bilinear_tm_cycles", "raw"]]],
+   "coefficients": [1.0],
+   "max_rel_error": 0.0,
+   "loo_max_rel_error": 2.1053118096595562e-16,
+   "fitted_points": 59,
+   "range": {
+    "align_corners": [0.0, 1.0],
+    "channels": [1.0, 512.0],
+    "h_in": [4.0, 64.0],
+    "h_out": [4.0, 128.0],
+    "w_in": [4.0, 64.0],
+    "w_out": [4.0, 128.0]
+   },
+   "values": {}
+  },
+  "rmsnorm_rows": {
+   "op": "rmsnorm_rows",
+   "format": "fp32",
+   "terms": [[["rmsnorm_rows_cycles", "raw"]]],
+   "coefficients": [1.0],
+   "max_rel_error": 0.0,
+   "loo_max_rel_error": 2.9605947323337506e-16,
+   "fitted_points": 32,
+   "range": {
+    "act": [0.0, 0.0],
+    "features": [64.0, 384.0],
+    "tokens": [1.0, 64.0],
+    "weight": [0.0, 1.0]
+   },
+   "values": {
+    "modulate": [false],
+    "weight": [false, true]
+   }
+  },
+  "rope": {
+   "op": "rope",
+   "format": "fp32",
+   "terms": [[["rope_cycles", "raw"]]],
+   "coefficients": [0.9999999999999998],
+   "max_rel_error": 2.220446049250313e-16,
+   "loo_max_rel_error": 2.220446049250313e-16,
+   "fitted_points": 40,
+   "range": {
+    "head_dim": [32.0, 128.0],
+    "heads": [1.0, 8.0],
+    "tokens": [4.0, 128.0]
+   },
+   "values": {}
+  },
+  "rope_tm": {
+   "op": "rope_tm",
+   "format": "fp32",
+   "terms": [[["rope_tm_cycles", "raw"]]],
+   "coefficients": [0.9999999999999998],
+   "max_rel_error": 2.220446049250313e-16,
+   "loo_max_rel_error": 2.220446049250313e-16,
+   "fitted_points": 18,
+   "range": {
+    "features": [64.0, 256.0],
+    "head_dim": [32.0, 64.0],
+    "start": [0.0, 0.0],
+    "tokens": [4.0, 64.0],
+    "width": [64.0, 256.0]
+   },
+   "values": {}
+  },
+  "softmax_columns": {
+   "op": "softmax",
+   "reason": "the compiler's queries of this op name no parameters this kernel accepts"
+  },
+  "softmax_columns_packed": {
+   "op": "softmax",
+   "reason": "the compiler's queries of this op name no parameters this kernel accepts"
+  },
+  "softmax_rows": {
+   "op": "softmax",
+   "format": "fp32",
+   "terms": [[["rows", "raw"]], []],
+   "coefficients": [18.004080285830792, 17.98848408515661],
+   "max_rel_error": 0.00021335246010889541,
+   "loo_max_rel_error": 0.00043047783039114757,
+   "fitted_points": 7,
+   "range": {
+    "dim": [1.0, 1.0],
+    "n": [128.0, 128.0],
+    "rows": [1.0, 128.0],
+    "seed": [0.0, 0.0]
+   },
+   "values": {},
+   "sweep": {
+    "variables": ["rows", "n"],
+    "points": [
+     {"params": {"dim": 1, "rows": 1, "n": 128}, "kernel": {"rows": 1, "n": 128, "dim": 1, "scale": 5.0, "seed": 0}, "cycles": 36},
+     {"params": {"dim": 1, "rows": 2, "n": 128}, "kernel": {"rows": 2, "n": 128, "dim": 1, "scale": 5.0, "seed": 0}, "cycles": 54},
+     {"params": {"dim": 1, "rows": 4, "n": 128}, "kernel": {"rows": 4, "n": 128, "dim": 1, "scale": 5.0, "seed": 0}, "cycles": 90},
+     {"params": {"dim": 1, "rows": 16, "n": 128}, "kernel": {"rows": 16, "n": 128, "dim": 1, "scale": 5.0, "seed": 0}, "cycles": 306},
+     {"params": {"dim": 1, "rows": 32, "n": 128}, "kernel": {"rows": 32, "n": 128, "dim": 1, "scale": 5.0, "seed": 0}, "cycles": 594},
+     {"params": {"dim": 1, "rows": 64, "n": 128}, "kernel": {"rows": 64, "n": 128, "dim": 1, "scale": 5.0, "seed": 0}, "cycles": 1170},
+     {"params": {"dim": 1, "rows": 128, "n": 128}, "kernel": {"rows": 128, "n": 128, "dim": 1, "scale": 5.0, "seed": 0}, "cycles": 2323}
+    ],
+    "skipped": 0
+   }
+  },
+  "softmax_rows_long": {
+   "op": "softmax",
+   "format": "fp32",
+   "terms": [[["rows", "raw"], ["n", "raw"]], [], [["rows", "raw"]]],
+   "coefficients": [0.2100011968326345, 17.99080421408056, 6.003808776117985],
+   "max_rel_error": 8.086904315618426e-05,
+   "loo_max_rel_error": 0.00016225863990867857,
+   "fitted_points": 13,
+   "range": {
+    "dim": [1.0, 1.0],
+    "n": [200.0, 300.0],
+    "rows": [1.0, 128.0],
+    "seed": [0.0, 0.0]
+   },
+   "values": {},
+   "sweep": {
+    "variables": ["rows", "n"],
+    "points": [
+     {"params": {"dim": 1, "rows": 1, "n": 200}, "kernel": {"rows": 1, "n": 200, "dim": 1, "scale": 5.0, "seed": 0}, "cycles": 66},
+     {"params": {"dim": 1, "rows": 1, "n": 300}, "kernel": {"rows": 1, "n": 300, "dim": 1, "scale": 5.0, "seed": 0}, "cycles": 87},
+     {"params": {"dim": 1, "rows": 2, "n": 200}, "kernel": {"rows": 2, "n": 200, "dim": 1, "scale": 5.0, "seed": 0}, "cycles": 114},
+     {"params": {"dim": 1, "rows": 4, "n": 200}, "kernel": {"rows": 4, "n": 200, "dim": 1, "scale": 5.0, "seed": 0}, "cycles": 210},
+     {"params": {"dim": 1, "rows": 4, "n": 300}, "kernel": {"rows": 4, "n": 300, "dim": 1, "scale": 5.0, "seed": 0}, "cycles": 294},
+     {"params": {"dim": 1, "rows": 8, "n": 200}, "kernel": {"rows": 8, "n": 200, "dim": 1, "scale": 5.0, "seed": 0}, "cycles": 402},
+     {"params": {"dim": 1, "rows": 8, "n": 300}, "kernel": {"rows": 8, "n": 300, "dim": 1, "scale": 5.0, "seed": 0}, "cycles": 570},
+     {"params": {"dim": 1, "rows": 16, "n": 200}, "kernel": {"rows": 16, "n": 200, "dim": 1, "scale": 5.0, "seed": 0}, "cycles": 786},
+     {"params": {"dim": 1, "rows": 16, "n": 300}, "kernel": {"rows": 16, "n": 300, "dim": 1, "scale": 5.0, "seed": 0}, "cycles": 1122},
+     {"params": {"dim": 1, "rows": 32, "n": 200}, "kernel": {"rows": 32, "n": 200, "dim": 1, "scale": 5.0, "seed": 0}, "cycles": 1554},
+     {"params": {"dim": 1, "rows": 64, "n": 200}, "kernel": {"rows": 64, "n": 200, "dim": 1, "scale": 5.0, "seed": 0}, "cycles": 3090},
+     {"params": {"dim": 1, "rows": 64, "n": 300}, "kernel": {"rows": 64, "n": 300, "dim": 1, "scale": 5.0, "seed": 0}, "cycles": 4434},
+     {"params": {"dim": 1, "rows": 128, "n": 200}, "kernel": {"rows": 128, "n": 200, "dim": 1, "scale": 5.0, "seed": 0}, "cycles": 6163}
+    ],
+    "skipped": 0
+   }
+  },
+  "softmax_rows_partial": {
+   "op": "softmax",
+   "format": "fp32",
+   "terms": [[], [["rows", "raw"]], [["n", "raw"]], [["rows", "raw"], ["n", "raw"]]],
+   "coefficients": [82.60903875960835, 11.840340628367937, -0.5186079344391947, 0.08927561428256148],
+   "max_rel_error": 0.2263047292488749,
+   "loo_max_rel_error": 0.41202136238399145,
+   "fitted_points": 17,
+   "range": {
+    "dim": [1.0, 1.0],
+    "n": [32.0, 128.0],
+    "rows": [1.0, 128.0],
+    "seed": [0.0, 0.0]
+   },
+   "values": {},
+   "sweep": {
+    "variables": ["rows", "n"],
+    "points": [
+     {"params": {"dim": 1, "rows": 1, "n": 32}, "kernel": {"rows": 1, "n": 32, "dim": 1, "scale": 5.0, "seed": 0}, "cycles": 104},
+     {"params": {"dim": 1, "rows": 1, "n": 64}, "kernel": {"rows": 1, "n": 64, "dim": 1, "scale": 5.0, "seed": 0}, "cycles": 69},
+     {"params": {"dim": 1, "rows": 1, "n": 128}, "kernel": {"rows": 1, "n": 128, "dim": 1, "scale": 5.0, "seed": 0}, "cycles": 51},
+     {"params": {"dim": 1, "rows": 2, "n": 64}, "kernel": {"rows": 2, "n": 64, "dim": 1, "scale": 5.0, "seed": 0}, "cycles": 69},
+     {"params": {"dim": 1, "rows": 2, "n": 128}, "kernel": {"rows": 2, "n": 128, "dim": 1, "scale": 5.0, "seed": 0}, "cycles": 79},
+     {"params": {"dim": 1, "rows": 4, "n": 32}, "kernel": {"rows": 4, "n": 32, "dim": 1, "scale": 5.0, "seed": 0}, "cycles": 104},
+     {"params": {"dim": 1, "rows": 4, "n": 64}, "kernel": {"rows": 4, "n": 64, "dim": 1, "scale": 5.0, "seed": 0}, "cycles": 115},
+     {"params": {"dim": 1, "rows": 4, "n": 128}, "kernel": {"rows": 4, "n": 128, "dim": 1, "scale": 5.0, "seed": 0}, "cycles": 135},
+     {"params": {"dim": 1, "rows": 8, "n": 32}, "kernel": {"rows": 8, "n": 32, "dim": 1, "scale": 5.0, "seed": 0}, "cycles": 185},
+     {"params": {"dim": 1, "rows": 16, "n": 64}, "kernel": {"rows": 16, "n": 64, "dim": 1, "scale": 5.0, "seed": 0}, "cycles": 391},
+     {"params": {"dim": 1, "rows": 16, "n": 128}, "kernel": {"rows": 16, "n": 128, "dim": 1, "scale": 5.0, "seed": 0}, "cycles": 471},
+     {"params": {"dim": 1, "rows": 32, "n": 32}, "kernel": {"rows": 32, "n": 32, "dim": 1, "scale": 5.0, "seed": 0}, "cycles": 671},
+     {"params": {"dim": 1, "rows": 32, "n": 64}, "kernel": {"rows": 32, "n": 64, "dim": 1, "scale": 5.0, "seed": 0}, "cycles": 759},
+     {"params": {"dim": 1, "rows": 32, "n": 128}, "kernel": {"rows": 32, "n": 128, "dim": 1, "scale": 5.0, "seed": 0}, "cycles": 919},
+     {"params": {"dim": 1, "rows": 64, "n": 128}, "kernel": {"rows": 64, "n": 128, "dim": 1, "scale": 5.0, "seed": 0}, "cycles": 1815},
+     {"params": {"dim": 1, "rows": 128, "n": 64}, "kernel": {"rows": 128, "n": 64, "dim": 1, "scale": 5.0, "seed": 0}, "cycles": 2968},
+     {"params": {"dim": 1, "rows": 128, "n": 128}, "kernel": {"rows": 128, "n": 128, "dim": 1, "scale": 5.0, "seed": 0}, "cycles": 3608}
+    ],
+    "skipped": 0
+   }
+  },
+  "splice_lanes": {
+   "op": "splice_lanes",
+   "format": "fp32",
+   "terms": [[["splice_lanes_cycles", "raw"]]],
+   "coefficients": [1.0000000000000004],
+   "max_rel_error": 4.440892098500626e-16,
+   "loo_max_rel_error": 6.645114723133913e-16,
+   "fitted_points": 43,
+   "range": {
+    "c_a": [1.0, 1024.0],
+    "c_b": [1.0, 1024.0],
+    "rows": [1.0, 2048.0],
+    "splice_lanes_cycles": [8.0, 36869.0],
+    "start": [0.0, 200.0],
+    "take": [1.0, 1024.0]
+   },
+   "values": {
+    "join": [true]
+   }
+  },
+  "swiglu_gate": {
+   "op": "swiglu_gate",
+   "format": "fp32",
+   "terms": [[["swiglu_gate_cycles", "raw"]]],
+   "coefficients": [1.0],
+   "max_rel_error": 0.0,
+   "loo_max_rel_error": 0.0,
+   "fitted_points": 53,
+   "range": {
+    "channels": [1.0, 4096.0],
+    "gate": [0.0, 14.0],
+    "swiglu_gate_cycles": [4.0, 24578.0],
+    "tokens": [1.0, 4096.0]
+   },
+   "values": {}
+  }
+ }
+}

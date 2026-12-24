@@ -38,6 +38,7 @@ py_library(
     srcs = glob(["src/ipu_compiler/**/*.py"]),
     data = [
         "//kernels:all_kernels",
+        "src/ipu_compiler/data/cycles.json",  # cost.py's fitted cycle models
     ],
     imports = ["src"],
     deps = [
@@ -61,6 +62,20 @@ py_pytest_test(
     name = "test_storage",
     size = "small",
     srcs = ["test/test_storage.py"],
+    data = ["pytest.ini"],
+    deps = [
+        ":ipu_compiler_lib",
+        requirement("pytest"),
+    ],
+)
+
+# Kernel cycle models (data/cycles.json, from fit_cycles.py): every routed
+# kernel covered; the points of the fitted models, the only ones the file
+# keeps, reproduced and agreeing with fresh emulator runs.
+py_pytest_test(
+    name = "test_cost",
+    size = "medium",
+    srcs = ["test/test_cost.py"],
     data = ["pytest.ini"],
     deps = [
         ":ipu_compiler_lib",
