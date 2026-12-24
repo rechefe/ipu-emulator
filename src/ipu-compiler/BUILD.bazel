@@ -249,6 +249,7 @@ py_pytest_test(
         "test/test_zoo.py",
     ],
     data = ["pytest.ini"] + glob(["graphs/*.pt2"]),
+    imports = ["test"],
     deps = [
         ":ipu_compiler_lib",
         requirement("pytest"),

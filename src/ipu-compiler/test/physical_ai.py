@@ -227,6 +227,14 @@ CASES: dict[str, Callable[[], tuple[nn.Module, tuple[torch.Tensor, ...]]]] = {
     "mean token": lambda: (Fn(lambda s, x: s.l(x.mean(1)), l=L(128, 32)), (R(1, 12, 128),)),
     "largest token": lambda: (Fn(lambda s, x: s.l(x.max(1)[0]), l=L(128, 32)), (R(1, 12, 128),)),
     "normalize": lambda: (Fn(lambda s, x: F.normalize(x, dim=-1)), (R(1, 12, 128),)),
+    "normalize, its norm spelled out": lambda: (
+        Fn(lambda s, x: x / x.pow(2).sum(-1, keepdim=True).pow(0.5).clamp(min=1e-12)),
+        (R(1, 12, 128),),
+    ),
+    "normalize, a root of its squares": lambda: (
+        Fn(lambda s, x: x / x.pow(2).sum(-1, keepdim=True).sqrt().clamp(min=1e-12)),
+        (R(1, 12, 128),),
+    ),
     "bilinear": lambda: (
         _mlp(nn.Conv2d(32, 32, 1), nn.Upsample(scale_factor=2, mode="bilinear")), (R(1, 32, 8, 8),)),
     "nearest": lambda: (

@@ -363,6 +363,29 @@ def _tanh_gate(graph: Graph, value: object, x: str) -> bool:
 _L2_EPS = 1e-6
 
 
+def _normed(graph: Graph, value: str) -> str | None:
+    """``x`` when ``value`` is ``||x||_2`` over the last axis, kept: one op, or
+    ``(sum(x^2))^0.5`` (what torch 2.14 decomposes that op into)."""
+    norm = _made_by(graph, value, "aten.linalg_vector_norm.default")
+    if norm is None:
+        root = _made_by(graph, value, "aten.pow.Tensor_Scalar", "aten.sqrt.default")
+        if root is None or root.args[1:] not in ((), (0.5,)):
+            return None
+        norm = _made_by(graph, root.args[0], "aten.sum.dim_IntList")
+        square = _made_by(graph, norm.args[0], "aten.pow.Tensor_Scalar") if norm else None
+        if norm is None or square is None or square.args[1] != 2:
+            return None
+        x = square.args[0]
+    else:
+        x = norm.args[0]
+        if norm.arguments()["ord"] != 2:
+            return None
+    a = norm.arguments()
+    rank = len(graph.values[x].shape)
+    last = a["dim"] is not None and [d % rank for d in a["dim"]] == [rank - 1]
+    return x if last and a["keepdim"] and a["dtype"] is None else None
+
+
 def _l2_norm(graph: Graph, node: Node, values: dict[str, Value]) -> list[Node] | None:
     x, by = node.args
     if not isinstance(x, str) or not isinstance(by, str):
@@ -377,14 +400,7 @@ def _l2_norm(graph: Graph, node: Node, values: dict[str, Value]) -> list[Node] |
         if low is None or a["max"] is not None or not 0 <= low <= _L2_EPS:
             return None
         by, eps = clamp.args[0], low
-    norm = _made_by(graph, by, "aten.linalg_vector_norm.default")
-    if norm is None:
-        return None
-    a = norm.arguments()
-    last = a["dim"] is not None and [d % len(shape) for d in a["dim"]] == [len(shape) - 1]
-    if a["self"] != x or a["ord"] != 2 or not last or not a["keepdim"] or a["dtype"] is not None:
-        return None
-    if graph.values[node.out].shape != shape:
+    if _normed(graph, by) != x or graph.values[node.out].shape != shape:
         return None
     f, aten = shape[-1], torch.ops.aten
     out, one = node.out, (*shape[:-1], 1)

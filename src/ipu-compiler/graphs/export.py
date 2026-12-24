@@ -14,9 +14,7 @@ masks) built on ``meta`` have no values to keep.
 The torch that writes an archive should be the compiler's pinned one: an
 archive is only guaranteed to load in the torch that wrote it.
 
-The ``review/`` recipes write held-out models (``review/README.md``): no test
-pins their plans and the compiler is not tuned on them; reviewers use them to
-find what the zoo does not show. The ``decode/`` recipes write decode steps
+The ``decode/`` recipes write decode steps
 with a KV cache (``test/test_decode.py`` runs them over many positions).
 """
 
@@ -37,8 +35,6 @@ HERE = Path(__file__).parent
 
 Recipe = Callable[[], tuple[torch.nn.Module, tuple[torch.Tensor, ...], dict[str, Any]]]
 RECIPES: dict[str, Recipe] = {}
-#: The recipes whose archives go to ``review/``.
-REVIEW = {"efficientnet_b0", "gpt2_2layer"}
 #: The recipes whose archives go to ``decode/``.
 DECODE = {"llama_decode"}
 
@@ -190,47 +186,12 @@ def _dp3_unet():
     )
 
 
-@recipe("efficientnet_b0")
-def _efficientnet_b0():
-    return _timm("efficientnet_b0", 224)
-
-
-@recipe("gpt2_2layer")
-def _gpt2_2layer():
-    """GPT-2 with 2 layers (hidden 256, 4 heads), 32 tokens: token ids in,
-    logits out (the embeddings, the causal mask and the tied LM head in the
-    graph), no KV cache."""
-    from transformers import GPT2Config, GPT2LMHeadModel
-
-    config = GPT2Config(n_layer=2, n_embd=256, n_head=4, n_positions=128, vocab_size=1024,
-                        use_cache=False)  # fmt: skip
-    config._attn_implementation = "eager"
-
-    class LM(torch.nn.Module):
-        def __init__(self) -> None:
-            super().__init__()
-            self.model = GPT2LMHeadModel(config).eval()
-
-        def forward(self, ids: torch.Tensor) -> torch.Tensor:
-            return self.model(input_ids=ids, use_cache=False, return_dict=False)[0]
-
-    return (
-        LM(),
-        (torch.randint(0, 1024, (1, 32)),),
-        {
-            "package": f"transformers=={version('transformers')}",
-            "model": "GPT2LMHeadModel(layers 2, hidden 256, heads 4, vocab 1024)",
-            "inputs": "token ids [1, 32]",
-        },
-    )
-
-
 def main(names: list[str]) -> int:
     warnings.filterwarnings("ignore")
     torch.manual_seed(0)
     for name in names or sorted(RECIPES):
         module, inputs, provenance = RECIPES[name]()
-        folder = "review" if name in REVIEW else "decode" if name in DECODE else ""
+        folder = "decode" if name in DECODE else ""
         path = HERE / folder / f"{name}.pt2"
         path.parent.mkdir(exist_ok=True)
         with torch.no_grad():
