@@ -50,6 +50,14 @@ py_library(
     ] + [requirement(dep) for dep in RUNTIME_DEPS],
 )
 
+# bazel run //src/ipu-compiler:ipu_compiler -- dp3 [--small] [--run] [--tables]
+py_binary(
+    name = "ipu_compiler",
+    srcs = ["src/ipu_compiler/__main__.py"],
+    main = "src/ipu_compiler/__main__.py",
+    deps = [":ipu_compiler_lib"],
+)
+
 # mypy over the library (tools/typecheck.bzl). `medium`: it reads torch's stubs.
 mypy_test(
     name = "mypy",
@@ -81,6 +89,49 @@ py_pytest_test(
     ],
 )
 
+# Concatenation as a concat_rows step (a host-made part, a reader through two
+# nodes, a nested or a shared concatenation).
+py_pytest_test(
+    name = "test_concat",
+    size = "medium",
+    srcs = ["test/test_concat.py"],
+    data = ["pytest.ini"],
+    deps = [
+        ":ipu_compiler_lib",
+        requirement("pytest"),
+    ],
+)
+
+# Models a legalisation rule must not take for the one it rewrites, on the host
+# and on the emulator.
+py_pytest_test(
+    name = "test_near_miss",
+    size = "medium",
+    srcs = ["test/test_near_miss.py"],
+    data = ["pytest.ini"],
+    deps = [
+        ":ipu_compiler_lib",
+        requirement("numpy"),
+        requirement("pytest"),
+        requirement("torch"),
+    ],
+)
+
+# Hand-overs a kernel converts (permute_rows, regroup_rows, cm_tm_convert), and an unfold and
+# a fold run on the emulator.
+py_pytest_test(
+    name = "test_relayout",
+    size = "medium",
+    srcs = ["test/test_relayout.py"],
+    data = ["pytest.ini"],
+    deps = [
+        ":ipu_compiler_lib",
+        requirement("numpy"),
+        requirement("pytest"),
+        requirement("torch"),
+    ],
+)
+
 # Every routed kernel is reached by selection over the zoo and the test blocks,
 # or listed in expected_kernels.py with why.
 py_pytest_test(
@@ -95,6 +146,47 @@ py_pytest_test(
         ":ipu_compiler_lib",
         ":test_blocks",
         requirement("pytest"),
+    ],
+)
+
+# The channel-major convolutions (pwconv2d_cm, dwconv2d_cm, conv2d_cm_s1/s2/cps)
+# covering a model alone, run on the emulator.
+py_pytest_test(
+    name = "test_channel_major",
+    size = "medium",
+    srcs = ["test/test_channel_major.py"],
+    data = ["pytest.ini"],
+    deps = [
+        ":ipu_compiler_lib",
+        requirement("pytest"),
+    ],
+)
+
+# Torch semantics once lost silently (K/V broadcast, bool masks, in-place inputs,
+# random ops) and the executor's own checks (rows read in place, no halt).
+py_pytest_test(
+    name = "test_semantics",
+    size = "medium",
+    srcs = ["test/test_semantics.py"],
+    data = ["pytest.ini"],
+    deps = [
+        ":ipu_compiler_lib",
+        requirement("numpy"),
+        requirement("pytest"),
+        requirement("torch"),
+    ],
+)
+
+# Legalisation: each rewrite keeps the graph's values; where it applies and where not.
+py_pytest_test(
+    name = "test_rewrite",
+    size = "medium",
+    srcs = ["test/test_rewrite.py"],
+    data = ["pytest.ini"],
+    deps = [
+        ":ipu_compiler_lib",
+        requirement("pytest"),
+        requirement("torch"),
     ],
 )
 
@@ -127,6 +219,19 @@ py_pytest_test(
     name = "test_archive",
     size = "small",
     srcs = ["test/test_archive.py"],
+    data = ["pytest.ini"],
+    deps = [
+        ":ipu_compiler_lib",
+        requirement("pytest"),
+    ],
+)
+
+# The command line: --run compares every output and every input written in
+# place; a plan that does not fit XMEM is not run.
+py_pytest_test(
+    name = "test_cli",
+    size = "small",
+    srcs = ["test/test_cli.py"],
     data = ["pytest.ini"],
     deps = [
         ":ipu_compiler_lib",
@@ -180,6 +285,34 @@ py_library(
     deps = [requirement("torch")],
 )
 
+# Small blocks of the zoo's op families run on the emulator against torch.
+py_pytest_test(
+    name = "test_blocks_run",
+    size = "large",
+    srcs = ["test/test_blocks_run.py"],
+    data = ["pytest.ini"],
+    deps = [
+        ":ipu_compiler_lib",
+        ":test_blocks",
+        requirement("pytest"),
+    ],
+)
+
+# Blocks of robot policies and world models, all on kernels, against torch.
+py_pytest_test(
+    name = "test_physical_ai",
+    size = "large",
+    srcs = ["test/test_physical_ai.py"],
+    data = ["pytest.ini"],
+    deps = [
+        ":ipu_compiler_lib",
+        ":test_blocks",
+        requirement("numpy"),
+        requirement("pytest"),
+        requirement("torch"),
+    ],
+)
+
 # The real DP3 step covered: kernels, aliases, seams, banks (no emulator run).
 py_pytest_test(
     name = "test_dp3_plan",
@@ -189,6 +322,49 @@ py_pytest_test(
     deps = [
         ":ipu_compiler_lib",
         requirement("pytest"),
+    ],
+)
+
+# The quarter-channel DP3 step compiled and run on the emulator, against torch
+# (the heavy tier: --config=full).
+py_pytest_test(
+    name = "test_dp3_run",
+    size = "enormous",
+    srcs = ["test/test_dp3_run.py"],
+    data = ["pytest.ini"],
+    deps = [
+        ":ipu_compiler_lib",
+        requirement("pytest"),
+    ],
+)
+
+# The banks: a streamed table's window, hand-overs resident or spilled by the
+# linear scan, a step that cannot fit failing the allocation.
+py_pytest_test(
+    name = "test_banks",
+    size = "medium",
+    srcs = ["test/test_banks.py"],
+    data = ["pytest.ini"],
+    deps = [
+        ":ipu_compiler_lib",
+        ":test_blocks",
+        requirement("pytest"),
+        requirement("torch"),
+    ],
+)
+
+# Cost-aware selection: variants ranked by predicted cycles, layout trading
+# them against rows through the host.
+py_pytest_test(
+    name = "test_cost_selection",
+    size = "medium",
+    srcs = ["test/test_cost_selection.py"],
+    data = ["pytest.ini"],
+    deps = [
+        ":ipu_compiler_lib",
+        ":test_blocks",
+        requirement("pytest"),
+        requirement("torch"),
     ],
 )
 
@@ -221,6 +397,33 @@ py_pytest_test(
     ],
 )
 
+# Random small graphs from fixed seeds: every pass verified, the legalised
+# graph's host evaluation against torch, a few run on the emulator.
+py_pytest_test(
+    name = "test_fuzz",
+    size = "large",
+    srcs = ["test/test_fuzz.py"],
+    data = ["pytest.ini"],
+    deps = [
+        ":ipu_compiler_lib",
+        requirement("pytest"),
+        requirement("torch"),
+    ],
+)
+
+# The convolutions the pattern reaches through the conv2d / dwconv2d query
+# schemas, the P64 storage variants offered, one channel-major stride-2 run.
+py_pytest_test(
+    name = "test_conv_schema",
+    size = "medium",
+    srcs = ["test/test_conv_schema.py"],
+    data = ["pytest.ini"],
+    deps = [
+        ":ipu_compiler_lib",
+        requirement("pytest"),
+    ],
+)
+
 # Kernel cycle models (data/cycles.json, from fit_cycles.py): every routed
 # kernel covered; the points of the fitted models, the only ones the file
 # keeps, reproduced and agreeing with fresh emulator runs.
@@ -232,6 +435,21 @@ py_pytest_test(
     deps = [
         ":ipu_compiler_lib",
         requirement("pytest"),
+    ],
+)
+
+# The same computation spelled other ways (operand order, method or function,
+# eps placement) is planned alike and gives the same values.
+py_pytest_test(
+    name = "test_spellings",
+    size = "medium",
+    srcs = ["test/test_spellings.py"],
+    data = ["pytest.ini"],
+    deps = [
+        ":ipu_compiler_lib",
+        requirement("numpy"),
+        requirement("pytest"),
+        requirement("torch"),
     ],
 )
 
@@ -257,6 +475,55 @@ py_pytest_test(
     ],
 )
 
+# KV-cache decode steps run through a Session on the emulator against torch: the
+# models of test/decode.py and the Hugging Face LLaMA step of graphs/decode/ (the
+# heavy tier: about an hour of emulation, in shards; test_session is the default
+# tier's).
+py_pytest_test(
+    name = "test_decode",
+    size = "enormous",
+    args = ["-p", "pytest_shard_plugin"],
+    shard_count = 6,
+    srcs = ["test/test_decode.py"],
+    data = ["pytest.ini"] + glob(["graphs/decode/*.pt2"]),
+    deps = [
+        ":ipu_compiler_lib",
+        ":test_decode_lib",
+        "//tools:pytest_shard_plugin",
+        requirement("numpy"),
+        requirement("pytest"),
+        requirement("torch"),
+    ],
+)
+
+# A Session call after call and two plans on one state; where a cache's rows are.
+py_pytest_test(
+    name = "test_session",
+    size = "large",
+    srcs = ["test/test_session.py"],
+    data = ["pytest.ini"],
+    deps = [
+        ":ipu_compiler_lib",
+        requirement("numpy"),
+        requirement("pytest"),
+        requirement("torch"),
+    ],
+)
+
+py_pytest_test(
+    name = "test_persistent",
+    size = "large",
+    srcs = ["test/test_persistent.py"],
+    data = ["pytest.ini"],
+    deps = [
+        ":ipu_compiler_lib",
+        ":test_decode_lib",
+        requirement("numpy"),
+        requirement("pytest"),
+        requirement("torch"),
+    ],
+)
+
 # SmolVLA's structure with KV caches (test/vla.py), proved in torch alone.
 py_library(
     name = "test_vla_lib",
@@ -273,6 +540,23 @@ py_pytest_test(
     data = ["pytest.ini"],
     deps = [
         ":test_vla_lib",
+        requirement("pytest"),
+        requirement("torch"),
+    ],
+)
+
+# The same on the emulator: a vision, a prefix and an expert plan, the expert's
+# session on the prefix's caches (the heavy tier: --config=full; one chunk is
+# minutes of emulation).
+py_pytest_test(
+    name = "test_vla",
+    size = "enormous",
+    srcs = ["test/test_vla.py"],
+    data = ["pytest.ini"],
+    deps = [
+        ":ipu_compiler_lib",
+        ":test_vla_lib",
+        requirement("numpy"),
         requirement("pytest"),
         requirement("torch"),
     ],
