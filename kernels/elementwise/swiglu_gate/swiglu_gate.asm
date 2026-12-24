@@ -1,4 +1,4 @@
-{#- swiglu_gate.asm -- y = silu(g) * u elementwise (the SwiGLU gate of a Llama-style MLP), FP32, 3 cycles per row.
+{#- swiglu_gate.asm -- y = gate(g) * u elementwise (silu: the SwiGLU gate of a Llama-style MLP), FP32, 3 cycles per row.
 
     The middle of the Llama / SmolVLA MLP, down(silu(gate(h)) * up(h)): the
     two GEMMs that produce g and u are not part of this kernel.
@@ -47,6 +47,10 @@
 
     Cycles: 1 setup word + 3 * rows + HALT = 3 * rows + 2.
 
+    Other gates (gelu, sigmoid, relu, ...) run the same words. GATE 0, a plain
+    product, needs no round trip through sg: 2 loads and 1 MULT a row, 2 words
+    (u[k]; g[k] x u[k] stored, g[k + 1] loaded), 2 * rows + 2 cycles.
+
     ABI: CR2 = g, CR3 = u, CR4 = y, CR5 = sg (table IDs), CR6 = rows,
     CR14 = qf (the QF half; FP32 ignores it), CR15.L = default DS ds(128).
     The 1.0 multiplier is the hardwired CR1.
@@ -58,6 +62,22 @@
 {%- set next   = "LR2" %}    {#- row k + 1: g prefetch, loop counter -#}
 {%- set DS     = "CR15.L" %}
 {%- set QF     = cr.qf ~ ".L" %}
+{%- if gate == 0 %}
+    SET {{ lr0 }} {{ ZERO }} ;
+    SET {{ next }} {{ ZERO }} ;
+    LD.MULT.CYCLIC {{ next }} {{ cr.g }} {{ lr0 }} ;;
+row_loop:
+    SET {{ k_ptr }} {{ next }} ;
+    INC {{ next }} 1 ;
+    LD.MULT R1 {{ k_ptr }} {{ cr.u }} ;;
+    LD.MULT.CYCLIC {{ next }} {{ cr.g }} {{ lr0 }} ;
+    MULT.RC.VV {{ lr0 }} R1 0 {{ lr0 }} {{ DS }} {{ QF }} ;
+    ACC.ADD.FIRST ;
+    ACTIVATE.EXACT identity {{ DS }} {{ cr.y }} {{ k_ptr }} ;
+    BLT.S {{ next }} {{ cr.rows }} row_loop ;;
+    HALT ;;
+{%- else %}
+{%- set FN = {1: "relu", 3: "sigmoid", 4: "tanh", 5: "gelu", 11: "silu", 13: "mish", 14: "gelu_tanh"}[gate] %}
     SET {{ lr0 }} {{ ZERO }} ;
     SET {{ next }} {{ ZERO }} ;
     LD.MULT R0 {{ next }} {{ cr.g }} ;;
@@ -66,7 +86,7 @@ row_loop:
     LD.MULT R1 {{ k_ptr }} {{ cr.u }} ;
     MULT.VE {{ lr0 }} {{ ONE }} 0 {{ lr0 }} {{ DS }} {{ QF }} ;
     ACC.ADD.FIRST ;
-    ACTIVATE.EXACT silu {{ DS }} {{ cr.sg }} {{ lr0 }} ;;
+    ACTIVATE.EXACT {{ FN }} {{ DS }} {{ cr.sg }} {{ lr0 }} ;;
     ADD {{ next }} {{ next }} {{ ONE }} ;
     LD.MULT.CYCLIC {{ lr0 }} {{ cr.sg }} {{ lr0 }} ;;
     LD.MULT R0 {{ next }} {{ cr.g }} ;
@@ -75,3 +95,4 @@ row_loop:
     ACTIVATE.EXACT identity {{ DS }} {{ cr.y }} {{ k_ptr }} ;
     BLT.S {{ next }} {{ cr.rows }} row_loop ;;
     HALT ;;
+{%- endif %}

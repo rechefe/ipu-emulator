@@ -1,15 +1,18 @@
 # swiglu_gate: y = silu(g) * u elementwise, channel-major ["channels", "tokens"]
 # (the SwiGLU gate between gate/up and down of a Llama-style MLP: SmolVLA,
-# OpenVLA, pi0). One binary for every shape: the program walks
-# rows = channels * ceil(tokens / 128) whole rows (CR6). Cycles: 3 rows + 2;
-# test_swiglu_gate.py pins it and the one binary on every case.
+# OpenVLA, pi0), or another gate's: gelu (GeGLU, diffusion transformers),
+# sigmoid (GLU), none (a plain product). One binary a gate for every shape: the
+# program walks rows = channels * ceil(tokens / 128) whole rows (CR6). Cycles:
+# 3 rows + 2, a plain product 2 rows + 2; test_swiglu_gate.py pins them.
 [kernel]
 op = "swiglu_gate"
 formats = ["fp32"]                  # ACTIVATE.EXACT silu: FP32 only
+cycles = "cycles.py:cycles"
 
 [params]
 channels = { type = "int", min = 1, unit = "count" }
 tokens   = { type = "int", min = 1, unit = "count" }
+gate     = { type = "int", choices = [0, 1, 3, 4, 5, 11, 13, 14], default = 11 }   # ACTIVATE.EXACT ids: 0 none, 1 relu, 3 sigmoid, 4 tanh, 5 gelu (erf), 11 silu, 13 mish, 14 gelu_tanh
 
 [derived]
 tiles = "ceil(tokens / 128)"
@@ -26,7 +29,7 @@ shape = ["channels", "tokens"]
 shape = ["channels", "tokens"]      # ACTIVATE.EXACT identity: one FP32 row per row
 
 [scratch.sg]
-shape = [1, 128]                    # silu(g[k]), stored and reloaded every row
+shape = [1, 128]                    # gate(g[k]), stored and reloaded every row (idle for a plain product)
 
 [abi]
 g    = "CR2"
@@ -74,6 +77,16 @@ tokens = [1, 127, 128, 255, 256, 300]
 channels = 4
 tokens = 200
 generator = "gen.py:wide"
+
+[cases.gates]                       # every gate, the plain product (0) among them
+channels = 3
+tokens = 200
+gate = [0, 1, 3, 4, 5, 13, 14]
+
+[cases.product]                     # one row, one tile, two
+channels = [1, 4]
+tokens = [1, 128, 129]
+gate = 0
 
 [benchmark]
 points = [
