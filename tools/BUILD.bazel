@@ -161,7 +161,7 @@ py_pytest_test(
     ],
 )
 
-# No name of the deleted whole-image kernel path outside planning/ and the ADRs
+# No name of the deleted whole-image kernel path outside the ADRs
 # (E06-20). Walks the checkout, so it is not cached.
 py_pytest_test(
     name = "test_no_whole_image_path",
