@@ -10,9 +10,9 @@ raised before any LR write.
 An illegal program faults (E04-19), precisely (E04-20): a fetch at or past
 ``program_length`` is F-2; an undefined opcode or a reserved operand code (or
 one past its type's width) F-1, and an LR conflict F-3, are found before any
-slot runs; F-4 to F-6 are found by the check phase after the LR slot, from
-each checked op's ``check_<name>`` predicate, which undoes the LR writes on a
-fault. A faulting word changes nothing but the halt record and the sticky
+slot runs; F-4 to F-6, F-10 and F-11 are found by the check phase after the
+LR slot, from each checked op's ``check_<name>`` predicate, which undoes the
+LR writes on a fault. A faulting word changes nothing but the halt record and the sticky
 flag; the lowest-numbered fault is recorded. Every :class:`EmulatorFault`
 leaving a cycle has first gone through ``IpuState.record_fault``.
 
@@ -530,8 +530,8 @@ class Cycle:
         lowest-numbered fault (IPU-FLT-8): the word has no effect.
 
         F-1 and F-3 are decided before any slot runs; both number below every
-        fault a predicate finds (F-4 to F-6). A predicate that finds an
-        invalid CR content raises :class:`CrContentError`; the LR writes are
+        fault a predicate finds (F-4 to F-6, F-10, F-11). A predicate that
+        finds an invalid CR content raises :class:`CrContentError`; the LR writes are
         undone first, as for a fault.
         """
         operands_of = self._ipu.issuer.operands_of

@@ -146,8 +146,10 @@ The debugger also closes on a fault and prints this line.
     in Instructions, request its PC, and press `F9` on it, then `F5`.
 
 3. Read the operands the fault checks. For example, F-4 checks the
-    `LD.MULT.CYCLIC` index, and F-6 checks the XMEM row a load or store
-    addresses (base plus offset, from CR/LR).
+    `LD.MULT.CYCLIC` index, F-6 checks the XMEM row a load or store
+    addresses (base plus offset, from CR/LR), and F-10 and F-11 check the
+    LR that gives a `MULT.RC.*` its R_CYCLIC start or `MULT.VE` its
+    `ra_idx`, after the word's own LR slot.
 
 4. Some faults are reached rather than raised by the word at the PC:
 

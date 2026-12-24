@@ -2164,14 +2164,14 @@ MULT.RC.VE lr2 cr6 0 lr4 cr15.l cr14.l;
 ACC.ADD;;
 HALT;;
 """,
-            cr={8: 500, 9: 0},
+            cr={8: 499, 9: 0},
         )
         state.regfile.set_cr(6, int_constant(3.0))
         # Slot 3 holds 2.0 (one scale), slot 0 holds 0.25 (another scale).
         fill_nx8_cyclic(state, [0.25] * 128 + [1.0] * 256 + [2.0] * 128)
         run_until_complete(state)
 
-        want = (6.0,) * 12 + (0.75,) * 116  # elements 500..511, then 0..115
+        want = (6.0,) * 13 + (0.75,) * 115  # elements 499..511, then 0..114
         assert acc_lanes(state) == want
 
     # ------------------------------------------------------------------

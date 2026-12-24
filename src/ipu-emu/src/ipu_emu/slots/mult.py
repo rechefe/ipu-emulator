@@ -9,7 +9,9 @@ gives the partitions of the mask shift and the pad of masked elements.
 
 The check predicates (``check_<name>``) validate the DS, QF and constant in the
 word's check phase, so an invalid one raises before anything of the word
-retires. The probes (:func:`scalar_is_one`, :func:`vector_is_one`,
+retires, and find the operand-window faults there: F-10, an R_CYCLIC start
+more than 3 from a multiple of 16, and F-11, a ``MULT.VE`` ``ra_idx`` other
+than 0 or 128 (ADR 0008). The probes (:func:`scalar_is_one`, :func:`vector_is_one`,
 :func:`alias_masked_window`) answer the issuer's identity and alias questions
 with these handlers' own operand resolution.
 """
@@ -31,6 +33,7 @@ from ipu_emu.geometry import (
     xmem_row_size_bytes,
 )
 from ipu_emu.isa_alias_spec import VECTOR_IDENTITY_MULTS
+from ipu_isa.faults import FaultId
 from ipu_isa.geometry import LANES
 from ipu_isa.registers import get_mult_stage_map, get_register_sizes
 
@@ -73,6 +76,16 @@ _LANE_INDEX = np.arange(LANES)
 # in every element width: ``r_cyclic`` is its 1-byte-element form.
 _RA_LANES = 2 * LANES
 _RING_LANES = _reg_sizes["r_cyclic"]["size_bytes"]
+
+#: A fault a check predicate finds: its ID and the detail.
+Fault = tuple[FaultId, str]
+
+# The operand windows MULT accepts (ADR 0008, ARCH-stage-mult.md section 3.2):
+# an R_CYCLIC start (modulo the ring) whose value modulo 16 is within 3 of a
+# multiple of 16 (F-10), and a MULT.VE ra_idx (modulo Ra) of R0 or R1 (F-11).
+_RC_START_GRAIN = 16
+RC_START_FINE_OK = frozenset({0, 1, 2, 3, 13, 14, 15})
+VE_RA_IDX_OK = frozenset({0, LANES})
 
 # One R_MASK slot (128 bits) with every lane active.
 _ALL_ONES_MASK_SLOT = b"\xff" * 16
@@ -161,8 +174,9 @@ def _r_cyclic_window(ipu: Ipu, codec: LaneCodec, rc_idx: int, nx8: Nx8Format | N
 
     ``rc_idx`` (the MULT.RC.* operand) addresses R_CYCLIC in elements, as
     ``LD.MULT.CYCLIC``'s ``index`` operand does, so reads and writes share one
-    unit in every element width. In NX8 each element takes the metadata of its
-    128-element slot.
+    unit in every element width. The check phase has refused a start more
+    than 3 from a multiple of 16 (F-10). In NX8 each element takes the
+    metadata of its 128-element slot.
     """
     start = rc_idx % _RING_LANES
     if nx8 is None and start + LANES <= _RING_LANES:
@@ -267,51 +281,70 @@ def _check_halves(ipu: Ipu, ds: int, qf: int) -> None:
     _qf(ipu, qf)
 
 
+def _rc_window_fault(mnemonic: str, rc_idx: int) -> Fault | None:
+    """F-10 for an R_CYCLIC start (``rc_idx`` modulo 512) more than 3 from a
+    multiple of 16."""
+    start = rc_idx % _RING_LANES
+    if start % _RC_START_GRAIN in RC_START_FINE_OK:
+        return None
+    return (
+        FaultId.F10,
+        f"{mnemonic}: R_CYCLIC start {start} (mod 16 = {start % _RC_START_GRAIN}); "
+        "MULT accepts only starts within 3 of a multiple of 16",
+    )
+
+
 def check_mult_rc_vv(  # noqa: PLR0913 -- one keyword per spec operand (instruction_spec.py)
     ipu: Ipu, *, rc_idx: int, ra: bytearray, mask_offset: int, mask_shift: int, ds: int, qf: int
-) -> None:
-    """MULT.RC.VV faults on nothing; its DS and QF must be valid."""
+) -> Fault | None:
+    """MULT.RC.VV: its DS and QF must be valid; F-10 for its R_CYCLIC start."""
     _check_halves(ipu, ds, qf)
+    return _rc_window_fault("MULT.RC.VV", rc_idx)
 
 
 def check_mult_rc_ve(  # noqa: PLR0913 -- one keyword per spec operand (instruction_spec.py)
     ipu: Ipu, *, rc_idx: int, src: int, mask_offset: int, mask_shift: int, ds: int, qf: int
-) -> None:
-    """MULT.RC.VE faults on nothing; its DS, QF and a CR constant must be valid."""
+) -> Fault | None:
+    """MULT.RC.VE: its DS, QF and a CR constant must be valid; F-10 for its
+    R_CYCLIC start."""
     _check_halves(ipu, ds, qf)
     if src >= LR_REG_COUNT:
         cr_idx = src - LR_REG_COUNT
         cr_scalar(ipu.state, cr_idx, ipu.view.cr(cr_idx, "src"))
+    return _rc_window_fault("MULT.RC.VE", rc_idx)
 
 
 def check_mult_rc_vs(
     ipu: Ipu, *, rc_idx: int, mask_offset: int, mask_shift: int, ds: int, qf: int
-) -> None:
-    """MULT.RC.VS faults on nothing; its DS and QF must be valid."""
+) -> Fault | None:
+    """MULT.RC.VS: its DS and QF must be valid; F-10 for its R_CYCLIC start."""
     _check_halves(ipu, ds, qf)
+    return _rc_window_fault("MULT.RC.VS", rc_idx)
+
+
+def _check_constant_halves(ipu: Ipu, cr_idx: int, ds: int, qf: int) -> None:
+    """Raise ``CrContentError`` unless the DS, the QF and the constant are valid."""
+    _check_halves(ipu, ds, qf)
+    cr_scalar(ipu.state, cr_idx, ipu.view.cr(cr_idx, "cr_idx"))
 
 
 def check_mult_ve(  # noqa: PLR0913 -- one keyword per spec operand (instruction_spec.py)
     ipu: Ipu, *, ra_idx: int, cr_idx: int, mask_offset: int, mask_shift: int, ds: int, qf: int
-) -> None:
-    """MULT.VE faults on nothing; its DS, QF and constant must be valid."""
-    _check_halves(ipu, ds, qf)
-    cr_scalar(ipu.state, cr_idx, ipu.view.cr(cr_idx, "cr_idx"))
+) -> Fault | None:
+    """MULT.VE: its DS, QF and constant must be valid; F-11 for an ``ra_idx``
+    (modulo 256) other than 0 or 128."""
+    _check_constant_halves(ipu, cr_idx, ds, qf)
+    start = ra_idx % _RA_LANES
+    if start in VE_RA_IDX_OK:
+        return None
+    return (FaultId.F11, f"MULT.VE: ra_idx {start}; MULT accepts only 0 (R0) or 128 (R1)")
 
 
 def check_mult_ee(  # noqa: PLR0913 -- one keyword per spec operand (instruction_spec.py)
     ipu: Ipu, *, ra_idx: int, cr_idx: int, mask_offset: int, mask_shift: int, ds: int, qf: int
 ) -> None:
-    """MULT.EE faults on nothing; its DS, QF and constant must be valid."""
-    check_mult_ve(
-        ipu,
-        ra_idx=ra_idx,
-        cr_idx=cr_idx,
-        mask_offset=mask_offset,
-        mask_shift=mask_shift,
-        ds=ds,
-        qf=qf,
-    )
+    """MULT.EE faults on nothing (any Ra element); its DS, QF and constant must be valid."""
+    _check_constant_halves(ipu, cr_idx, ds, qf)
 
 
 # ---------------------------------------------------------------------------

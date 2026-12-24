@@ -1977,13 +1977,13 @@ The multiplication result (`mult_result`) is forwarded to the ACC stage in the C
 
 **Tag:** `HARDWARE` (implemented by the IPU)
 
-**Faults:** F-1 ([fault list](../../requirements/faults.md#fault-list)).
+**Faults:** F-1, F-10 ([fault list](../../requirements/faults.md#fault-list)).
 
 **Operands:** *(the **Type** column links to the [operand type reference](operand-types.md))*
 
 | Name | Type | Details |
 |------|------|---------|
-| `rc_idx` | [`LrIdx`](operand-types.md#lridx) | `rc_idx`: **`LR0`**…**`LR15`** — base ELEMENT index into **`R_CYCLIC`** (cyclic, mod 512 elements; same unit as `LD.MULT.CYCLIC`'s `index`). |
+| `rc_idx` | [`LrIdx`](operand-types.md#lridx) | `rc_idx`: **`LR0`**…**`LR15`** — base ELEMENT index into **`R_CYCLIC`** (cyclic, mod 512 elements; same unit as `LD.MULT.CYCLIC`'s `index`). The start modulo 16 must be 0–3 or 13–15, within 3 of a multiple of 16; any other start is fault F-10. |
 | `ra` | [`MultStageReg`](operand-types.md#multstagereg) | `ra`: **`R0`** \| **`R1`** — multiplicand mult-stage register (same cycle as `LD.MULT` into **`R0`**/**`R1`** is allowed). |
 | `mask_offset` | [`MultMaskOffsetImmediate`](operand-types.md#multmaskoffsetimmediate) | `mask_offset`: immediate mask slot **`0`**…**`7`** — selects one of eight 128-bit masks in **`R_MASK`**. |
 | `mask_shift` | [`LrIdx`](operand-types.md#lridx) | `mask_shift`: **`LR0`**…**`LR15`** — index ∈ [−3, +3] (values >3 clamp to 3, values <−3 clamp to −3) selecting one of seven masks via sequential shift-and-AND: positive indices use partition_vector (0 at group start), negative indices use inverse_partition_vector (0 at group end). |
@@ -2011,13 +2011,13 @@ MULT.RC.VV LR0 R0 0 LR2 CR15.L CR14.L;;
 
 **Tag:** `HARDWARE` (implemented by the IPU)
 
-**Faults:** none ([fault list](../../requirements/faults.md#fault-list)).
+**Faults:** F-10 ([fault list](../../requirements/faults.md#fault-list)).
 
 **Operands:** *(the **Type** column links to the [operand type reference](operand-types.md))*
 
 | Name | Type | Details |
 |------|------|---------|
-| `rc_idx` | [`LrIdx`](operand-types.md#lridx) | `rc_idx`: **`LR0`**…**`LR15`** — base ELEMENT index into **`R_CYCLIC`** (cyclic, mod 512 elements; same unit as `LD.MULT.CYCLIC`'s `index`). |
+| `rc_idx` | [`LrIdx`](operand-types.md#lridx) | `rc_idx`: **`LR0`**…**`LR15`** — base ELEMENT index into **`R_CYCLIC`** (cyclic, mod 512 elements; same unit as `LD.MULT.CYCLIC`'s `index`). The start modulo 16 must be 0–3 or 13–15, within 3 of a multiple of 16; any other start is fault F-10. |
 | `src` | [`LcrIdx`](operand-types.md#lcridx) | `src`: **`LR0`**…**`LR15`** \| **`CR0`**…**`CR15`** — if an LR, its stored value selects the scalar from R0/R1 (0..127 → `R0[idx]`, 128..255 → `R1[idx - 128]`, decoded with `qf` and that row's metadata); if a CR, the CR is a MULT constant (NX8: the constant layout, with its own scale and type; FP32: float32 bits; CR0 = 0.0, CR1 = 1.0; see `CrIdx` and [CR scalars](../../explanation/element-formats.md#cr-scalars)). |
 | `mask_offset` | [`MultMaskOffsetImmediate`](operand-types.md#multmaskoffsetimmediate) | `mask_offset`: immediate mask slot **`0`**…**`7`** — selects one of eight 128-bit masks in **`R_MASK`**. |
 | `mask_shift` | [`LrIdx`](operand-types.md#lridx) | `mask_shift`: **`LR0`**…**`LR15`** — index ∈ [−3, +3] (values >3 clamp to 3, values <−3 clamp to −3) selecting one of seven masks via sequential shift-and-AND: positive indices use partition_vector (0 at group start), negative indices use inverse_partition_vector (0 at group end). |
@@ -2045,13 +2045,13 @@ MULT.RC.VE LR0 LR3 0 LR2 CR15.L CR14.L;;
 
 **Tag:** `HARDWARE` (implemented by the IPU)
 
-**Faults:** none ([fault list](../../requirements/faults.md#fault-list)).
+**Faults:** F-10 ([fault list](../../requirements/faults.md#fault-list)).
 
 **Operands:** *(the **Type** column links to the [operand type reference](operand-types.md))*
 
 | Name | Type | Details |
 |------|------|---------|
-| `rc_idx` | [`LrIdx`](operand-types.md#lridx) | `rc_idx`: **`LR0`**…**`LR15`** — base ELEMENT index into **`R_CYCLIC`** (cyclic, mod 512 elements; same unit as `LD.MULT.CYCLIC`'s `index`). |
+| `rc_idx` | [`LrIdx`](operand-types.md#lridx) | `rc_idx`: **`LR0`**…**`LR15`** — base ELEMENT index into **`R_CYCLIC`** (cyclic, mod 512 elements; same unit as `LD.MULT.CYCLIC`'s `index`). The start modulo 16 must be 0–3 or 13–15, within 3 of a multiple of 16; any other start is fault F-10. |
 | `mask_offset` | [`MultMaskOffsetImmediate`](operand-types.md#multmaskoffsetimmediate) | `mask_offset`: immediate mask slot **`0`**…**`7`** — selects one of eight 128-bit masks in **`R_MASK`**. |
 | `mask_shift` | [`LrIdx`](operand-types.md#lridx) | `mask_shift`: **`LR0`**…**`LR15`** — index ∈ [−3, +3] (values >3 clamp to 3, values <−3 clamp to −3) selecting one of seven masks via sequential shift-and-AND: positive indices use partition_vector (0 at group start), negative indices use inverse_partition_vector (0 at group end). |
 | `ds` | [`HalfCrIdx`](operand-types.md#halfcridx) | `ds`: **`CR0.L`**…**`CR15.H`** — DS half-CR (`ipu_isa.cr_halves`): `num_partitions` builds the partition vectors for `mask_shift`, `mask_type` is the value written into deactivated elements (0, +inf or −inf; NaN is an emulator error). The whole DS is validated. |
@@ -2078,13 +2078,13 @@ MULT.RC.VS LR0 0 LR2 CR15.L CR14.L;;
 
 **Tag:** `HARDWARE` (implemented by the IPU)
 
-**Faults:** none ([fault list](../../requirements/faults.md#fault-list)).
+**Faults:** F-11 ([fault list](../../requirements/faults.md#fault-list)).
 
 **Operands:** *(the **Type** column links to the [operand type reference](operand-types.md))*
 
 | Name | Type | Details |
 |------|------|---------|
-| `ra_idx` | [`LrIdx`](operand-types.md#lridx) | `ra_idx`: **`LR0`**…**`LR15`** — base element offset into combined Ra (`R0` ++ `R1`, 256 elements, cyclic mod 256). |
+| `ra_idx` | [`LrIdx`](operand-types.md#lridx) | `ra_idx`: **`LR0`**…**`LR15`** — base element offset into combined Ra (`R0` ++ `R1`, 256 elements, cyclic mod 256). Its value modulo 256 must be `0` (`R0`) or `128` (`R1`); any other is fault F-11. |
 | `cr_idx` | [`CrIdx`](operand-types.md#cridx) | `cr_idx`: **`CR0`**…**`CR15`** — the scalar: a MULT constant (NX8: `value[7:0]`, `scale[15:8]`, `fe[19:16]`, `sign[23:20]`, decoded with its own scale; FP32: float32 bits). CR0 reads as 0.0 and CR1 as 1.0 in both modes (see `CrIdx` and [CR scalars](../../explanation/element-formats.md#cr-scalars)). |
 | `mask_offset` | [`MultMaskOffsetImmediate`](operand-types.md#multmaskoffsetimmediate) | `mask_offset`: immediate mask slot **`0`**…**`7`** — selects one of eight 128-bit masks in **`R_MASK`**. |
 | `mask_shift` | [`LrIdx`](operand-types.md#lridx) | `mask_shift`: **`LR0`**…**`LR15`** — index ∈ [−3, +3] (values >3 clamp to 3, values <−3 clamp to −3) selecting one of seven masks via sequential shift-and-AND: positive indices use partition_vector (0 at group start), negative indices use inverse_partition_vector (0 at group end). |

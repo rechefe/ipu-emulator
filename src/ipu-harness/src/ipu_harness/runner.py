@@ -7,7 +7,7 @@ reference model to ``HALT``, unpacks the outputs and compares them with
 their goldens. It drives the model through the stable reference-model API
 (``ipu_emu.reference``, E04-30) only.
 
-A run that faults (a hardware fault F-1 to F-9, the cycle limit F-9 among
+A run that faults (a hardware fault F-1 to F-11, the cycle limit F-9 among
 them) returns a result with its :class:`RunFault`; a wrong kernel answer
 returns failed comparisons. Neither raises. A bad request (a parameter, a
 file, the manifest) raises ``ConfigurationError``; a program that does not
@@ -195,7 +195,7 @@ class RunFault:
     """The hardware fault a run stopped on.
 
     Attributes:
-        fault: Its ID (F-1 to F-9; F-9 is the cycle limit).
+        fault: Its ID (F-1 to F-11; F-9 is the cycle limit).
         pc: The program counter of the word that faulted.
         line: That word's line of the rendered program, if found.
     """

@@ -93,8 +93,8 @@ def execute_ld_mult_cyclic(ipu: Ipu, *, offset: int, base: int, index: int) -> N
     ``index`` is an ELEMENT index into r_cyclic's 512-element ring and must
     land on one of the four slot boundaries (0/128/256/384) in every format
     -- writes only ever replace a whole slot, never a partial one. This is
-    unlike reads (MULT.RC.*), which are allowed at any element index and may
-    cross a slot boundary.
+    unlike reads (MULT.RC.*), which start within 3 of any multiple of 16
+    (F-10) and may cross a slot boundary.
     """
     state = ipu.state
     addr = xmem_row_addr(state, table_row(state, base, offset))
