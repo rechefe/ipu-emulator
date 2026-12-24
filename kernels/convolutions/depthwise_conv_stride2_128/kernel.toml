@@ -6,64 +6,65 @@
 # depthwise_conv_tpl's program, as depthwise_conv_universal does (no bias, no
 # ReLU), at full resolution into the scratch region y; stage 2 runs this
 # folder's program, depthwise_conv_stride2_128.asm, which decimates y into
-# out. The run's cycles are the stages' sum. Routed in the universal conv2d
-# vocabulary, every query parameter required.
+# out. The run's cycles are the stages' sum. In the dwconv2d schema's
+# vocabulary (kernels/query_schemas.toml), every query parameter required.
 
 [kernel]
-op = "conv2d"
+op = "dwconv2d"
 formats = ["fp32"]
+cost = 1                                   # more than dwconv2d_tm's 0: where both accept, the pixel-major kernel wins
 stages = "stages.py:run"
 
 [params]
-in_channels  = { type = "int", min = 1, query_required = true }
-out_channels = { type = "int", min = 1, query_required = true }   # = in_channels ([derived] checks)
-groups       = { type = "int", min = 1, query_required = true }   # = in_channels ([derived] checks)
-height       = { type = "int", min = 4, multiple_of = 4, query_required = true }     # output rows pair up
-width        = { type = "int", choices = [128], query_required = true }
-kernel_size  = { type = "int", choices = [3], query_required = true }
-stride       = { type = "int", choices = [2], query_required = true }
-padding      = { type = "int", choices = [1], query_required = true }
-dilation     = { type = "int", choices = [1], query_required = true }
-has_bias     = { type = "bool", choices = [false], query_required = true }
-apply_relu   = { type = "bool", choices = [false], query_required = true }
+channels     = { type = "int", min = 1, query_required = true }
+h_in         = { type = "int", min = 4, multiple_of = 4, query_required = true }     # output rows pair up
+w_in         = { type = "int", choices = [128], query_required = true }
+kh           = { type = "int", choices = [3], query_required = true }
+kw           = { type = "int", choices = [3], query_required = true }
+sh           = { type = "int", choices = [2], query_required = true }
+sw           = { type = "int", choices = [2], query_required = true }
+ph           = { type = "int", choices = [1], query_required = true }
+pw           = { type = "int", choices = [1], query_required = true }
+act          = { type = "int", choices = [0], query_required = true }                # no activation
+has_bias     = { type = "bool", choices = [false], default = false }                 # kernel-specific: no bias column
+x_p64        = { type = "int", choices = [0], default = 0 }            # x one pixel a row
+y_p64        = { type = "int", choices = [0], default = 0 }            # y one pixel a row
 
 [derived]
+in_channels = "channels"
+apply_relu = "act"                       # stage 1 (depthwise_conv_tpl.asm) reads it
 # -- stage 1: depthwise_conv_tpl's program. These are the names it reads
 # ({{ cr.<name> }}), with the template's expressions at fpb 28: a kernel cannot
 # share a sibling's [derived], and test_stride2.py holds the copy to the
 # template's values.
-groups_per_in = "groups / in_channels"
-in_per_groups = "in_channels / groups"
-out_per_in    = "out_channels / in_channels"
-in_per_out    = "in_channels / out_channels"
-cols          = "16 + 16 * min(1, max(0, width - 16)) + 32 * min(1, max(0, width - 32)) + 64 * min(1, max(0, width - 64))"
-rows          = "max(height, ceil(256 / cols))"
+cols          = "16 + 16 * min(1, max(0, w_in - 16)) + 32 * min(1, max(0, w_in - 32)) + 64 * min(1, max(0, w_in - 64))"
+rows          = "max(h_in, ceil(256 / cols))"
 num_chunks    = "rows * cols // 128"
 fpb           = "28"
 ring_adv      = "3 * 128"
-chunk_limit   = "(num_chunks - 1) * in_channels + in_channels"
+chunk_limit   = "(num_chunks - 1) * channels + channels"
 slot_stride   = "128"
 half_slot     = "256"
 walk_step     = "256 - 2 * cols - 2"
 dstructure    = "halves(ds(cols, 128 // cols, 128 // cols), case_qf)"
-stage1_rows   = "num_chunks * in_channels"       # stage 1's full-resolution output (rows = height (cols 128))
+stage1_rows   = "num_chunks * channels"       # stage 1's full-resolution output (rows = height (cols 128))
 
 # -- stage 2 --
 stage2_ds         = "halves(ds(128), case_qf)"   # CR15 in stage 2: every element, and the case's QF
-num_row_pairs = "height / 4"                # CR6: output row pairs
+num_row_pairs = "h_in / 4"                # CR6: output row pairs
 
 # Placed in the old harness's order: stage 1's input (with its headroom),
 # filters, mask and output, then the final output just after it.
 [inputs.x]
-shape = ["in_channels", "height", "width"]
+shape = ["channels", "h_in", "w_in"]
 pack  = "chunked_guard"
 
 [inputs.filters]
-shape = ["in_channels", 10]                  # depthwise_conv_tpl's: the bias (unread here), then the 9 taps
+shape = ["channels", 10]                  # depthwise_conv_tpl's: the bias (unread here), then the 9 taps
 pack  = "depthwise_filters"
 
 [outputs.out]
-shape = ["in_channels", "height / 2", 64]
+shape = ["channels", "h_in / 2", 64]
 pack  = "chunk_interleaved"
 
 [scratch.border_mask]
@@ -102,14 +103,14 @@ dstructure  = "CR15"
 
 # The XMEM tables (ipu_harness.tables): how the program walks each region.
 [tables.stage1]
-x = { jump_back = "1 - min(1, groups - 2)", overhead_rows = 1, pending = "repetitions not derived as a formula of the parameters" }
+x = { jump_back = "1 - min(1, channels - 2)", overhead_rows = 1, pending = "repetitions not derived as a formula of the parameters" }
 filters = { repetitions = "rows" }
 border_mask = {}
 y = {}
 
 [tables.stage2]
 out = {}
-y = { repetitions = "num_row_pairs * (in_channels - 1) + 1" }
+y = { repetitions = "num_row_pairs * (channels - 1) + 1" }
 
 [golden]
 reference = "reference.py:reference"
@@ -121,65 +122,65 @@ tolerance = { fp32 = "FP32_ORDER" }
 # The old cases and test sweep.
 
 [cases.default]  # the old default
-in_channels = 2
-out_channels = 2
-groups = 2
-height = 8
-width = 128
-kernel_size = 3
-dilation = 1
-padding = 1
-stride = 2
+channels = 2
+h_in = 8
+w_in = 128
+kh = 3
+kw = 3
+ph = 1
+pw = 1
+sh = 2
+sw = 2
 has_bias = false
-apply_relu = false
+act = 0
 
 [cases.c4_h16]  # the channel loop's cross-word row advance
-in_channels = 4
-out_channels = 4
-groups = 4
-height = 16
-width = 128
-kernel_size = 3
-dilation = 1
-padding = 1
-stride = 2
+channels = 4
+h_in = 16
+w_in = 128
+kh = 3
+kw = 3
+ph = 1
+pw = 1
+sh = 2
+sw = 2
 has_bias = false
-apply_relu = false
+act = 0
 
 [cases.c3_h32]  # an odd channel count
-in_channels = 3
-out_channels = 3
-groups = 3
-height = 32
-width = 128
-kernel_size = 3
-dilation = 1
-padding = 1
-stride = 2
+channels = 3
+h_in = 32
+w_in = 128
+kh = 3
+kw = 3
+ph = 1
+pw = 1
+sh = 2
+sw = 2
 has_bias = false
-apply_relu = false
+act = 0
 
 [cases.c32_h128]  # large rows * channels
-in_channels = 32
-out_channels = 32
-groups = 32
-height = 128
-width = 128
-kernel_size = 3
-dilation = 1
-padding = 1
-stride = 2
+channels = 32
+h_in = 128
+w_in = 128
+kh = 3
+kw = 3
+ph = 1
+pw = 1
+sh = 2
+sw = 2
 has_bias = false
-apply_relu = false
+act = 0
 
 # The benchmark points (cycles reported per channel).
 [benchmark]
-per = "in_channels"
+per = "channels"
 max_cycles = 50_000_000
 points = [
-  { height = 32, in_channels = 8, out_channels = 8, groups = 8 },
-  { height = 64, in_channels = 16, out_channels = 16, groups = 16 },
-  { height = 128, in_channels = 16, out_channels = 16, groups = 16 },
-  { height = 32, in_channels = 64, out_channels = 64, groups = 64 },
-  { height = 128, in_channels = 32, out_channels = 32, groups = 32 },
+  { h_in = 32, channels = 8 },
+  { h_in = 64, channels = 16 },
+  { h_in = 128, channels = 16 },
+  { h_in = 32, channels = 64 },
+  { h_in = 128, channels = 32 },
 ]

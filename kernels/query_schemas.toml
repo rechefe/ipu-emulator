@@ -1,0 +1,22 @@
+# One query schema per op: the parameter names a routing query for the op may
+# use, and their types. Every kernel of the op declares each of them (a kernel
+# that restricts one gives it `choices`), and may add parameters of its own
+# that no query is required to give (a default, or a value its registry entry
+# fixes). A `query_required` parameter outside its op's schema, a schema
+# parameter under another type, a missing one, or a name listed under
+# [<op>.aliases] fails the kernel's load: ipu_harness.schemas, checked by
+# Registry.load. The compiler's patterns (ipu_compiler.patterns) send exactly
+# these names.
+
+[conv2d]
+# Dense Conv2d on one image (groups = 1), the bias in the weights, optionally
+# a residual added before the activation.
+params = { cin = "int", cout = "int", h_in = "int", w_in = "int", kh = "int", kw = "int", sh = "int", sw = "int", ph = "int", pw = "int", act = "int", residual = "bool", x_p64 = "int", y_p64 = "int" }
+# act: 0 none, 1 ReLU, 2 SiLU. x_p64 / y_p64: 1 stores x / y two pixels a row
+# (the P64 layouts), 0 one pixel a row.
+aliases = { in_channels = "cin", out_channels = "cout", height = "h_in", width = "w_in", kernel_size = "kh and kw", stride = "sh and sw", padding = "ph and pw", apply_relu = "act", groups = "dwconv2d", dilation = "(none: 1)" }
+
+[dwconv2d]
+# Depthwise Conv2d (groups = channels), the bias in the weights.
+params = { channels = "int", h_in = "int", w_in = "int", kh = "int", kw = "int", sh = "int", sw = "int", ph = "int", pw = "int", act = "int", x_p64 = "int", y_p64 = "int" }
+aliases = { in_channels = "channels", out_channels = "channels", height = "h_in", width = "w_in", kernel_size = "kh and kw", stride = "sh and sw", padding = "ph and pw", apply_relu = "act", groups = "channels", dilation = "(none: 1)" }

@@ -75,6 +75,14 @@ def test_resolve_picks_the_cheapest_accepting_kernel_whatever_the_order(tmp_path
     assert v.label == "//kernels/elementwise/small"
 
 
+def test_accepting_gives_every_accepting_kernel_cheapest_first(tmp_path):
+    registry = Registry.of(manifests(tmp_path))
+    found = registry.accepting("scale", rows=4)
+    assert [v.kernel_name for v in found] == ["rows4", "small", "wide"]
+    assert all(v.supported and v.params["rows"] == 4 for v in found)
+    assert registry.accepting("scale", rows=999) == ()
+
+
 def test_a_query_no_kernel_takes_is_a_refusal_naming_each_reason(tmp_path):
     registry = Registry.of(manifests(tmp_path))
     verdict = registry.resolve("scale", rows=999)
