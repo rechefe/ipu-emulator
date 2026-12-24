@@ -3,11 +3,15 @@ kernel could not produce, its cycle model, and the one-binary rule."""
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import numpy as np
 import pytest
 
 from ipu_harness.assembly import AssemblyCache, assemble
 from ipu_harness.cases import inputs_for
+from ipu_harness.cycles import cycle_formula
+from ipu_harness.manifest import load_manifest
 from ipu_harness.params import plan_case
 from ipu_isa.formats import ElementFormat
 
@@ -66,17 +70,12 @@ def _case(kernel, cases, name):
     return case, plan, inputs_for(case, plan).tensors
 
 
+_CYCLES = cycle_formula(load_manifest(Path(__file__).parent))
+
+
 def expected_cycles(cin, cout, t_in):
-    """The header's count: init, per output step its bound words, per output
-    row ntaps * (cin + ct_in) + 3, the final step words and HALT."""
-    ct_in, ct_out = _tiles(cin), _tiles(cout)
-    cycles = 4 + (ct_in > 1) + 3
-    for j in range(2 * t_in):
-        tlo = j // 2 - 1 + j % 2
-        ntaps = min(2, t_in - tlo) - max(0, -tlo)
-        cycles += 2 * (j > 0) + 2 + (tlo < 0) + (tlo + 2 > t_in)
-        cycles += ct_out * (ntaps * (cin + ct_in) + 3)
-    return cycles
+    """cycles.py's count, for the tests here and the chains that add it up."""
+    return _CYCLES({"cin": cin, "cout": cout, "t_in": t_in})
 
 
 @pytest.mark.parametrize("name", ["default", "reduced", "one_step"])

@@ -24,6 +24,7 @@ import pytest
 from ipu_harness.assembly import AssemblyCache, assemble
 from ipu_harness.cases import inputs_for
 from ipu_harness.chain import Chain
+from ipu_harness.cycles import cycle_formula
 from ipu_harness.params import plan_case
 from ipu_isa.formats import ElementFormat
 
@@ -97,19 +98,13 @@ def test_host_tables_from_positions_match_apply_rope(kernel, heads, head_dim):
     np.testing.assert_allclose(y, expected, rtol=1e-5, atol=1e-6)
 
 
-def expected_cycles(heads, head_dim, tokens):
-    """rope.asm's count: 4 words a head a step j (every one a MULT), J =
-    head_dim / 2 * tiles steps, 4 prologue words and HALT."""
-    steps = head_dim // 2 * -(-tokens // 128)
-    return 4 * heads * steps + 5
-
-
-def test_cycles_follow_the_header_formula(cases, run_case):
+def test_cycles_follow_the_header_formula(kernel, cases, run_case):
+    formula = cycle_formula(kernel)
     for case in cases:
         result = run_case(case, FP32)
         assert result.passed, result.describe()
         v = case.values
-        want = expected_cycles(v["heads"], v["head_dim"], v["tokens"])
+        want = formula(v)
         assert result.cycles == want, (case.name, result.cycles, want)
 
 

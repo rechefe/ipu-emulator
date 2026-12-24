@@ -5,11 +5,15 @@ against one call a batch, the head sizes it refuses."""
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import numpy as np
 import pytest
 
 from ipu_harness.assembly import AssemblyCache, assemble
 from ipu_harness.chain import Chain
+from ipu_harness.cycles import cycle_formula
+from ipu_harness.manifest import load_manifest
 from ipu_harness.params import PlanError, plan_case
 from ipu_isa.formats import ElementFormat
 
@@ -17,22 +21,13 @@ FP32 = ElementFormat.FP32
 LANES = 128
 
 
+_CYCLES = cycle_formula(load_manifest(Path(__file__).parent))
+
+
 def expected_cycles(heads, kv_heads, head_dim, lq, lk, batch=1):
-    """hv = heads * ncb virtual heads of w channels (D = 256: 2 of 128).
-    Pass 1: 5 + per virtual head 2 + per (virtual head, query) 4 + T (w + 1)
-    + per virtual head end 4 (D = 256: 4 / 6) + per KV group 1. Pass 2: 5 (6
-    with one block) + per query 7 + 3 hv + 2 per full O row + 1 for a partial
-    last one + 1 per 128 queries; HALT. batch > 1: pass 1 over every batch's
-    heads, pass 2's queries a batch, and 2 a batch to step to the next."""
-    t = -(-lk // LANES)
-    w = min(head_dim, LANES)
-    ncb = head_dim // w
-    hv, hd = heads * ncb, heads * head_dim
-    ends = 4 * hv if ncb == 1 else 10 * heads
-    p1 = 5 + batch * (2 * hv + hv * lq * (4 + t * (w + 1)) + ends + kv_heads)
-    per_q = 7 + 3 * hv + 2 * (hd // LANES) + (hd % LANES != 0)
-    p2 = 5 + (ncb == 1) + batch * (lq * per_q + lq // 128 + 2 * (batch > 1))
-    return p1 + p2 + 1
+    """cycles.py's count, for the tests here and the chains that add it up."""
+    params = {"heads": heads, "kv_heads": kv_heads, "head_dim": head_dim}
+    return _CYCLES({**params, "lq": lq, "lk": lk, "batch": batch})
 
 
 def pairs_layout(per_head):

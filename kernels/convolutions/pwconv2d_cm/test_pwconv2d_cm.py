@@ -12,6 +12,8 @@ import pytest
 
 from ipu_harness.assembly import AssemblyCache, assemble
 from ipu_harness.cases import inputs_for
+from ipu_harness.cycles import cycle_formula
+from ipu_harness.manifest import load_manifest
 from ipu_harness.params import plan_case
 from ipu_isa.formats import ElementFormat
 
@@ -26,17 +28,7 @@ _spec.loader.exec_module(PACK)
 NAMES = ["default", "project_res", "wide_cin", "big_cin", "edges", "identity"]
 
 
-def expected_cycles(p):
-    """The header's count: start + dispatch, per output channel 2 + nb rows
-    (big cin: CH chunk reloads a row)."""
-    res = int(p["res"])
-    mode = p["act"] + 4 * res
-    nb = PACK.geometry(p)["nb"]
-    cin, ch = p["cin"], PACK.chunks(p["cin"])
-    if ch == 1:
-        return 5 + mode + p["cout"] * (2 + nb * (cin + 1 + res))
-    one = cin - 255 * (ch - 1) == 1
-    return 14 + mode + p["cout"] * nb * (cin + 1 + res + 2 * ch - one)
+expected_cycles = cycle_formula(load_manifest(Path(__file__).parent))
 
 
 def utilisation(p):

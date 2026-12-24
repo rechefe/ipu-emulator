@@ -8,6 +8,7 @@
 op = "conv2d_cm_s1"
 formats = ["fp32"]                       # ACTIVATE.EXACT silu
 tables = "tables.py:tables"
+cycles = "cycles.py:cycles"
 
 [params]
 cin  = { type = "int", min = 1, max = 4096 }

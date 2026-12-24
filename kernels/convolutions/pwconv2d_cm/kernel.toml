@@ -5,6 +5,7 @@
 op = "pwconv2d_cm"
 formats = ["fp32"]                       # ACTIVATE.EXACT silu
 tables = "tables.py:tables"
+cycles = "cycles.py:cycles"
 
 [params]
 cin   = { type = "int", min = 1, max = 4096 }     # > 255: chunks of 255, one R0 / R1 pair each

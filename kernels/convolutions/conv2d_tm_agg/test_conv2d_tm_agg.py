@@ -52,29 +52,7 @@ def shape(cin, cout, h_in, w_in, k=3, **geo):
     return p | dict(ph=k // 2, pw=k // 2, act=0, residual=False, y_p64=0) | geo
 
 
-def expected_cycles(p):
-    """The header's count: per pixel its words, per output row the row step,
-    the start, the dispatch (mode + 1) and HALT."""
-    cin, cout, h_in, w_in, kh, kw = (p[k] for k in ("cin", "cout", "h_in", "w_in", "kh", "kw"))
-    sh, sw, ph, pw, act = (p[k] for k in ("sh", "sw", "ph", "pw", "act"))
-    ct = _tiles(cin)
-    mode = act + 3 * p["residual"] + 6 * p["y_p64"]
-    h_out = (h_in + 2 * ph - kh) // sh + 1
-    w_out = (w_in + 2 * pw - kw) // sw + 1
-    total = 0
-    for ho in range(h_out):
-        hlo = ho * sh - ph
-        khmin, khend = max(0, -hlo), min(kh, h_in - hlo)
-        nkh = khend - khmin
-        total += 3 + (hlo + kh > h_in)
-        for wo in range(w_out):
-            wlo = wo * sw - pw
-            kwmin, kwend = max(0, -wlo), min(kw, w_in - wlo)
-            nkw, kwr = kwend - kwmin, kw - kwend
-            total += nkh * nkw * ct * (cout + 1) + 2 * nkh + 5
-            total += (khmin > 0) * (1 + khmin) + (kwmin > 0) * (1 + kwmin) + (kwr > 0) * (1 + kwr)
-            total += (kwmin + kwr > 0) * (nkh - 1)
-    return total + 5 + mode
+expected_cycles = _load(HERE / "cycles.py", "conv2d_tm_agg_cycles").cycles
 
 
 def conv2d_tm_cycles(p):

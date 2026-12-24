@@ -12,6 +12,8 @@ import numpy as np
 import pytest
 
 from ipu_harness.assembly import AssemblyCache, assemble
+from ipu_harness.cycles import cycle_formula
+from ipu_harness.manifest import load_manifest
 from ipu_harness.params import plan_case
 from ipu_isa.formats import ElementFormat
 
@@ -30,14 +32,7 @@ def _load(path, name):
 PACK = _load(HERE / "pack.py", "conv2d_cm_cps_pack")
 
 
-def expected_cycles(p):
-    """Setup 4 (+1 to reach the act 1 body), a wrap 3 an (phase, output
-    channel), the phase switch 1, the last wrap's test and HALT 2; a row
-    9 cin taps + 2 nch + 4."""
-    cin, cout, h, w = (int(p[n]) for n in ("cin", "cout", "h", "w"))
-    nb = -(-((h + 2) * (w + 1) + 1) // LANES)
-    nch = -(-cin // 28)
-    return 8 + int(p["act"]) + 6 * cout + 2 * cout * nb * (9 * cin + 2 * nch + 4)
+expected_cycles = cycle_formula(load_manifest(Path(__file__).parent))
 
 
 def utilisation(p):
