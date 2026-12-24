@@ -13,6 +13,7 @@ so loading a kernel, or running one against ``expected`` files, needs no torch.
 
 from __future__ import annotations
 
+import inspect
 from collections.abc import Callable, Mapping
 from typing import Any
 
@@ -81,7 +82,10 @@ def load_reference(manifest: KernelManifest, *, shared: str = SHARED) -> Referen
 
 
 def evaluate(
-    fn: ReferenceFn, inputs: Mapping[str, Array], params: Mapping[str, Value]
+    fn: ReferenceFn,
+    inputs: Mapping[str, Array],
+    params: Mapping[str, Value],
+    before: Mapping[str, Array] | None = None,
 ) -> dict[str, Array]:
     """``fn``'s outputs for one case.
 
@@ -90,6 +94,10 @@ def evaluate(
         inputs: Each input as the format holds it (``inputs_for``); passed as
             float64 torch tensors.
         params: The case's parameters, passed as keywords.
+        before: What the outputs written into a tensor already in XMEM held
+            before the run, by name; a reference with a parameter ``before``
+            gets it as a mapping of tensors (a kernel that keeps part of its
+            output's rows: a KV-cache append).
 
     Returns:
         Each output, by name, as a float64 array.
@@ -101,11 +109,13 @@ def evaluate(
     import torch  # test-only (Q74b): only a comparison against a reference needs it
 
     # Copies: a reference that works in place must not change the case's inputs.
-    tensors = {
-        name: torch.from_numpy(np.array(a, dtype=np.float64, copy=True))
-        for name, a in inputs.items()
-    }
-    made = fn(**tensors, **params)
+    def tensors(arrays: Mapping[str, Array]) -> dict[str, torch.Tensor]:
+        return {n: torch.from_numpy(np.array(a, np.float64, copy=True)) for n, a in arrays.items()}
+
+    given: dict[str, Any] = tensors(inputs)
+    if before and "before" in inspect.signature(fn).parameters:
+        given["before"] = tensors(before)
+    made = fn(**given, **params)
     if not isinstance(made, Mapping):
         raise TypeError(f"the reference returned {type(made).__name__}, not outputs by name")
     out = {}

@@ -19,7 +19,9 @@ cover is stale, and passing it fails. A resident the chain
 *holds* (:meth:`Chain.hold`, until :meth:`Chain.release`) is never covered:
 every later step places around it, and a step that pins a region on it fails
 before it runs. Hold a tensor a step several steps on
-reads, such as a residual.
+reads, such as a residual. A held tensor may also keep one table ID
+(:meth:`Chain.keep_id`): every step has it under that ID, and gives it to no
+other table (a KV cache that stays in its banks from call to call).
 
 A tensor's rows can be used in parts: :meth:`Resident.slice` is a part of a
 resident, an input of a step that reads only it (one third of a QKV output).
@@ -69,12 +71,12 @@ from ipu_harness._codec import Array, decode_rows, encode_rows
 from ipu_harness.assembly import AssemblyCache, assemble
 from ipu_harness.cases import Case, checked_input
 from ipu_harness.manifest import CaseDecl, KernelManifest
-from ipu_harness.packing import stored_rows
+from ipu_harness.packing import stored_rows, unpack
 from ipu_harness.params import CasePlan, PlanError, plan_case
 from ipu_harness.placement import Region, place
 from ipu_harness.registry import default_registry
 from ipu_harness.runner import RunOptions, RunResult, SharedModel, run_kernel
-from ipu_harness.table_ids import PINNED
+from ipu_harness.table_ids import MAX_TABLES, PINNED
 from ipu_harness.variants import Variant, as_variant
 from ipu_isa.formats import addressable_rows
 from ipu_isa.geometry import LANES
@@ -238,6 +240,7 @@ class Chain:
         self._writers = 0  # steps, host writes and reserves: Resident.step
         self._live: list[Resident] = []
         self._held: list[Resident] = []
+        self._kept_ids: dict[int, Resident] = {}  # table ID -> the held tensor that has it
         self._retags: list[Retag] = []
         self._host_writes = 0
 
@@ -273,6 +276,62 @@ class Chain:
         if not _among(resident, self._held):
             self._held.append(resident)
         return resident
+
+    def keep_id(self, resident: Resident, table_id: int) -> Resident:
+        """Give a held tensor the table ID ``table_id`` until it is released:
+        every step that reads or writes it has it under that ID, and no other
+        table of any step takes the ID (a buffer that stays in its banks
+        across many kernels, such as a KV cache).
+
+        Returns:
+            ``resident``.
+
+        Raises:
+            ConfigurationError: The chain does not hold it, the ID is none of
+                the 16 or a hardwired CR's, or another tensor has it.
+        """
+        if not _among(resident, self._held):
+            raise ConfigurationError(f"rows {_rows(resident)}: the chain does not hold them")
+        if table_id not in range(MAX_TABLES) or table_id in PINNED.values():
+            raise ConfigurationError(
+                f"table ID {table_id}: a kept ID is one of 0..{MAX_TABLES - 1} that no "
+                f"hardwired CR names ({', '.join(PINNED)})"
+            )
+        owner = self._kept_ids.get(table_id, resident)
+        if owner is not resident:
+            raise ConfigurationError(f"table ID {table_id} is rows {_rows(owner)}'s")
+        self._kept_ids = {i: t for i, t in self._kept_ids.items() if t is not resident}
+        self._kept_ids[table_id] = resident
+        return resident
+
+    def _kept_id(self, resident: Resident) -> int | None:
+        """The ID :meth:`keep_id` gave ``resident``, or the tensor it is rows of."""
+        lineage = _lineage(resident)
+        return next((i for i, t in self._kept_ids.items() if _among(t, lineage)), None)
+
+    def _hints(self, tensors: Mapping[str, Resident]) -> dict[str, int]:
+        """The table ID each of ``tensors`` is to have: its kept one, else its producer's."""
+        hints = {}
+        for name, resident in tensors.items():
+            kept = self._kept_id(resident)
+            hint = resident.table_id if kept is None else kept
+            if hint is not None:
+                hints[name] = hint
+        return hints
+
+    def _contents(self, plan: CasePlan, targets: Mapping[str, Resident]) -> dict[str, Array]:
+        """What each output written into a resident tensor holds before the step."""
+        row_bytes, out = self.format.row_bytes, {}
+        for name, target in targets.items():
+            raw = self.model.read_xmem(target.base_row * row_bytes, target.rows * row_bytes)
+            metadata = None
+            if target.format.nx8:
+                metadata = tuple(
+                    self.model.read_xmem_metadata((target.base_row + i) * row_bytes)
+                    for i in range(target.rows)
+                )
+            out[name] = unpack(plan.manifest.tensors[name], raw, plan, metadata)
+        return out
 
     def reserve(
         self,
@@ -481,6 +540,7 @@ class Chain:
         if not _among(resident, self._held):
             raise ConfigurationError(f"rows {_rows(resident)}: the chain does not hold them")
         self._held = [t for t in self._held if t is not resident]
+        self._kept_ids = {i: t for i, t in self._kept_ids.items() if t is not resident}
 
     def _step_options(self) -> RunOptions:
         """The options of the next step: its own trace and output files."""
@@ -574,14 +634,10 @@ class Chain:
             MappingProxyType(reserved),
             avoid,
             self._steps,
-            MappingProxyType(
-                {
-                    n: v.table_id
-                    for n, v in inputs.items()
-                    if isinstance(v, Resident) and v.table_id is not None
-                }
-            ),
-            frozenset(n for n, v in inputs.items() if isinstance(v, Resident) and v.kernel_written),
+            MappingProxyType(self._hints({**targets, **_residents(inputs)})),
+            frozenset(n for n, v in _residents(inputs).items() if v.kernel_written),
+            frozenset(self._kept_ids),
+            MappingProxyType(self._contents(plan, targets) if check else {}),
         )
         options = self._step_options()
         self._steps += 1
@@ -657,6 +713,10 @@ class Chain:
 
         self._live = [t for t in self._live if kept(t)]
         self._live.extend(t for t in targets.values() if not self._is_live(t))
+
+
+def _residents(inputs: Mapping[str, Array | Resident]) -> dict[str, Resident]:
+    return {n: v for n, v in inputs.items() if isinstance(v, Resident)}
 
 
 def _written_by_kernel(resident: Resident, table_id: int | None) -> None:
