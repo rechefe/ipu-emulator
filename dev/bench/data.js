@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798204245679,
+  "lastUpdate": 1798204247685,
   "repoUrl": "https://github.com/rechefe/ipu-emulator",
   "entries": {
     "Times and memory (smaller is better)": [
@@ -8102,6 +8102,64 @@ window.BENCHMARK_DATA = {
             "value": 4510.982406,
             "unit": "cycles/s",
             "extra": "default case; cycles=179282 run=39.743 s"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "name": "Eyal Rechef",
+            "username": "rechefe",
+            "email": "103856782+rechefe@users.noreply.github.com"
+          },
+          "committer": {
+            "name": "GitHub",
+            "username": "web-flow",
+            "email": "noreply@github.com"
+          },
+          "id": "4feef7916a236a393eed286b94865fcfadc5790d",
+          "message": "Merge pull request #337 from rechefe/nx8-table-rows\n\nLet NX8 tables reach past row 16383 (API 2.3.0)",
+          "timestamp": "2026-12-22T05:49:28Z",
+          "url": "https://github.com/rechefe/ipu-emulator/commit/4feef7916a236a393eed286b94865fcfadc5790d"
+        },
+        "date": 1798204247395,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "assemble/words_per_s",
+            "value": 10450.541296,
+            "unit": "words/s",
+            "extra": "files=206 words=14566"
+          },
+          {
+            "name": "emulator/faithful/matmul_384x192_x128.default/cycles_per_s",
+            "value": 10222.063667,
+            "unit": "cycles/s",
+            "extra": "cycles=77186 best of 5: 7.551 s"
+          },
+          {
+            "name": "emulator/faithful/fully_connected.e4/cycles_per_s",
+            "value": 14592.965916,
+            "unit": "cycles/s",
+            "extra": "cycles=2674 best of 5: 0.183 s"
+          },
+          {
+            "name": "emulator/faithful/fully_connected.dynamic/cycles_per_s",
+            "value": 14238.986175,
+            "unit": "cycles/s",
+            "extra": "cycles=2674 best of 5: 0.188 s"
+          },
+          {
+            "name": "kernel/identity/cycles_per_s",
+            "value": 12769.972236,
+            "unit": "cycles/s",
+            "extra": "default case; cycles=17 run=0.001 s"
+          },
+          {
+            "name": "kernel/matmul_720x240_x128/cycles_per_s",
+            "value": 10095.1268,
+            "unit": "cycles/s",
+            "extra": "default case; cycles=179282 run=17.759 s"
           }
         ]
       }
