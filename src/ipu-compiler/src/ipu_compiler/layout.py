@@ -39,8 +39,9 @@ result is counted the same under every choice (not at all).
 
 from __future__ import annotations
 
+import math
 from collections import defaultdict
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 
 import numpy as np
 
@@ -70,16 +71,32 @@ def assign(
 Prices = Mapping[str, list[tuple[float, float]]]
 
 
+#: What each variant of a claim costs on its own, in place of its predicted
+#: cycles, by the claim's last node: ``None`` where a variant has no price,
+#: infinite where it cannot run.
+Runtimes = Mapping[str, Sequence[float | None]]
+
+
 def choose(
-    graph: Graph, selection: Selection, relayouts: Relayouts, *, cycles: bool = True
+    graph: Graph,
+    selection: Selection,
+    relayouts: Relayouts,
+    *,
+    cycles: bool = True,
+    runtimes: Runtimes | None = None,
 ) -> tuple[dict[str, Variant], Prices]:
     """:func:`assign`'s variants, and what each variant of a claim with several
-    would cost at its hand-overs."""
+    would cost at its hand-overs. ``runtimes`` replaces the predicted cycles of
+    the claims it names (:func:`ipu_compiler.planner.plan`'s ``dram``)."""
     claims = selection.claims
     variable = {last for last, c in claims.items() if len(c.variants) > 1}
     if not variable:
         return {last: c.variants[0] for last, c in claims.items()}, {}
-    costs = {last: _runtime(claims[last], cycles) for last in variable}
+    given = runtimes or {}
+    costs = {
+        last: _runtime(given.get(last, [v.cycles for v in claims[last].variants]), cycles)
+        for last in variable
+    }
     handovers: list[tuple[str, str, np.ndarray, np.ndarray]] = []
     for consumer in claims.values():
         read = {b.value for v in consumer.variants for b in v.match.inputs if b.value is not None}
@@ -128,17 +145,19 @@ def _prices(
     return {last: [(float(r), float(c)) for r, c in t.T] for last, t in total.items()}
 
 
-def _runtime(claim: Claim, cycles: bool) -> np.ndarray:
-    """Each variant's cost on its own: with ``cycles``, its predicted cycles,
+def _runtime(times: Sequence[float | None], cycles: bool) -> np.ndarray:
+    """Each variant's cost on its own: with ``cycles``, its time (``times``),
     a variant without a prediction after every predicted one (just above the
-    slowest: it is not weighed against them, nor do they lose their order);
-    plus its place in the preference order."""
-    preference = PREFERENCE * np.arange(len(claim.variants))
-    known = [v.cycles for v in claim.variants if v.cycles is not None]
+    slowest: it is not weighed against them, nor do they lose their order), one
+    that cannot run (an infinite time) after those; plus its place in the
+    preference order."""
+    preference = PREFERENCE * np.arange(len(times))
+    cannot = np.array([t == math.inf for t in times])
+    known = [t for t in times if t is not None and t != math.inf]
+    after = max(known, default=0.0) + 1.0
     if not cycles or not known:
-        return preference
-    after = max(known) + 1.0
-    runtime = [after if v.cycles is None else v.cycles for v in claim.variants]
+        return preference + after * cannot
+    runtime = [after if t is None else min(t, after + 1.0) for t in times]
     return np.array(runtime, dtype=float) + preference
 
 

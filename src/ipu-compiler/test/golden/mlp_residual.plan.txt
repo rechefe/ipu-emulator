@@ -1,6 +1,6 @@
   0 STEP 0 layernorm_rows [LayerNorm 128 x6] nodes=layer_norm in: x=x:model_input[input]x6 gamma=p_ln_weight:constant[param]x1 beta=p_ln_bias:constant[param]x1 out: y=step0.y@0x6
-  1 STEP 1 gemm_tm [Linear 128->256 x6 -> GELU] nodes=linear,gelu in: x=layer_norm:resident[step 0]x6 w=p_fc1_weight:constant[param]x256 b=p_fc1_bias:constant[param]x2 out: y=step1.y@0x12
-  2 STEP 2 gemm_tm [Linear 256->128 x6 +residual] nodes=linear_1,add in: x=gelu:resident[step 1]x12 w=p_fc2_weight:constant[param]x256 b=p_fc2_bias:constant[param]x1 r=x:model_input[input]x6 out: y=step2.y@0x6
+  1 STEP 1 gemm_tm_blocked [Linear 128->256 x6 -> GELU] nodes=linear,gelu in: x=layer_norm:resident[step 0]x6 w=p_fc1_weight:constant[param]x256 b=p_fc1_bias:constant[param]x2 out: y=step1.y@0x12
+  2 STEP 2 gemm_tm_blocked [Linear 256->128 x6 +residual] nodes=linear_1,add in: x=gelu:resident[step 1]x12 w=p_fc2_weight:constant[param]x256 b=p_fc2_bias:constant[param]x1 r=x:model_input[input]x6 out: y=step2.y@0x6
   3 STEP 3 softmax_rows [Softmax 128 x6] nodes=_softmax in: x=add:resident[step 2]x6 out: y=step3.y@0x6
 buffers: step0.yx6 step1.yx12 step2.yx6 step3.yx6
 outputs: _softmax

@@ -54,7 +54,8 @@ Prepared ahead of time, as weights or as inputs of the model:
 
 Out of scope:
 
-* Tiling: a step whose smallest windows exceed the banks fails the allocation.
+* Tiling: a step whose smallest windows exceed the banks takes another of its
+  kernels that fits, else fails the allocation.
 * Simulating the banks on the emulator: the bank budget is the compiler's own
   count.
 
@@ -108,7 +109,12 @@ Limits, each refused with a message or left to the host, never computed wrongly:
 
 The report sets each step's predicted cycles against the time its DRAM traffic
 takes (`bound.py`), and gives the DRAM rate below which memory bounds it. The
-kernel choice does not use it yet: it weighs cycles only.
+kernel choice weighs cycles only, unless `--dram` (`plan(dram=True)`) asks for
+it: each choice then costs the longer of its arithmetic and its DRAM time, plus
+1% of the latter, so of two kernels as fast the one that moves less runs. The
+`_blocked` kernels (`gemm_tm_blocked`, `conv1d_tm_blocked`, ...) are the ones it
+finds: a fraction of a percent more cycles, the weights read once instead of
+once a token or time step. DP3 with it moves 247 MiB, not 1,011.
 
 Where several kernels could run a step, the report counts the steps at which
 another would take less time with DRAM counted, and lists those; `--choices`
@@ -125,7 +131,8 @@ changed together, and what a change does to the other steps' banks, are not pric
   its row `walk`, the harness derives every window from it
   (`table_trace.wider_windows`, held to each emulator run), or its `[tables]`
   gives the one with which it is walked once (`once_jump_back`), and `memory.py`
-  gives a table the wider one where that saves DRAM rows and spills nothing more.
+  gives a table the wider one where that saves DRAM rows, a hand-over spilled for
+  it counted.
   An output written in several passes is drained in each, counted the same way.
 * **Not in it**: the wait for a first bank to fill, the DMA's setup, the host's
   own reads and writes. A streamed table is charged whole each time, the rows

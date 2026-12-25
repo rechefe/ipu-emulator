@@ -222,6 +222,14 @@ STACKED = {
     "stacked_gqa_causal": (lambda: GQACausal(144, 4, 2), (3, 9, 144)),
 }
 
+
+def base(kernel: str) -> str:
+    """The name :data:`CASES` lists a step's kernel by: a ``_blocked`` twin runs
+    the same step, and which of the two is a few cycles faster is the plan
+    goldens' to pin."""
+    return kernel.removesuffix("_blocked")
+
+
 #: A pre-norm attention block's kernels, and grouped-query attention's.
 _ATTENTION = ["layernorm_rows", "gemm_tm", "gemm_tm", "gemm_tm", "attn_scores_hd",
               "attn_softmax_tm", "attn_v_hd", "gemm_tm"]  # fmt: skip

@@ -60,7 +60,7 @@ def test_hand_overs_stay_resident_when_they_fit():
 def test_the_scan_spills_what_does_not_fit():
     """With the banks the all-spilled plan needs, keeping every hand-over
     resident does not fit: the scan spills some, and the plan still fits."""
-    covered = _plan(Skip(), 2, 1024, 128)  # every activation 2 banks
+    covered = _plan(Skip(), 2, 2048, 128)  # every activation 4 banks
     need = max(st.banks for st in bank_scan(covered, Hardware(handover=False)))
     assert max(st.banks for st in bank_scan(covered)) > need  # all resident: too many
     tight = Hardware(banks=need)

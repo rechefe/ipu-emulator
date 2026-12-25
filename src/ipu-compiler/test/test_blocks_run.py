@@ -16,7 +16,7 @@ import warnings
 import numpy as np
 import pytest
 import torch
-from blocks import CASES, HOST, STACKED
+from blocks import CASES, HOST, STACKED, base
 from torch import nn
 
 from ipu_compiler.capture import capture
@@ -37,7 +37,7 @@ def test_the_block_runs_on_kernels_and_matches_torch(name):
             module.running_var.uniform_(0.5, 1.5)
     x = torch.randn(*shape)
     covered = plan(capture(model, (x,)))
-    assert [s.kernel for s in covered.steps] == kernels
+    assert [base(s.kernel) for s in covered.steps] == kernels
     assert len(covered.host_ops) == HOST.get(name, 0), [h.node.op for h in covered.host_ops]
     run = execute(covered, [x], check=True)
     assert run.passed, [s.detail for s in run.steps if not s.passed]

@@ -57,17 +57,20 @@ kernels' own pack transforms.
 
 from __future__ import annotations
 
+import math
+from collections.abc import Callable
 from dataclasses import replace
 
 import numpy as np
 import torch
 
 from ipu_compiler import storage
+from ipu_compiler.bound import Bound, options
 from ipu_compiler.caches import shared
 from ipu_compiler.capture import Graph, Kind, Node, as_data
 from ipu_compiler.host import host_eval, random
-from ipu_compiler.layout import Prices, choose
-from ipu_compiler.memory import Hardware
+from ipu_compiler.layout import Prices, Runtimes, choose
+from ipu_compiler.memory import Hardware, bank_scan, own_banks
 from ipu_compiler.patterns import Binding
 from ipu_compiler.relayout import Relayouts, insert
 from ipu_compiler.rewrite import legalize
@@ -294,6 +297,63 @@ def _same_rows(other: Plan, mine: Plan) -> None:
             raise ValueError(f"{name}: the two plans write it along different axes")
 
 
+#: The weight of a step's DRAM time beside its time: of two kernels as fast
+#: within it, the one that moves less.
+DRAM_WEIGHT = 0.01
+
+
+def _priced(lowered: Callable[[Runtimes | None], Plan], hw: Hardware, *, dram: bool) -> Plan:
+    """The plan ``lowered`` makes, made again where the banks (:func:`_without_unfit`)
+    or, with ``dram``, the DRAM time (:func:`_with_dram`) price its choices otherwise."""
+    covered = lowered(None)
+    if unfit := _without_unfit(covered, hw):
+        covered = lowered(unfit)
+    return lowered(_with_dram(covered, hw)) if dram else covered
+
+
+def _without_unfit(covered: Plan, hw: Hardware) -> Runtimes:
+    """The choices' cycles at each step whose kernel needs more banks than there
+    are, and an infinite time for each that does; empty when every step fits
+    (or has no other kernel that would)."""
+    priced: dict[str, list[float | None]] = {}
+    for step in covered.steps:
+        if step.choices and own_banks(step.case, hw) > hw.banks:
+            fits = [own_banks(c.spans[0], hw) <= hw.banks for c in step.choices]
+            if any(fits):
+                priced[_last(covered, step)] = [
+                    c.predicted if fit else math.inf
+                    for c, fit in zip(step.choices, fits, strict=True)
+                ]
+    return priced
+
+
+def _last(covered: Plan, step: Step) -> str:
+    """The claim ``step`` runs, as the layout names it: its last node."""
+    order = {node.out: i for i, node in enumerate(covered.graph.nodes)}
+    return max(step.match.nodes, key=order.__getitem__)
+
+
+def _with_dram(covered: Plan, hw: Hardware) -> Runtimes:
+    """What each choice of a step takes with its tables' DRAM rows counted, the
+    steps around it as ``covered`` has them (:func:`ipu_compiler.bound.options`):
+    the longer of its arithmetic and its DRAM time, and :data:`DRAM_WEIGHT` of
+    the latter. A choice that does not fit the banks cannot run. An estimate:
+    the plan these prices choose shares its banks in its own way."""
+    priced: dict[str, list[float | None]] = {}
+    for st in bank_scan(covered, hw):
+        found = {id(o.choice): o.bound for o in options(st, hw)}
+        if found:
+            bounds = [found[id(c)] for c in st.step.choices]
+            priced[_last(covered, st.step)] = [_time(b) for b in bounds]
+    return priced
+
+
+def _time(b: Bound) -> float | None:
+    if b.step.errors:
+        return math.inf
+    return None if b.compute is None else b.cycles + DRAM_WEIGHT * b.memory
+
+
 def plan(  # noqa: PLR0913 -- each an independent choice of the caller
     graph: Graph,
     *,
@@ -301,6 +361,7 @@ def plan(  # noqa: PLR0913 -- each an independent choice of the caller
     fmt: str = "fp32",
     verify: bool = True,
     cycles: bool = True,
+    dram: bool = False,
     hw: Hardware | None = None,
     caches: Plan | None = None,
 ) -> Plan:
@@ -309,6 +370,9 @@ def plan(  # noqa: PLR0913 -- each an independent choice of the caller
     pass's result is checked (:mod:`ipu_compiler.verify`); without ``cycles``
     layout weighs host rows and preference only (:func:`~ipu_compiler.layout.assign`).
     ``hw``: the banks a hand-over's conversion must fit (the default hardware's).
+
+    With ``dram`` a kernel is chosen by its step's time with the DRAM rows its
+    tables move counted (:func:`_with_dram`), not by its cycles alone.
 
     ``caches``: another plan (a prompt's) whose caches this module goes on
     with, matched by name, an input's or a buffer's. The plan reads and writes
@@ -332,21 +396,24 @@ def plan(  # noqa: PLR0913 -- each an independent choice of the caller
     if verify:
         check_selection(graph, selection)
     relayouts = Relayouts(registry, fmt, hw)
-    chosen, prices = choose(graph, selection, relayouts, cycles=cycles)
-    if verify:
-        check_layout(selection, chosen)
-    assigned = chosen
-    graph, selection, chosen = insert(graph, selection, assigned, relayouts)
-    if verify:
-        check_graph(graph, "relayout")
-        check_selection(graph, selection, "relayout")
-        check_relayouts(graph, assigned, chosen)
-    lowering = _Lowering(graph, selection, chosen, prices)
-    lowering.walk()
-    covered = Plan(
-        graph, lowering.units, lowering.placed, lowering.buffers, lowering.host, folded, fmt,
-        lowering.persistent, caches,
-    )  # fmt: skip
+
+    def lowered(runtimes: Runtimes | None) -> Plan:
+        chosen, prices = choose(graph, selection, relayouts, cycles=cycles, runtimes=runtimes)
+        if verify:
+            check_layout(selection, chosen)
+        whole, claims, runs = insert(graph, selection, chosen, relayouts)
+        if verify:
+            check_graph(whole, "relayout")
+            check_selection(whole, claims, "relayout")
+            check_relayouts(whole, chosen, runs)
+        lowering = _Lowering(whole, claims, runs, prices)
+        lowering.walk()
+        return Plan(
+            whole, lowering.units, lowering.placed, lowering.buffers, lowering.host, folded, fmt,
+            lowering.persistent, caches,
+        )  # fmt: skip
+
+    covered = _priced(lowered, hw or Hardware(), dram=dram and cycles)
     if caches is not None:
         _same_rows(caches, covered)
     if verify:

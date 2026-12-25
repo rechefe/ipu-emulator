@@ -50,7 +50,7 @@ def test_attention_with_kv_broadcast_over_the_batch_is_not_folded_into_heads():
     q, k, v = torch.randn(2, 2, 8, 32), torch.randn(1, 2, 8, 32), torch.randn(1, 2, 8, 32)
     model = BroadcastKV()
     covered = plan(capture(model, (q, k, v)))
-    assert all(s.kernel != "attn_v_hd" for s in covered.steps)
+    assert all(s.match.op != "attn_v_hd" for s in covered.steps)
     run = execute(covered, [q, k, v], check=True)
     assert run.passed, [s.detail for s in run.steps if not s.passed]
     want = model(q.double(), k.double(), v.double()).numpy()

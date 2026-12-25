@@ -121,7 +121,7 @@ class DropoutResidual(nn.Module):
 def test_identity_ops_are_removed_so_a_residual_still_fuses():
     graph = capture(DropoutResidual(), (torch.randn(4, 128),))
     assert not any(n.op == "aten.clone.default" for n in graph.nodes)
-    assert [s.kernel for s in plan(graph).steps] == ["gemm_tm"]
+    assert [s.match.op for s in plan(graph).steps] == ["linear_tm"]
 
 
 class Fn(nn.Module):
@@ -266,7 +266,8 @@ def test_a_gate_is_fused_once_whichever_kernel_takes_its_activation():
     """The gate Linear fuses the SiLU and a bare product follows, or the
     Linear is bare and ``swiglu_gate`` computes ``silu(g) * u``: three steps."""
     covered = plan(capture(SwiGLU(), (torch.randn(1, 4, 128),)))
-    assert [s.kernel for s in covered.steps] == ["gemm_tm", "gemm_tm", "swiglu_gate"]
+    assert [s.match.op for s in covered.steps[:2]] == ["linear_tm"] * 2
+    assert [s.kernel for s in covered.steps[2:]] == ["swiglu_gate"]
     assert not covered.host_ops and not covered.seams()
     in_linear = [s.case.params["act_out"] != 0 for s in covered.steps[:2]]
     assert sum(in_linear) + (covered.steps[2].case.params["gate"] != 0) == 1
@@ -298,7 +299,7 @@ def test_a_weight_computed_from_parameters_is_folded_before_the_rules_look():
     torch.manual_seed(0)
     conv = nn.utils.parametrizations.weight_norm(nn.Conv2d(3, 16, 16, 16))
     covered = plan(capture(conv.eval(), (torch.randn(1, 3, 32, 32),)))
-    assert [s.kernel for s in covered.steps] == ["gemm_tm"] and covered.host_ops == []
+    assert [s.match.op for s in covered.steps] == ["linear_tm"] and covered.host_ops == []
 
 
 class _MLP(nn.Module):

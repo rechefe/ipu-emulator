@@ -15,15 +15,20 @@ from ipu_compiler.memory import (
     Hardware,
     StepTables,
     Table,
+    _case_tables,
     _loads,
     _more_banks,
     _traffic,
     _windows_of_both,
     bank_scan,
     in_place_of,
+    own_banks,
 )
 from ipu_compiler.planner import Plan, plan
 from ipu_compiler.report import render
+from ipu_harness.params import plan_case
+from ipu_harness.registry import default_registry
+from ipu_isa.formats import ElementFormat
 
 warnings.filterwarnings("ignore")
 
@@ -185,3 +190,37 @@ def test_slow_dram_makes_the_kernel_that_moves_less_the_faster(choosy):
     text = render(choosy, tables=tables, hw=hw)
     assert ahead and "at 0 an alternative" not in text
     assert any(line.startswith("   < ") for line in text.splitlines())
+
+
+def _moved(covered: Plan) -> int:
+    return sum(st.dram_reads + st.dram_writes for st in bank_scan(covered))
+
+
+def test_with_dram_counted_a_slightly_slower_choice_that_moves_less_runs():
+    """SmolVLA's 2560 -> 960 over 241 tokens: the fastest choice by cycles
+    reads the weights once a token, others within 0.1% a few times."""
+    graph = capture(nn.Linear(2560, 960, bias=False).eval(), (torch.randn(1, 241, 2560),))
+    by_cycles, by_time = plan(graph), plan(graph, dram=True)
+    assert _moved(by_time) * 20 < _moved(by_cycles)
+    (fast,), (light,) = by_cycles.steps, by_time.steps
+    took = [next(c.predicted for c in s.choices if c.chosen) for s in (fast, light)]
+    assert took[0] < took[1] < 1.001 * took[0]
+
+
+def test_a_kernel_the_banks_cannot_hold_gives_way_to_one_they_can():
+    graph = capture(nn.Linear(2560, 960, bias=False).eval(), (torch.randn(1, 241, 2560),))
+    (step,) = plan(graph).steps
+    assert step.manifest.name == "gemm_tm"
+    tight = Hardware(banks=own_banks(step.case, Hardware()) - 1)
+    (other,) = plan(graph, hw=tight).steps
+    assert other.manifest.name == "gemm_tm_blocked"
+    assert own_banks(other.case, tight) <= tight.banks
+
+
+def test_a_scratch_the_case_does_not_touch_takes_no_bank():
+    """attn_scores_hd's scaled queries, there for a softcap only."""
+    kernel = default_registry().kernel("attn_scores_hd")
+    asked = {"heads": 2, "kv_heads": 2, "head_dim": 64, "lq": 4, "lk": 4}
+    case = plan_case(kernel, asked, ElementFormat.FP32)
+    assert "qs" in case.shapes
+    assert "qs" not in [t.tensor for t in _case_tables([case])]

@@ -460,6 +460,7 @@ py_pytest_test(
     data = ["pytest.ini"],
     deps = [
         ":ipu_compiler_lib",
+        ":test_blocks",
         requirement("numpy"),
         requirement("pytest"),
         requirement("torch"),

@@ -402,8 +402,8 @@ def test_a_model_that_spells_its_ops_out_runs_on_kernels(mask):
     model, x = Eager(mask), torch.randn(1, 9, 128)
     covered = _planned(model, x)
     assert covered.host_ops == [] and covered.seams() == []
-    kernels = Counter(s.kernel for s in covered.steps)
-    assert kernels["attn_scores_hd"] == kernels["attn_softmax_tm"] == kernels["attn_v_hd"] == 1
+    ops = Counter(s.match.op for s in covered.steps)
+    assert ops["attn_scores_hd"] == ops["attn_softmax_tm"] == ops["attn_v_hd"] == 1
     run = execute(covered, [x], check=True)
     assert run.passed, [s.detail for s in run.steps if not s.passed]
     want = model.double()(x.double()).detach().numpy()

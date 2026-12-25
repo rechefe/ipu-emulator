@@ -30,7 +30,8 @@ def covered() -> Plan:
 def test_every_op_is_a_kernel_an_alias_or_named_host_work(covered):
     kernels = Counter(s.kernel for s in covered.steps)
     assert kernels == {
-        "conv1d_tm": 33,  # 2 per block x 12, 5 residual 1x1, 2 downsamples, the final 2
+        "conv1d_tm": 31,  # with the next: 2 a block x 12, 5 residual 1x1, 2 downsamples, final 2
+        "conv1d_tm_blocked": 2,  # where it is the faster by a few cycles
         "groupnorm_mish_tm": 25,
         "gemv_act": 25,  # each FiLM encoder split in scale and bias; the step encoder's first
         "gemm_tm": 1,  # the step encoder's second Linear (528 cycles, gemv_act's 533)
@@ -90,14 +91,16 @@ def test_mid_level_weights_do_not_fit_and_are_restreamed(covered):
 
 
 def test_without_handover_every_activation_round_trips(covered):
-    """With hand-over, DRAM is written only for what leaves the IPU's programs:
-    the graph's output and what the host reads back."""
+    """With hand-over, DRAM is written only for what leaves the IPU's programs
+    (the graph's output and what the host reads back) and for the few small
+    hand-overs spilled so that a table re-read many times gets their banks."""
     on = map_tables(covered, Hardware(handover=True))
     off = map_tables(covered, Hardware(handover=False))
     leaves = {covered.placed[o].buffer for o in covered.graph.outputs}
     leaves |= {covered.placed[e.value].buffer for op in covered.host_ops for e in op.inputs}
-    written = {t.buffer for st in on for t in st.tables if t.dram_writes}
-    assert written <= leaves
+    spilled = [t for st in on for t in st.tables if t.dram_writes and t.buffer not in leaves]
+    moved = sum(t.dram_reads + t.dram_writes for st in on for t in st.tables)
+    assert sum(t.dram_writes for t in spilled) * 1000 < moved
     assert not any(t.dram_writes for st in on for t in st.tables if t.resident)
     assert sum(t.dram_writes for t in off) > 0
     # The activations' reads: the weights', all in all, may fall (the banks no

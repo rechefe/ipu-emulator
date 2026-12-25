@@ -341,7 +341,9 @@ def _tables(step: Step, plan: Plan) -> list[Table]:
 
 def _case_tables(cases: Sequence[CasePlan]) -> list[Table]:
     """The tables a kernel uses, in no plan yet: the widest walk of ``cases``
-    (one case, or one at each position the kernel may be given)."""
+    (one case, or one at each position the kernel may be given). A scratch
+    region a declaring kernel leaves out is one it does not touch (a softcap's
+    rows without a softcap; a kernel's test fails on one it does)."""
     case, manifest = cases[0], cases[0].manifest
     decls = _widest_of(_declared(c) for c in cases)
     out: list[Table] = []
@@ -349,6 +351,8 @@ def _case_tables(cases: Sequence[CasePlan]) -> list[Table]:
         if name not in case.shapes or name not in manifest.abi:
             continue
         d, role = decls.get(name), tensor.role
+        if decls and d is None and role == "scratch":  # these cases never touch it: no table
+            continue
         out.append(
             Table(
                 name,
@@ -582,9 +586,9 @@ def _widen(
 ) -> list[StepTables]:
     """Reserve a wider window (:attr:`Table.floor`) for the tables ``out`` still
     re-reads, the most DRAM rows saved first, where ``scan`` run again finds no
-    more steps that do not fit and fewer rows moved, the same hand-overs
-    resident (spilling one for a window may pay, but is not decided here). A
-    prefetch given up counts as the rows of its bank."""
+    more steps that do not fit and fewer rows moved: first with the same
+    hand-overs resident, then for what is still re-read with one spilled if
+    that moves fewer (its rows count). A prefetch given up counts as the rows of its bank."""
 
     def burden(found: list[StepTables]) -> tuple[int, int]:
         errors, unfetched, rows = _burden(found)
@@ -594,21 +598,23 @@ def _widen(
         return {t.buffer for st in found for t in st.tables if t.resident}
 
     best, kept = burden(out), resident(out)
-    reread = [
-        (max(s for _, s in more), st.position, t, more)
-        for st in out
-        for t in st.tables
-        if (more := _more_banks(t, hw))
-    ]
-    for _, _, t, more in sorted(reread, key=lambda r: (-r[0], r[1], r[2].tensor)):
-        for banks, _ in more:
-            before, t.floor = t.floor, banks
-            trial = scan()
-            if burden(trial) < best and resident(trial) == kept:
-                best = burden(trial)
-            else:
-                t.floor = before
-    return scan()
+    for spill in (False, True):
+        reread = [
+            (max(saved for _, saved in more), st.position, t, more)
+            for st in out
+            for t in st.tables
+            if (more := _more_banks(t, hw))
+        ]
+        for _, _, t, more in sorted(reread, key=lambda r: (-r[0], r[1], r[2].tensor)):
+            for banks, _ in more:
+                before, t.floor = t.floor, banks
+                trial = scan()
+                if burden(trial) < best and (spill or resident(trial) == kept):
+                    best, out = burden(trial), trial
+                else:
+                    t.floor = before
+        out = scan()
+    return out
 
 
 def _caches(plan: Plan, tables: Mapping[int, list[Table]], hw: Hardware) -> dict[str, _Buffer]:

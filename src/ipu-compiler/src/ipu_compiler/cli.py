@@ -39,6 +39,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument(
         "--choices", action="store_true", help="list what else could run each step, and its cost"
     )
+    parser.add_argument(
+        "--dram", action="store_true",
+        help="choose kernels by their time with DRAM counted, not by their cycles alone",
+    )  # fmt: skip
     parser.add_argument("--strict", action="store_true", help="fail when any op runs on the host")
     parser.add_argument("--no-handover", action="store_true",
                         help="assume OQ-11 says no: every hand-over goes through DRAM")  # fmt: skip
@@ -61,7 +65,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     except ValueError as error:
         parser.error(str(error))
     graph, inputs, reference, title = _load(args.model, small=args.small)
-    covered = plan(graph, hw=hw)
+    covered = plan(graph, hw=hw, dram=args.dram)
     memory: Memory | AllocationError
     try:
         memory = allocate(covered, hw=hw)

@@ -113,7 +113,21 @@ QUANTITIES: dict[str, Callable[[Mapping[str, Any]], float]] = {
 #: kernel's count predicts only inside its sweep (:func:`predicted`).
 EXACT = {
     name: f"{name}_cycles"
-    for name in ("conv1x1_tm_c64", "conv2d_tm", "conv2d_tm_agg", "conv2d_tm_c64", "permute_rows")
+    for name in (
+        "attn_scores_hd",
+        "attn_softmax_tm",
+        "attn_v_hd",
+        "attn_v_hd_blocked",
+        "conv1d_tm_blocked",
+        "conv1x1_tm_c64",
+        "conv2d_tm",
+        "conv2d_tm_agg",
+        "conv2d_tm_c64",
+        "conv_transpose1d_tm_blocked",
+        "gemm_tm",
+        "gemm_tm_blocked",
+        "permute_rows",
+    )  # fmt: skip
 }
 
 #: A flag whose steps a kernel's own count predicts at any size, no recorded
@@ -272,6 +286,14 @@ def why_unusable(kernel_name: str) -> str | None:
     return None
 
 
+def _cycles_if_known(kernel_name: str, params: Mapping[str, Any]) -> float | None:
+    """:func:`cycles`, or ``None`` where a parameter it reads is not given."""
+    try:
+        return cycles(kernel_name, params)
+    except (ValueError, ZeroDivisionError):
+        return None
+
+
 def predicted(kernel_name: str, params: Mapping[str, Any]) -> float | None:
     """:func:`cycles` where the model was fitted, else ``None``; anywhere for
     an exact count (:data:`EXACT`, and the steps of :data:`COUNTED`).
@@ -285,7 +307,7 @@ def predicted(kernel_name: str, params: Mapping[str, Any]) -> float | None:
     if why_unusable(kernel_name) is not None:
         return None
     if kernel_name in EXACT or params.get(COUNTED.get(kernel_name, "")):
-        return cycles(kernel_name, params)
+        return _cycles_if_known(kernel_name, params)
     record = model_of(kernel_name)
     reads = {name for term in record["terms"] for name, _ in term}
     for name, seen in fitted_values(kernel_name).items():

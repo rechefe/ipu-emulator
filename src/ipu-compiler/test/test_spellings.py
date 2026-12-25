@@ -8,6 +8,7 @@ import warnings
 import numpy as np
 import pytest
 import torch
+from blocks import base
 from torch import nn
 
 from ipu_compiler.capture import capture
@@ -98,7 +99,8 @@ CASES = {
     "repeat_kv": (RepeatKV(eager=False), [(1, 6, 128)], ATTENTION),
     "repeat_kv, a batch": (RepeatKV(eager=False), [(2, 6, 128)], ATTENTION),
     "repeat_kv, eager": (RepeatKV(eager=True), [(1, 6, 128)], ATTENTION),
-    "MultiheadAttention, a batch": (MHA(), [(2, 6, 64)], ATTENTION),
+    # P.V as one batch of 4 heads, its rows then split by batch: 978 + 20 cycles, not 1100
+    "MultiheadAttention, a batch": (MHA(), [(2, 6, 64)], ATTENTION | {"regroup_rows"}),
     "a one-token view": (nn.Sequential(nn.Unflatten(0, (1, -1)), nn.Linear(64, 32), nn.Flatten(0)),
                          [(64,)], {"gemm_tm"}),
 }  # fmt: skip
@@ -113,7 +115,7 @@ def test_the_spelling_runs_on_kernels_and_matches_torch(name):
     covered = plan(capture(model, inputs))
     assert {h.node.op: h.reason for h in covered.host_ops} == {}
     assert [(getattr(u, "kernel", ""), e.tensor, e.kind) for u, e in covered.seams()] == []
-    assert {s.kernel for s in covered.steps} == kernels
+    assert {base(s.kernel) for s in covered.steps} == kernels
     run = execute(covered, inputs, check=True)
     assert run.passed, [s.detail for s in run.steps if not s.passed]
     with torch.no_grad():
@@ -125,6 +127,6 @@ def test_a_linear_over_more_tokens_than_one_call_takes_stays_token_major():
     """Planned only: 8192 tokens are two of gemm_tm's batches."""
     model = nn.Sequential(nn.Linear(32, 64), nn.LayerNorm(64)).eval()
     covered = plan(capture(model, (torch.randn(8, 1024, 32),)))
-    assert [s.kernel for s in covered.steps] == ["gemm_tm", "layernorm_rows"]
+    assert [base(s.kernel) for s in covered.steps] == ["gemm_tm", "layernorm_rows"]
     assert covered.host_ops == [] and covered.seams() == []
     assert covered.steps[0].case.params["batch"] == 2
