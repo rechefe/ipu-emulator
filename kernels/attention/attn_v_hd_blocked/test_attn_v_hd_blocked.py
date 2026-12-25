@@ -45,6 +45,14 @@ def test_it_stages_one_tile_in_fewer_cycles(kernel, heads, head_dim, queries):
     assert cycle_formula(kernel)(mine.params) < cycle_formula(base)(theirs.params)
 
 
+def test_a_query_both_accept_routes_to_attn_v_hd():
+    verdict = default_registry().resolve(
+        "attn_v_hd", **{"heads": 2, "kv_heads": 2, "head_dim": 64, "lq": 4, "lk": 4}
+    )
+    assert verdict.kernel_name == "attn_v_hd", verdict.reason
+    assert "attn_v_hd_blocked" in verdict.alternatives
+
+
 def test_heads_that_straddle_a_tile_are_refused(kernel):
     asked = {"heads": 16, "kv_heads": 16, "head_dim": 72, "lq": 4, "lk": 4}
     with pytest.raises(PlanError):

@@ -7,6 +7,7 @@ op = "conv_transpose1d"
 formats = ["fp32"]
 tables = "tables.py:tables"
 cycles = "cycles.py:cycles"
+cost = 1                                   # more than conv_transpose1d_tm's 0: a query routes there; the compiler weighs both
 
 [params]
 cin    = { type = "int", min = 2, max = 2048 }     # cin % 128 = 1 refused (derived lanes_ok)

@@ -21,6 +21,7 @@ from pathlib import Path
 
 import pytest
 
+from ipu_harness.cycles import cycle_formula
 from ipu_harness.registry import default_registry
 
 HERE = Path(__file__).parent
@@ -38,6 +39,16 @@ CONV2D = ("conv2d_tm", "conv2d_tm_agg", "conv2d_tm_c64", "conv2d_tm_c64b", "conv
 DWCONV2D = ("dwconv2d_tm", "dwconv2d_tm_c64")
 CONV1D = ("conv1d_tm", "conv1d_tm_c64")
 FORMULA = {k: _load(k).expected_cycles for k in (*CONV2D, *DWCONV2D, *CONV1D)}
+
+
+def _stated(kernel: str):
+    """``kernel``'s own count (``[kernel] cycles``), of conv1d_tm's arguments."""
+    count = cycle_formula(default_registry().kernel(kernel))
+    names = ("cin", "cout", "t_in", "k", "stride", "pad")
+    return lambda *values: count(dict(zip(names, values, strict=True)))
+
+
+FORMULA["conv1d_tm_blocked"] = _stated("conv1d_tm_blocked")
 
 
 def layouts(kernel: str, q: dict) -> set[tuple[int, int]]:

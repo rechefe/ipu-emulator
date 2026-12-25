@@ -68,6 +68,7 @@ __all__ = [
     "check",
     "combine",
     "declares_tables",
+    "declare_walk",
     "declared",
     "overhead_rows",
 ]
@@ -217,6 +218,34 @@ class TableReport:
                 f"{table.name} = {{ {', '.join(keys)} }}" if keys else f"{table.name} = {{}}"
             )
         return "\n".join(lines)
+
+
+def declare_walk(rows: Sequence[int], overhead_rows: int = 0) -> dict[str, Any]:
+    """The declaration of a table a ``[kernel] tables`` hook knows by its row
+    walk: the smallest ``jump_back`` no reach within a repetition goes past,
+    with its ``repetitions``.
+
+    Args:
+        rows: The rows the program touches, in its order (at least one).
+        overhead_rows: The rows past the table the program also reaches.
+    """
+    jump_back = 0
+    while True:
+        repetitions, reach, high, previous = 1, 0, rows[0], rows[0]
+        for row in rows:
+            if previous - row > jump_back:
+                repetitions, high = repetitions + 1, row
+            previous = row
+            high = max(high, row)
+            reach = max(reach, high - row)
+        if reach <= jump_back:
+            return {
+                "repetitions": repetitions,
+                "jump_back": jump_back,
+                "overhead_rows": overhead_rows,
+                "walk": rows,
+            }
+        jump_back = reach
 
 
 def declares_tables(manifest: KernelManifest) -> bool:

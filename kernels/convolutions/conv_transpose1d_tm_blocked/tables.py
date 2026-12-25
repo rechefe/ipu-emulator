@@ -8,16 +8,7 @@ its loop nest (conv_transpose1d_tm_blocked.asm):
   b   a row an output tile, once a parity
 """
 
-import importlib.util
-from pathlib import Path
-
-_spec = importlib.util.spec_from_file_location(
-    "convt1d_tm_blocked_split",
-    Path(__file__).resolve().parents[2] / "attention" / "attn_softmax_tm" / "tables.py",
-)
-_split = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(_split)
-declare = _split.declare
+from ipu_harness.tables import declare_walk as declare
 
 
 def tables(plan):

@@ -1,3 +1,3 @@
 load("//kernels:defs.bzl", "ipu_kernel")
 
-ipu_kernel(uses = ["attn_scores_hd", "attn_softmax_tm", "attn_scores_tm", "gqa_scores"])
+ipu_kernel(uses = ["attn_v_hd", "attn_scores_hd", "attn_softmax_tm", "attn_scores_tm", "gqa_scores"])

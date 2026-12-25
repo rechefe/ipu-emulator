@@ -8,6 +8,7 @@ op = "attn_v_hd"
 formats = ["fp32"]                         # ACTIVATE.EXACT identity stores
 tables = "tables.py:tables"
 cycles = "cycles.py:cycles"
+cost = 1                                   # more than attn_v_hd's 0: a query routes there; the compiler weighs both
 
 [params]
 batch    = { type = "int", choices = [1], default = 1 }       # batches of heads: attn_v_hd's

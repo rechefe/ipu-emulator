@@ -67,6 +67,14 @@ def test_it_is_as_fast_as_gemm_tm(kernel, size):
     assert mine <= 1.001 * theirs
 
 
+def test_a_query_both_accept_routes_to_gemm_tm():
+    verdict = default_registry().resolve(
+        "linear_tm", **{"tokens": 4, "in_features": 128, "out_features": 128}
+    )
+    assert verdict.kernel_name == "gemm_tm", verdict.reason
+    assert "gemm_tm_blocked" in verdict.alternatives
+
+
 def test_a_last_input_tile_of_one_lane_is_refused(kernel):
     with pytest.raises(PlanError):
         plan_case(kernel, {"tokens": 2, "in_features": 129, "out_features": 8}, FP32)

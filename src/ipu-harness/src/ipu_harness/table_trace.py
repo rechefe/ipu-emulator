@@ -28,6 +28,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 
 import numpy as np
+import numpy.typing as npt
 
 __all__ = [
     "BANK_ROWS",
@@ -159,7 +160,9 @@ def wider_windows(rows: Sequence[int], jump_back: int) -> tuple[tuple[int, int],
     return tuple(out)
 
 
-def _restarts(walk: np.ndarray, back: np.ndarray, jump_back: int) -> tuple[int, int]:
+def _restarts(
+    walk: npt.NDArray[np.int64], back: npt.NDArray[np.int64], jump_back: int
+) -> tuple[int, int]:
     """The repetitions of ``walk`` with a window of ``jump_back``, and the largest reach in one."""
     repetition = np.concatenate(([0], np.cumsum(back > jump_back)))
     lift = repetition * (int(walk.max()) + 1)  # each repetition above all the ones before it

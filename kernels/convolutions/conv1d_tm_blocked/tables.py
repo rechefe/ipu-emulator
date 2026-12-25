@@ -14,6 +14,8 @@ W's row-by-row walk is not replayed: its declaration follows from the stretches.
 import importlib.util
 from pathlib import Path
 
+from ipu_harness.tables import declare_walk as declare
+
 _here = Path(__file__).resolve()
 
 
@@ -25,9 +27,6 @@ def _load(name, path):
 
 
 _cycles = _load("conv1d_tm_blocked_cycles", _here.with_name("cycles.py"))
-declare = _load(
-    "conv1d_tm_blocked_split", _here.parents[2] / "attention" / "attn_softmax_tm" / "tables.py"
-).declare
 
 
 def tables(plan):

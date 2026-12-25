@@ -9,6 +9,7 @@ op = "linear_tm"
 formats = ["fp32"]                       # ACTIVATE.EXACT
 tables = "tables.py:tables"
 cycles = "cycles.py:cycles"
+cost = 1                                   # more than gemm_tm's 0: a query routes there; the compiler weighs both
 
 [params]
 batch        = { type = "int", min = 1, max = 64, default = 1 }   # groups of tokens stacked in x and y: more token rows

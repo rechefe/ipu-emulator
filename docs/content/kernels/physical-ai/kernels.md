@@ -69,7 +69,7 @@ Kernels under `kernels/convolutions/`.
 |---|---|---|---|
 | `conv1d_tm` (op `conv1d`) | time-major Conv1d: k5 blocks, the k3 stride-2 downsample, the 1x1 convs | [section](#conv1d_tm-and-conv_transpose1d_tm) | Used by DP3 |
 | `conv_transpose1d_tm` (op `conv_transpose1d`) | time-major ConvTranspose1d(k4, stride 2, pad 1), the UNet's Upsample1d | [section](#conv1d_tm-and-conv_transpose1d_tm) | Used by DP3 |
-| `conv1d_tm_blocked`, `conv_transpose1d_tm_blocked` | the same operations and layouts, a tap's weight rows run over every output step before the next tap's, partial sums in a scratch: each weight row is read from DRAM once, not once a step | `cycles.py`; one word more a (step, tap), 0.1 to 0.3% from 512 channels up | DP3's 2048 to 2048 k 5 over 4 steps: 20 MiB, not 81 |
+| `conv1d_tm_blocked`, `conv_transpose1d_tm_blocked` | the same operations and layouts, a tap's weight rows run over every output step before the next tap's, partial sums in a scratch: each weight row is read from external memory once, not once a step | `cycles.py`; one word more a (step, tap), 0.1 to 0.3% from 512 channels up | DP3's 2048 to 2048 k 5 over 4 steps: 20 MiB, not 81 |
 | `conv2d_tm` | 2-D lift of `conv1d_tm`: pixel-major, channels in the lanes, kernel 1 to 7, stride 1 to 4, edges clipped at run time, optional residual seed | [section](#conv2d_tm-and-dwconv2d_tm) | ResNet-18 (ACT, Diffusion Policy, HPT), RT-1, Octo |
 | `dwconv2d_tm` | depthwise form of `conv2d_tm` for MBConv | [section](#conv2d_tm-and-dwconv2d_tm) | EfficientNet-B3 (RT-1) |
 | `conv2d_tm_c64` | `conv2d_tm` for `cin` <= 64, `cout` <= 128; `cout` <= 64 packs two output pixels a row (layout P64) | [section](#resnet-and-vision-encoder-pieces) | ResNet-18 layer1 |

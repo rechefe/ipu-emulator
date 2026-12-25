@@ -37,7 +37,8 @@ OPS = [op for ops in CHAINS.values() for op in ops]
 OTHERS = {
     "attn_decode_hd", "attn_merge_tm", "attn_scores_dot", "attn_scores_frames",
     "attn_scores_hd", "attn_scores_tm", "attn_scores_win", "attn_softmax_tm",
-    "attn_v_dot", "attn_v_frames", "attn_v_hd", "attn_v_tm", "attn_v_win",
+    "attn_v_dot", "attn_v_frames", "attn_v_hd", "attn_v_hd_blocked", "attn_v_tm",
+    "attn_v_win",
     "gqa_attn_v", "gqa_scores",
 }  # fmt: skip
 
