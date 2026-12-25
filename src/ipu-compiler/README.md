@@ -109,12 +109,12 @@ Limits, each refused with a message or left to the host, never computed wrongly:
 
 The report sets each step's predicted cycles against the time its DRAM traffic
 takes (`bound.py`), and gives the DRAM rate below which memory bounds it. The
-kernel choice weighs cycles only, unless `--dram` (`plan(dram=True)`) asks for
-it: each choice then costs the longer of its arithmetic and its DRAM time, plus
-1% of the latter, so of two kernels as fast the one that moves less runs. The
+kernel choice counts both: each choice costs the longer of its arithmetic and
+its DRAM time, plus 1% of the latter, so of two kernels as fast the one that
+moves less runs. `--no-dram` (`plan(dram=False)`) weighs cycles only. The
 `_blocked` kernels (`gemm_tm_blocked`, `conv1d_tm_blocked`, ...) are the ones it
 finds: a fraction of a percent more cycles, the weights read once instead of
-once a token or time step. DP3 with it moves 247 MiB, not 1,011.
+once a token or time step. DP3 moves 247 MiB, and 1,011 with `--no-dram`.
 
 Where several kernels could run a step, the report counts the steps at which
 another would take less time with DRAM counted, and lists those; `--choices`
@@ -202,7 +202,7 @@ the allocation. Still open:
 
 * Layout weighs the kernels' fitted cycle models (`cost.py`,
   `data/cycles.json`): the fewest rows through the host first, then the
-  fewest cycles: host work only where no kernel
+  least time, DRAM counted: host work only where no kernel
   configuration avoids it. A
   model predicts only inside the sizes it was fitted on, with at least three
   points a term and an error of at most 25 % (`cost.why_unusable`). A

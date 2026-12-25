@@ -26,7 +26,8 @@ another order, a range of them, channel-major to pixel-major) costs that
 kernel's cycles, not host rows. Each reader's is counted, though readers of one storage share a step.
 
 Host work is a last resort, not a price: the fewest rows through the host
-first, then the fewest cycles. A row is weighted above every claim's spread
+first, then the fewest cycles (or least time, where ``runtimes`` prices the
+choices: :func:`choose`). A row is weighted above every claim's spread
 of cycles added together, so no saving in cycles buys one. The rows counted:
 a repack reads the producer's rows and writes the reader's; an index-only op
 that moves data, or whose result starts past its buffer's first row (a table

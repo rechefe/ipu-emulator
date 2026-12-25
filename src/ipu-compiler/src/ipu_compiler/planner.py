@@ -361,7 +361,7 @@ def plan(  # noqa: PLR0913 -- each an independent choice of the caller
     fmt: str = "fp32",
     verify: bool = True,
     cycles: bool = True,
-    dram: bool = False,
+    dram: bool = True,
     hw: Hardware | None = None,
     caches: Plan | None = None,
 ) -> Plan:
@@ -371,8 +371,9 @@ def plan(  # noqa: PLR0913 -- each an independent choice of the caller
     layout weighs host rows and preference only (:func:`~ipu_compiler.layout.assign`).
     ``hw``: the banks a hand-over's conversion must fit (the default hardware's).
 
-    With ``dram`` a kernel is chosen by its step's time with the DRAM rows its
-    tables move counted (:func:`_with_dram`), not by its cycles alone.
+    A kernel is chosen by its step's time with the DRAM rows its tables move
+    counted (:func:`_with_dram`); without ``dram``, or without ``cycles``, that
+    time is not counted.
 
     ``caches``: another plan (a prompt's) whose caches this module goes on
     with, matched by name, an input's or a buffer's. The plan reads and writes

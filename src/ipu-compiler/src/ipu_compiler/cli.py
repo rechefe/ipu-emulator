@@ -40,8 +40,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--choices", action="store_true", help="list what else could run each step, and its cost"
     )
     parser.add_argument(
-        "--dram", action="store_true",
-        help="choose kernels by their time with DRAM counted, not by their cycles alone",
+        "--dram", action=argparse.BooleanOptionalAction, default=True,
+        help="choose kernels by their time with DRAM counted; --no-dram: by their cycles alone",
     )  # fmt: skip
     parser.add_argument("--strict", action="store_true", help="fail when any op runs on the host")
     parser.add_argument("--no-handover", action="store_true",

@@ -12,7 +12,7 @@ from collections import Counter
 import pytest
 import torch
 
-from ipu_compiler.capture import capture
+from ipu_compiler.capture import Graph, capture
 from ipu_compiler.findings import map_tables
 from ipu_compiler.memory import Hardware
 from ipu_compiler.models import dp3
@@ -20,23 +20,29 @@ from ipu_compiler.planner import Elided, Plan, plan
 
 
 @pytest.fixture(scope="module")
-def covered() -> Plan:
+def graph() -> Graph:
     warnings.filterwarnings("ignore")
     torch.manual_seed(0)
     model = dp3.ConditionalUnet1D(dp3.DP3)
-    return plan(capture(model, dp3.example_inputs(dp3.DP3)))
+    return capture(model, dp3.example_inputs(dp3.DP3))
+
+
+@pytest.fixture(scope="module")
+def covered(graph) -> Plan:
+    return plan(graph)
 
 
 def test_every_op_is_a_kernel_an_alias_or_named_host_work(covered):
     kernels = Counter(s.kernel for s in covered.steps)
     assert kernels == {
-        "conv1d_tm": 31,  # with the next: 2 a block x 12, 5 residual 1x1, 2 downsamples, final 2
-        "conv1d_tm_blocked": 2,  # where it is the faster by a few cycles
+        "conv1d_tm": 11,  # with the next: 2 a block x 12, 5 residual 1x1, 2 downsamples, final 2
+        "conv1d_tm_blocked": 22,  # where reading the weights once saves time or DRAM rows
         "groupnorm_mish_tm": 25,
         "gemv_act": 25,  # each FiLM encoder split in scale and bias; the step encoder's first
         "gemm_tm": 1,  # the step encoder's second Linear (528 cycles, gemv_act's 533)
         "gated_residual_rows": 12,
-        "conv_transpose1d_tm": 2,
+        "conv_transpose1d_tm": 1,
+        "conv_transpose1d_tm_blocked": 1,
         "concat_rows": 1,  # [step embedding | observation feature]
         "concat_groups": 2,  # the up path's skip concats
         "splice_lanes": 1,  # sinusoidal embedding: sin | cos, 64 features each
@@ -79,15 +85,21 @@ def test_bank_budget_and_ids(covered):
     assert max(t.words for t in tables) <= 1024
 
 
-def test_mid_level_weights_do_not_fit_and_are_restreamed(covered):
-    """2048 x 2048 x 5 weights are 163840 rows: conv1d_tm walks them once per
-    output step, so the DRAM reads are T times the table."""
-    tables = map_tables(covered, Hardware())
-    mid = [t for t in tables if t.step.match.label == "Conv1d 2048->2048 k5 s1 @T4"]
-    assert mid
-    for st in mid:
-        w = next(t for t in st.tables if t.tensor == "w")
-        assert w.rows == 163840 and not w.whole and w.dram_reads == 4 * w.rows
+def test_mid_level_weights_do_not_fit_and_are_read_once(graph, covered):
+    """2048 x 2048 x 5 weights are 163840 rows, more than the banks: conv1d_tm,
+    the choice by cycles alone, walks them once per output step, so reads them
+    T times; with DRAM counted conv1d_tm_blocked reads them once."""
+    for chosen, kernel, reads in (
+        (covered, "conv1d_tm_blocked", 1),
+        (plan(graph, dram=False), "conv1d_tm", 4),
+    ):
+        tables = map_tables(chosen, Hardware())
+        mid = [t for t in tables if t.step.match.label == "Conv1d 2048->2048 k5 s1 @T4"]
+        assert mid
+        for st in mid:
+            w = next(t for t in st.tables if t.tensor == "w")
+            assert st.step.kernel == kernel
+            assert w.rows == 163840 and not w.whole and w.dram_reads == reads * w.rows
 
 
 def test_without_handover_every_activation_round_trips(covered):

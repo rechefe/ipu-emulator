@@ -200,7 +200,7 @@ def test_with_dram_counted_a_slightly_slower_choice_that_moves_less_runs():
     """SmolVLA's 2560 -> 960 over 241 tokens: the fastest choice by cycles
     reads the weights once a token, others within 0.1% a few times."""
     graph = capture(nn.Linear(2560, 960, bias=False).eval(), (torch.randn(1, 241, 2560),))
-    by_cycles, by_time = plan(graph), plan(graph, dram=True)
+    by_cycles, by_time = plan(graph, dram=False), plan(graph)
     assert _moved(by_time) * 20 < _moved(by_cycles)
     (fast,), (light,) = by_cycles.steps, by_time.steps
     took = [next(c.predicted for c in s.choices if c.chosen) for s in (fast, light)]
