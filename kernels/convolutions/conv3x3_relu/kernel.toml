@@ -71,13 +71,13 @@ ds_qf          = "CR15"
 # The XMEM tables (ipu_harness.tables): how the program walks each region.
 [tables]
 x = { repetitions = "cout * plane_advance" }
-w = {}
+w = { jump_back = "channel_groups - 1" }   # its rows again for every output row
 b = {}
 y = {}
 
 [golden]
 reference = "reference.py:reference"          # the shared conv2d at the kernel's geometry
-tolerance = { fp32 = "FP32_ORDER" }               # measured: max |err| 4.8e-7 over the cases
+tolerance = { fp32 = { tier = "FP32_ORDER", atol = 2e-5, why = "a sum of up to 576 terms near zero misses by up to 9.8e-6 beyond rtol" } }
 
 # The cases' shapes cover the small, partial-group and multi-group layouts;
 # the data is the harness's seeded per-tensor streams (E06-08).
@@ -138,6 +138,19 @@ cin = 15
 h_in = 1
 w_in = 2
 cout = 2
+kh = 3
+kw = 3
+sh = 1
+sw = 1
+ph = 1
+pw = 1
+act = 1
+
+[cases.long_sum]                                # 576 terms: the largest order error
+cin = 64
+h_in = 8
+w_in = 8
+cout = 8
 kh = 3
 kw = 3
 sh = 1
