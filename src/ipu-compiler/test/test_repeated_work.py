@@ -16,7 +16,7 @@ import torch
 from torch import nn
 
 from ipu_as.session import AssemblySession
-from ipu_compiler import archive, findings, planner
+from ipu_compiler import archive, findings, planner, report
 from ipu_compiler.allocate import allocate
 from ipu_compiler.capture import capture, from_program
 from ipu_compiler.memory import Hardware
@@ -106,6 +106,7 @@ def seen() -> _Seen:
         covered = planner.plan(graph)
         memory = allocate(covered)
         findings.annotate(memory.tables, Hardware())
+        report.render(covered, tables=memory.tables, memory=memory)
     out.placed = [p.storage for p in covered.placed.values()]
     out.weights = {None} | {
         n for n, v in covered.graph.values.items() if v.kind in ("param", "const")

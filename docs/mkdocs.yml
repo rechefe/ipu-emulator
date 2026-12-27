@@ -107,6 +107,7 @@ nav:
   - How-to:
       - how-to/index.md
       - Write a kernel: how-to/write-a-kernel.md
+      - Run a decode step: how-to/run-a-decode-step.md
       - Add an instruction: how-to/add-an-instruction.md
       - Debug a kernel: how-to/debug-a-kernel.md
       - Step through a kernel run: how-to/step-through-a-kernel-run.md
