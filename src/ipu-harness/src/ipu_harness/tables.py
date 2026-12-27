@@ -40,7 +40,8 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Literal
+from functools import lru_cache
+from typing import Any, Literal
 
 from ipu_emu.errors import ConfigurationError
 from ipu_emu.reference import ReferenceModel, XmemAccess
@@ -217,6 +218,30 @@ def stage_names(manifest: KernelManifest) -> tuple[str, ...]:
     return tuple(sorted(manifest.stage_tables, key=lambda s: int(s[len(STAGE_PREFIX) :])))
 
 
+class _Asked:
+    """A case as a hook's cache knows it: by everything a hook may read of it."""
+
+    def __init__(self, plan: CasePlan) -> None:
+        self.plan = plan
+        fields = (plan.params, plan.derived, plan.shapes, plan.pins, plan.fills)
+        case = [dict(f) for f in fields]
+        self.key = (plan.manifest.directory, plan.format, repr(case))
+
+    def __eq__(self, other: object) -> bool:
+        return isinstance(other, _Asked) and self.key == other.key
+
+    def __hash__(self) -> int:
+        return hash(self.key)
+
+
+@lru_cache(maxsize=512)
+def _returned(fn: Callable[[CasePlan], Any], case: _Asked) -> Any:
+    """What the hook ``fn`` returns for ``case``, computed once: a hook replays
+    its program (seconds for an image's), and planning, placing and checking
+    each ask for the same cases. An edited hook file is a new ``fn``."""
+    return fn(case.plan)
+
+
 def _hook_tables(plan: CasePlan, hook: str, stage: str | None) -> Mapping[str, TableDecl]:
     """The declarations ``[kernel] tables = "file.py:fn"`` returns for the case
     (for a multi-stage kernel, by stage first)."""
@@ -226,7 +251,7 @@ def _hook_tables(plan: CasePlan, hook: str, stage: str | None) -> Mapping[str, T
     if not callable(fn):
         raise ConfigurationError(f"{manifest.name}: {hook} is no function")
     out: dict[str, TableDecl] = {}
-    returned = fn(plan)
+    returned = _returned(fn, _Asked(plan))
     if stage is not None:
         returned = returned.get(stage, {})
     for tensor, keys in returned.items():
