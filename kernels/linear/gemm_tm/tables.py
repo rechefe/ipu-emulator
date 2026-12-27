@@ -18,6 +18,7 @@ accepts for it (as kernels/linear/pointnet_layer/tables.py does):
        window's a rows (stride ct_in), yc's row written per input tile, and
        the next output's seed row (bias row, or yc's own row with
        cache_write; the last one past the region)
+  cmr  cache_write: yc's next seed row, then this output's store kt_all rows back
   batch  token-major: more tokens; cm: the walk again on the batch's a and yc rows
 """
 
@@ -41,11 +42,12 @@ def split(rows, jump_back):
     return reps, reach
 
 
-def smallest(rows, size):
-    """The smallest declaration of one region of ``size`` rows read as ``rows``."""
+def smallest(rows, size, step_back=0):
+    """The smallest declaration of one region of ``size`` rows read as ``rows``
+    (its repetitions counted with a ``jump_back`` of at least ``step_back``)."""
     if not rows:
         return {}
-    jump_back = 0
+    jump_back = step_back
     while True:
         reps, reach = split(rows, jump_back)
         if reach <= jump_back:
@@ -261,4 +263,7 @@ def tables(plan):
         del acc["r"]
     else:
         del acc["kmask"]
-    return {names[k]: smallest(acc[k], sizes[k]) for k in acc}
+    # The one-token append loads the next output's cache row before it stores
+    # this one's, T rows back: one walk of the cache, not one an output.
+    append_row = d["kt_all"] if p["cm_out"] and p["cache_write"] and d["cmr"] else 0
+    return {names[k]: smallest(acc[k], sizes[k], append_row if k == "y" else 0) for k in acc}

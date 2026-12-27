@@ -383,6 +383,51 @@ def test_only_a_live_resident_of_the_chain_can_be_held_or_released(first):
     chain.release(resident)
 
 
+def test_a_kept_table_id_is_the_held_tensors_in_every_step(free, second):
+    chain = Chain(E4)
+    held = chain.hold(chain.run(free, SCALE_2, {"x": X}).resident["y"])
+    for table_id in (15, 14):  # the last one given is the one it has
+        assert chain.keep_id(held, table_id) is held
+        other = chain.run(free, SCALE_2, {"x": X}).resident["y"]
+        assert other.table_id != table_id  # no table of a step that does not use it
+        into = chain.run(free, SCALE_2, {"x": X}, at={"y": held}).resident["y"]
+        assert into.table_id == table_id
+    chain.run(second, SCALE_TIMES_4, {"x": held}, check=True)
+
+
+def test_a_kept_table_id_is_one_tables_of_a_step_that_reads_the_tensor_twice(tmp_path, free):
+    directory = _kernel(tmp_path, "twice")
+    toml = directory / "kernel.toml"
+    text = toml.read_text().replace(
+        "[outputs.y]", '[inputs.r]\nshape = ["rows", 128]\n\n[outputs.y]'
+    )
+    toml.write_text(text.replace('s    = "CR5"', 's    = "CR5"\nr    = "CR6"'))
+    reference = directory / "reference.py"
+    reference.write_text(reference.read_text().replace("(x, *", "(x, r, *"))
+    twice, chain = load_manifest(directory), Chain(E4)
+    held = chain.hold(chain.run(free, SCALE_2, {"x": X}).resident["y"])
+    chain.keep_id(held, 15)
+    step = chain.run(twice, SCALE_2, {"x": held, "r": held}, check=True)
+    assert step.result.passed, step.result.describe()
+    ids = step.result.table_ids
+    assert ids["x"] == 15 and ids["r"] != 15
+    assert [(t.tensor, t.was, t.now) for t in step.retags] == [("r", 15, ids["r"])]
+
+
+def test_a_kept_table_id_is_a_free_one_of_a_held_tensor(free):
+    chain = Chain(E4)
+    a = chain.run(free, SCALE_2, {"x": X}).resident["y"]
+    with pytest.raises(ConfigurationError, match="does not hold"):
+        chain.keep_id(a, 15)
+    chain.keep_id(chain.hold(a), 15)
+    b = chain.hold(chain.run(free, SCALE_2, {"x": X}).resident["y"])
+    for table_id, match in ((15, "is rows"), (16, "one of 0"), (-1, "one of 0")):
+        with pytest.raises(ConfigurationError, match=match):
+            chain.keep_id(b, table_id)
+    chain.release(a)  # and gives its ID up
+    chain.keep_id(b, 15)
+
+
 # --- kernel start: R_MASK is all ones unless the kernel keeps it -----------------------
 
 ALL_LANES = bytes([255]) * 128
