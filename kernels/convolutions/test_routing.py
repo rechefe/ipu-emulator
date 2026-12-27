@@ -116,7 +116,10 @@ def test_a_tall_1x1_query_without_has_bias_is_conv1x1s_alone(registry, h_in):
     verdict = registry.resolve("conv2d", **params)
     assert verdict.kernel_name == "conv1x1", verdict.reason
     assert "pointwise_conv_unified" in verdict.alternatives
-    for has_bias, name in ((False, "pointwise_conv_unified"), (True, "pointwise_conv_unified_bias")):
+    for has_bias, name in (
+        (False, "pointwise_conv_unified"),
+        (True, "pointwise_conv_unified_bias"),
+    ):
         assert registry.resolve("conv2d", **params, has_bias=has_bias).kernel_name == name
 
 
