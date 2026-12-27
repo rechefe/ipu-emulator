@@ -1,0 +1,10 @@
+  0 STEP 0 conv2d_tm [Conv2d 8->16 3x3 s1 @8x8 +BN+ReLU] nodes=convolution,getitem,relu in: x=x:model_input[input]x64 wb=-:constant[made]x73 out: y=step0.y@0x64
+  1 STEP 1 conv2d_tm_agg [Conv2d 16->16 3x3 s1 @8x8 +BN +residual+ReLU] nodes=convolution_1,getitem_3,add,relu_1 in: x=relu:resident[step 0]x64 wb=-:constant[made]x145 r=relu:resident[step 0]x64 out: y=step1.y@0x64
+  2 STEP 2 cm_tm_convert_bf [16x8x8 to channel-major, pad 1] nodes=relu_1.relayout0 in: x_tm=relu_1:resident[step 1]x64 out: y_cm=step2.y_cm@0x16
+  3 STEP 3 dwconv2d_cm [DWConv2d 16->16 3x3 s1 @8x8+SiLU [dwconv2d_cm]] nodes=convolution_2,silu in: x=relu_1.relayout0:resident[step 2]x16 wb=-:constant[made]x17 out: y=step3.y@0x16
+  4 STEP 4 cm_tm_convert_bf [16x8x8 to pixel-major] nodes=silu.relayout1 in: x_cm=silu:resident[step 3]x16 out: y_tm=step4.y_tm@0x64
+  5 STEP 5 maxpool2d_tm_ct [MaxPool2d k3 s2 16 @8x8] nodes=getitem_6 in: x=silu.relayout1:resident[step 4]x64 out: y=step5.y@0x16
+  6 STEP 6 global_avgpool_tm [GlobalAvgPool 16 @4x4] nodes=mean in: x=getitem_6:resident[step 5]x16 out: y=step6.y@0x1
+  7 STEP 7 gemm_tm [Linear 16->10 x1] nodes=linear in: x=mean:resident[step 6]x1 w=p_fc_weight:constant[param]x10 b=p_fc_bias:constant[param]x1 out: y=step7.y@0x1
+buffers: step0.yx64 step1.yx64 step2.y_cmx16 step3.yx16 step4.y_tmx64 step5.yx16 step6.yx1 step7.yx1
+outputs: linear

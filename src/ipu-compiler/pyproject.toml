@@ -1,0 +1,44 @@
+[build-system]
+requires = ["setuptools>=45", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ipu-compiler"
+version = "0.1.0"
+description = "A torch model covered by the IPU kernel library: kernel order, tables, seams"
+requires-python = ">=3.10"
+dependencies = [
+    "ipu-as",
+    "ipu-harness",
+    "ipu-isa",
+    "ipu-kernels",
+    "numpy>=2.2.6",
+    # The frontend is torch.export; the CPU wheel, as ipu-kernels pins it.
+    "torch==2.14.1",
+]
+
+[tool.uv.sources]
+ipu-as = { path = "../ipu-as", editable = true }
+ipu-harness = { path = "../ipu-harness", editable = true }
+ipu-isa = { path = "../ipu-isa", editable = true }
+ipu-kernels = { path = "../ipu-kernels", editable = true }
+torch = { index = "pytorch-cpu" }
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=9.0.1",
+]
+
+[tool.setuptools]
+package-dir = {"" = "src"}
+
+[tool.setuptools.package-data]
+ipu_compiler = ["data/*.json"]
+
+[tool.uv]
+package = true

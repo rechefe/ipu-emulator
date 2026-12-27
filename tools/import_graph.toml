@@ -62,6 +62,13 @@ ipu_debug = [
 # this test only sees literal names.
 ipu_harness = ["ipu_isa", "ipu_as", "ipu_emu", "ipu_debug"]
 
+# The model compiler (front half): torch.export -> kernel cover -> tables ->
+# an emulator run. It routes through the registry and runs steps on a Chain
+# (ipu_harness), reads the families' pack transforms (ipu_kernels, loaded by
+# the harness as plugins), and assembles each program for the hardware target
+# to report emulator-only slots (ipu_as). Nothing imports ipu_compiler.
+ipu_compiler = ["ipu_isa", "ipu_as", "ipu_harness"]
+
 # Kernel-side shared code builds on the framework. No other row lists
 # ipu_kernels. Kernel tests and per-kernel .py files under kernels/ are outside
 # src/ and not checked yet; the issue that adds the first one extends the

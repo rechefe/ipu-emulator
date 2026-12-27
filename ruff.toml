@@ -31,6 +31,7 @@ select = ["E4", "E7", "E9", "F", "I", "UP", "B", "C901", "PLR0912", "PLR0913", "
 known-first-party = [
     "ipu_as",
     "ipu_bench",
+    "ipu_compiler",
     "ipu_debug",
     "ipu_emu",
     "ipu_gen",
