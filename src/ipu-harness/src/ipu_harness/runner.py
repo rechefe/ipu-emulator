@@ -568,6 +568,7 @@ def _prepare(
         reserved=None if shared is None else shared.reserved,
         avoid=() if shared is None else shared.avoid,
         overhead=overhead_rows(plan),
+        resident=() if shared is None else tuple(shared.pinned),
     )
     return plan, values, placement
 
