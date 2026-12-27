@@ -11,6 +11,7 @@ import numpy as np
 import pytest
 
 from ipu_harness.assembly import AssemblyCache, assemble
+from ipu_harness.cases import inputs_for
 from ipu_harness.chain import Chain
 from ipu_harness.cycles import cycle_formula
 from ipu_harness.manifest import load_manifest
@@ -126,3 +127,14 @@ def test_batches_are_calls_of_their_own(kernel, heads, kv, d, lq, lk):
     alone = np.concatenate([output(e[b], rv[b], v[b]) for b in range(batch)])
     np.testing.assert_array_equal(stacked, alone)
     assert np.abs(stacked).max() > 0.01
+
+
+def test_what_lies_past_the_values_reaches_no_output(kernel, cases):
+    """Pass 1 ends on the row after V^T's last, which once made pass 2's zero
+    row: NaN * 0, and every output NaN."""
+    (case,) = [c for c in cases if c.name == "default"]
+    inputs = inputs_for(case, plan_case(kernel, case.values, FP32, case=case.decl)).tensors
+    chain = Chain(FP32)
+    chain.model.write_xmem(0, b"\xff" * (1 << 21))  # NaN in every lane not written
+    step = chain.run(kernel, dict(case.values), dict(inputs), check=True)
+    assert step.result.passed, step.result.describe()

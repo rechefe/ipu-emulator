@@ -72,7 +72,7 @@ y = {}
 
 [golden]
 op = "conv2d"
-tolerance = { fp32 = "FP32_ORDER" }               # measured: max |err| 1.9e-6 (partial_group, 129 channels) over the cases
+tolerance = { fp32 = { tier = "FP32_ORDER", atol = 2e-5, why = "a sum of up to 512 terms near zero misses by up to 8.6e-6 beyond rtol" } }
 
 # The cases' shapes cover the small, partial-group and multi-group layouts;
 # the data is the harness's seeded per-tensor streams (E06-08).
@@ -133,6 +133,19 @@ cin = 129
 h_in = 1
 w_in = 2
 cout = 2
+kh = 1
+kw = 1
+sh = 1
+sw = 1
+ph = 0
+pw = 0
+act = 0
+
+[cases.long_sum]                                # 512 terms: the largest order error
+cin = 512
+h_in = 4
+w_in = 8
+cout = 8
 kh = 1
 kw = 1
 sh = 1
