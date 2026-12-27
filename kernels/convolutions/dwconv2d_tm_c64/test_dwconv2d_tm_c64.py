@@ -11,6 +11,8 @@ import pytest
 
 from ipu_harness.assembly import AssemblyCache, assemble
 from ipu_harness.cases import inputs_for
+from ipu_harness.cycles import cycle_formula
+from ipu_harness.manifest import load_manifest
 from ipu_harness.params import plan_case
 from ipu_isa.formats import ElementFormat
 
@@ -34,22 +36,7 @@ FAMILY_PACK = importlib.util.module_from_spec(_SPEC)  # the family's P64 transfo
 _SPEC.loader.exec_module(FAMILY_PACK)
 
 
-def expected_cycles(p):
-    """The header's count (dwconv2d_tm_c64.asm CYCLES)."""
-    h_in, kh, sh, ph, act = (p[k] for k in ("h_in", "kh", "sh", "ph", "act"))
-    g = PACK.geometry(p)
-    kwu, w2 = g["kwu"], g["w2"]
-    h_out = (h_in + 2 * ph - kh) // sh + 1
-    total = 5 + act + 2
-    for ho in range(h_out):
-        hlo = ho * sh - ph
-        khmin, khend = max(0, -hlo), min(kh, h_in - hlo)
-        nkh = khend - khmin
-        total += 4 + khmin + (hlo * w2 > (h_in - kh) * w2)
-        for q in g["pairs"]:
-            start = 5 + 2 * q["lo"] + 2 * q["hi"] if q["e"] else 1
-            total += start + nkh * (q["n"] + kwu) + 1
-    return total
+expected_cycles = cycle_formula(load_manifest(Path(__file__).parent))
 
 
 def _case(kernel, cases, name):

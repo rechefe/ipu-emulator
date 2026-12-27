@@ -9,6 +9,7 @@
 op = "conv_transpose2d"
 formats = ["fp32"]
 tables = "tables.py:tables"              # the run-repeated walks
+cycles = "cycles.py:cycles"
 
 [params]
 cin  = { type = "int", min = 1, max = 4096 }     # input channels, in the lanes of x

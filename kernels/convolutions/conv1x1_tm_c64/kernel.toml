@@ -9,7 +9,8 @@
 [kernel]
 op = "conv2d"
 formats = ["fp32"]
-tables = "tables.py:tables"              # the pair walk's speculative x rows
+tables = "tables.py:tables"
+cycles = "cycles.py:cycles"              # the pair walk's speculative x rows
 # No cost: its y is P64 (y_p64 = 1, required in a query), so routing never
 # weighs it against conv2d_tm (y one pixel a row); cycles / old below are the
 # two counts a caller choosing the layout compares (test_conv1x1_tm_c64).

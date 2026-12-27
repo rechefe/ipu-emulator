@@ -11,11 +11,15 @@ prefetch) fails even when the values are right.
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import numpy as np
 import pytest
 
 from ipu_harness.assembly import AssemblyCache, assemble
 from ipu_harness.cases import inputs_for
+from ipu_harness.cycles import cycle_formula
+from ipu_harness.manifest import load_manifest
 from ipu_harness.params import plan_case
 from ipu_isa.formats import ElementFormat
 
@@ -59,18 +63,12 @@ def _case(kernel, cases, name):
     return case, plan, inputs_for(case, plan).tensors
 
 
+_CYCLES = cycle_formula(load_manifest(Path(__file__).parent))
+
+
 def expected_cycles(cin, cout, t_in, k, stride, pad):
-    """The header's count: init, per output step its bound words, per output
-    row ntaps * (cin + ct_in) + 3, the final step word and HALT."""
-    ct_in, ct_out = _tiles(cin), _tiles(cout)
-    t_out = (t_in + 2 * pad - k) // stride + 1
-    cycles = 3 + (ct_in > 1) + 2
-    for t in range(t_out):
-        tlo = t * stride - pad
-        ntaps = min(k, t_in - tlo) - max(0, -tlo)
-        cycles += (t > 0) + 2 + (tlo < 0) + (tlo + k > t_in)
-        cycles += ct_out * (ntaps * (cin + ct_in) + 3)
-    return cycles
+    """cycles.py's count, for the tests here and the chains that add it up."""
+    return _CYCLES({"cin": cin, "cout": cout, "t_in": t_in, "k": k, "stride": stride, "pad": pad})
 
 
 @pytest.mark.parametrize("name", ["default", "dp3_first", "downsample"])

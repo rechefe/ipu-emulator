@@ -8,7 +8,8 @@
 [kernel]
 op = "linear_tm"
 formats = ["fp32"]                       # ACTIVATE.EXACT silu / gelu_tanh
-tables = "tables.py:tables"              # the walks depend on the VE / AGG split and the seeds
+tables = "tables.py:tables"
+cycles = "cycles.py:cycles"              # the walks depend on the VE / AGG split and the seeds
 
 [params]
 batch        = { type = "int", min = 1, max = 64, default = 1 }   # groups of tokens stacked in a and y; cm_out: a K^T each (yc), over whole key windows only

@@ -23,6 +23,11 @@ its XMEM contents ready-made. To see the raw rows a run lays out, open the run
 in the debugger and read the XMEM pane ([Debug a kernel](debug-a-kernel.md),
 step 5).
 
+A kernel whose cycle count is an exact formula states it once, in `cycles.py`,
+and names it in `[kernel]` as `cycles = "cycles.py:cycles"`: `cycles(params)`
+takes the parameter values by name. The kernel's test compares it with the
+emulator's cycles, and the model compiler predicts with it.
+
 ## Before you start
 
 - Pick the family: a folder under `kernels/`, such as `elementwise`. A new

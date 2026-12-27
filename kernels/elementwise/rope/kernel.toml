@@ -5,6 +5,7 @@
 [kernel]
 op = "rope"
 formats = ["fp32"]
+cycles = "cycles.py:cycles"
 
 [params]
 heads    = { type = "int", min = 1 }

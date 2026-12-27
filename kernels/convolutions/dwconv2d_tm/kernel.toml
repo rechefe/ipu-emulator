@@ -6,6 +6,7 @@
 op = "dwconv2d"
 formats = ["fp32"]
 tables = "tables.py:tables"              # the clipped windows decide the walks
+cycles = "cycles.py:cycles"
 
 [params]
 channels = { type = "int", min = 1, max = 4096 }

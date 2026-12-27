@@ -7,6 +7,7 @@ import numpy as np
 
 from ipu_harness.assembly import AssemblyCache, assemble
 from ipu_harness.cases import inputs_for
+from ipu_harness.cycles import cycle_formula
 from ipu_harness.params import plan_case
 from ipu_harness.runner import RunOptions, run_kernel
 from ipu_isa.formats import ElementFormat
@@ -46,11 +47,11 @@ def test_act_relu_is_resnets_block_exit(kernel, cases, run_case):
 
 
 def test_cycles_are_tiles_times_two_tokens_plus_one_plus_three(kernel, cases, run_case):
+    formula = cycle_formula(kernel)
     for case in cases:
         result = run_case(case, FP32)
         assert result.passed, result.describe()
-        tiles = -(-case.values["features"] // LANES)
-        assert result.cycles == tiles * (2 * case.values["tokens"] + 1) + 3, case.name
+        assert result.cycles == formula(case.values), case.name
 
 
 def test_every_case_renders_one_program(kernel, cases):

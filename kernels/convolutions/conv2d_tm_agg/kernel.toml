@@ -10,7 +10,8 @@
 [kernel]
 op = "conv2d"
 formats = ["fp32"]
-tables = "tables.py:tables"              # the clipped windows decide the walks
+tables = "tables.py:tables"
+cycles = "cycles.py:cycles"              # the clipped windows decide the walks
 cost = "1 - 2 * max(refused, win)"       # -1 where conv2d_tm refuses or this kernel's count is below its, exactly (test_conv2d_tm_agg)
 
 [params]

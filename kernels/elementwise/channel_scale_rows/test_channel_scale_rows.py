@@ -7,22 +7,19 @@ import numpy as np
 
 from ipu_harness.assembly import AssemblyCache, assemble
 from ipu_harness.cases import inputs_for
+from ipu_harness.cycles import cycle_formula
 from ipu_harness.params import plan_case
 from ipu_isa.formats import ElementFormat
 
 FP32 = ElementFormat.FP32
 
 
-def expected_cycles(rows, features, **_):
-    """Setup 2 + HALT, G one word a tile, E one word a tile and one a row."""
-    return 3 + -(-features // 128) * (rows + 2)
-
-
 def test_cycles_are_three_plus_tiles_times_rows_plus_two(kernel, cases, run_case):
+    formula = cycle_formula(kernel)
     for case in cases:
         result = run_case(case, FP32)
         assert result.passed, result.describe()
-        assert result.cycles == expected_cycles(**case.values), case.name
+        assert result.cycles == formula(case.values), case.name
 
 
 def test_every_case_renders_one_program(kernel, cases):

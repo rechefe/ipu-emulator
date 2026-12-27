@@ -14,6 +14,7 @@ import torch
 
 from ipu_harness.assembly import AssemblyCache, assemble
 from ipu_harness.chain import Chain
+from ipu_harness.cycles import cycle_formula
 from ipu_harness.manifest import load_manifest
 from ipu_harness.params import PlanError, plan_case
 from ipu_isa.formats import ElementFormat
@@ -23,30 +24,24 @@ LANES = 128
 _SOFTMAX = Path(__file__).resolve().parent.parent / "attn_softmax_tm"  # BUILD: uses
 
 
-def expected_cycles(  # noqa: PLR0913 -- one argument per shape parameter
-    heads, kv_heads, head_dim, lq, lk, masked, softcap=False, q_tiles=0, batch=1
-):
-    """Per head 10 + per KV group 1 + per (head, query) 2 + T (D + masked);
-    the phantom query of an odd lq 1 + T a head; 2 a 128-lane crossing of
-    the head offsets; softcap: 3 + lq tq - heads (q / cap, a shorter dispatch), with a mask 2 + per head
-    np (5 T + 3) + 1 (adding m / cap); 7 to start and stop. batch > 1: that a
-    batch, 3 more (4 when the heads fill the last Q tile), 1 more a KV group;
-    of the softcap, 1 (and 2 with a mask) are once a call."""
-    t, npq = -(-lk // LANES), -(-lq // 2)
-    tq = max(q_tiles, -(-heads * head_dim // LANES))
-    seed = int(masked and not softcap)
-    cycles = 10 * heads + heads * lq * (2 + t * (head_dim + seed))
-    cycles += (lq % 2) * heads * (1 + t) + kv_heads + 2 * (heads * head_dim // LANES)
-    once = 7
-    if softcap:
-        cycles += 2 + lq * tq - heads  # q / cap; one dispatch word less a head
-        once += 1
-        if masked:
-            cycles += heads * (npq * (5 * t + 3) + 1)
-            once += 2
-    if batch > 1:
-        cycles += 3 + (heads * head_dim % LANES == 0) + kv_heads
-    return once + batch * cycles
+_CYCLES = cycle_formula(load_manifest(Path(__file__).parent))
+
+
+def expected_cycles(heads, kv_heads, head_dim, lq, lk, masked, softcap=False, q_tiles=0, batch=1):  # noqa: PLR0913 -- one argument per shape parameter
+    """cycles.py's count, for the tests here and the chains that add it up."""
+    return _CYCLES(
+        {
+            "heads": heads,
+            "kv_heads": kv_heads,
+            "head_dim": head_dim,
+            "lq": lq,
+            "lk": lk,
+            "masked": masked,
+            "softcap_inv": float(softcap),
+            "q_tiles": q_tiles,
+            "batch": batch,
+        }
+    )
 
 
 def _plan(kernel, case):

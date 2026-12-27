@@ -47,17 +47,7 @@ def shape(cin, cout, h_in, w_in, **geo):
     return {"cin": cin, "cout": cout, "h_in": h_in, "w_in": w_in, "sh": 1, "sw": 1, "act": 0} | geo
 
 
-def expected_cycles(p):
-    """The header's count: start and dispatch, per pair 2 r ct + 1, per
-    output row the row-end word, the final S1 and HALT."""
-    cin, cout, h_in, w_in, sh, sw, act = (
-        p[k] for k in ("cin", "cout", "h_in", "w_in", "sh", "sw", "act")
-    )
-    ct, r = _tiles(cin), max(cout, 3)
-    h_out = (h_in - 1) // sh + 1
-    w_out = (w_in - 1) // sw + 1
-    npairs = h_out * ((w_out + 1) // 2)
-    return 6 + act + npairs * (2 * r * ct + 1) + h_out + 2
+expected_cycles = _load(HERE / "cycles.py", "conv1x1_tm_c64_cycles").cycles
 
 
 def conv2d_tm_cycles(p):

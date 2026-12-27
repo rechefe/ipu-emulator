@@ -8,6 +8,7 @@
 op = "attn_v_hd"
 formats = ["fp32"]                         # ACTIVATE.EXACT identity stores
 tables = "tables.py:tables"
+cycles = "cycles.py:cycles"
 
 [params]
 batch    = { type = "int", min = 1, max = 64, default = 1 }   # batches of heads: e, rv and v stacked in heads, o in tokens

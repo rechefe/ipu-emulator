@@ -7,6 +7,7 @@
 op = "gated_residual_rows"
 formats = ["fp32"]
 tables = "tables.py:tables"             # tile-outer walks of y and r
+cycles = "cycles.py:cycles"
 
 [params]
 tokens   = { type = "int", min = 1 }

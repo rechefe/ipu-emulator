@@ -11,6 +11,8 @@ import numpy as np
 import pytest
 
 from ipu_harness.assembly import AssemblyCache, assemble
+from ipu_harness.cycles import cycle_formula
+from ipu_harness.manifest import load_manifest
 from ipu_harness.params import plan_case
 from ipu_isa.formats import ElementFormat
 
@@ -23,17 +25,7 @@ PACK = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(PACK)
 
 
-def expected_cycles(p):
-    """Setup 6, dispatch mode + 1 (+1 qa 2); per output row a prologue (5 at
-    qa 0, else 6), 9 (10 at qa 2) a channel, 3 to store, 5 a weight chunk past
-    the first; one wrap word an output channel; the last 2 prologue words and
-    HALT."""
-    cin, cout, ho, wo = (int(p[n]) for n in ("cin", "cout", "ho", "wo"))
-    qa = -(-(wo + 2) // LANES) - 1
-    nch = -(-cin // 28)
-    rows = cout * PACK.nbq(p)
-    per_row = (5 if qa == 0 else 6) + (10 if qa == 2 else 9) * cin + 3 + 5 * (nch - 1)
-    return 6 + qa + 3 * int(p["act"]) + 1 + (qa == 2) + rows * per_row + cout + 3
+expected_cycles = cycle_formula(load_manifest(Path(__file__).parent))
 
 
 def utilisation(p):

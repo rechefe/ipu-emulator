@@ -32,7 +32,7 @@ SECTION_OF: Mapping[Role, str] = {role: section for section, role in ROLES.items
 #: The keys each table takes (``manifest.SCHEMA_KEYS`` lists them for the
 #: reference page).
 BENCHMARK_KEYS = ("points", "per", "max_cycles")
-KERNEL_KEYS = ("op", "formats", "asm", "stages", "cost", "tables", "keeps_mask")
+KERNEL_KEYS = ("op", "formats", "asm", "stages", "cost", "tables", "keeps_mask", "cycles")
 PARAM_KEYS = ("type", "min", "max", "multiple_of", "choices", "default", "unit", "query_required")
 TENSOR_KEYS: Mapping[Role, tuple[str, ...]] = {
     "input": ("shape", "row", "after", "when", "pack", "range"),
@@ -239,6 +239,8 @@ class KernelManifest:
             ``fn(plan)`` returns the declarations as ``[tables]`` spells them.
         keeps_mask: ``[kernel] keeps_mask``: the kernel reads the R_MASK the
             kernel before it left, so the harness does not reset it.
+        cycles_hook: ``"cycles.py:fn"`` (``[kernel] cycles``), the kernel's
+            exact cycle count (:mod:`ipu_harness.cycles`).
     """
 
     name: str
@@ -265,6 +267,7 @@ class KernelManifest:
     )
     tables_hook: str | None = None
     keeps_mask: bool = False
+    cycles_hook: str | None = None
 
     @property
     def label(self) -> str:

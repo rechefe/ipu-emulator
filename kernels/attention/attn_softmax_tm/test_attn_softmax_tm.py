@@ -3,12 +3,16 @@ broken kernel could not produce, one program for every case."""
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import numpy as np
 import pytest
 
 from ipu_harness.assembly import AssemblyCache, assemble
 from ipu_harness.cases import inputs_for
 from ipu_harness.chain import Chain
+from ipu_harness.cycles import cycle_formula
+from ipu_harness.manifest import load_manifest
 from ipu_harness.params import plan_case
 from ipu_isa.formats import ElementFormat
 
@@ -16,13 +20,12 @@ FP32 = ElementFormat.FP32
 LANES = 128
 
 
+_CYCLES = cycle_formula(load_manifest(Path(__file__).parent))
+
+
 def expected_cycles(heads, lq, lk):
-    """8 words a (query pair, key tile); per batch (<= 64 pairs of one head)
-    12 (9 with one tile), one more for a full batch; 2 a head; 4 to start
-    and stop."""
-    t, npq = -(-lk // LANES), -(-lq // 2)
-    batches, full = heads * -(-npq // 64), heads * (npq // 64)
-    return 8 * heads * npq * t + 4 + batches * (12 if t > 1 else 9) + full + 2 * heads
+    """cycles.py's count, for the tests here and the chains that add it up."""
+    return _CYCLES({"heads": heads, "lq": lq, "lk": lk})
 
 
 def _rows(x, lq, lk):

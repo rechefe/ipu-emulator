@@ -7,6 +7,7 @@
 op = "cm_tm_convert"
 formats = ["fp32"]
 tables = "tables.py:tables"
+cycles = "cycles.py:cycles"
 
 [params]
 channels = { type = "int", min = 3, max = 4096 }   # every 128-channel tile >= 3 (tiles_ok)

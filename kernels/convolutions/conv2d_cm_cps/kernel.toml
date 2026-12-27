@@ -13,6 +13,7 @@
 op = "conv2d_cm_cps"
 formats = ["fp32"]
 tables = "tables.py:tables"
+cycles = "cycles.py:cycles"
 
 [params]
 cin  = { type = "int", min = 1, max = 4096 }

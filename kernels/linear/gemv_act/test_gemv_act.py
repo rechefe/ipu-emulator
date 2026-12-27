@@ -19,6 +19,8 @@ import pytest
 
 from ipu_harness.assembly import AssemblyCache, assemble
 from ipu_harness.cases import inputs_for
+from ipu_harness.cycles import cycle_formula
+from ipu_harness.manifest import load_manifest
 from ipu_harness.params import plan_case
 from ipu_isa.formats import ElementFormat
 
@@ -83,18 +85,13 @@ def _case(kernel, cases, name):
     return case, plan, inputs_for(case, plan).tensors
 
 
+_CYCLES = cycle_formula(load_manifest(Path(__file__).parent))
+
+
 def expected_cycles(batch, inp, out, act_in, act_out):
-    """The header's count: dispatch and the act_in pass, per batch row the
-    restart and per output tile in + ct_in + 1, the last restart word, HALT."""
-    ct_in, ct_out = _tiles(inp), _tiles(out)
-    return (
-        6
-        + 2 * (act_in > 0)
-        + 2 * batch * ct_in
-        + (act_out > 0)
-        + (act_out == 2)
-        + batch * (2 + ct_out * (inp + ct_in + 1))
-    )
+    """cycles.py's count, for the tests here and the chains that add it up."""
+    params = {"batch": batch, "in_features": inp, "out_features": out}
+    return _CYCLES({**params, "act_in": act_in, "act_out": act_out})
 
 
 @pytest.mark.parametrize(

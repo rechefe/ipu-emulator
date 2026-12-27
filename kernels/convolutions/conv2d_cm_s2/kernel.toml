@@ -7,6 +7,7 @@
 [kernel]
 op = "conv2d_cm_s2"
 formats = ["fp32"]                       # ACTIVATE.EXACT silu
+cycles = "cycles.py:cycles"
 
 [params]
 cin  = { type = "int", min = 1, max = 1024 }

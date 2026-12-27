@@ -11,6 +11,8 @@ import numpy as np
 import pytest
 
 from ipu_harness.assembly import AssemblyCache, assemble
+from ipu_harness.cycles import cycle_formula
+from ipu_harness.manifest import load_manifest
 from ipu_harness.params import plan_case
 from ipu_isa.formats import ElementFormat
 
@@ -27,12 +29,9 @@ def _load(name):
 
 
 PACK = _load("pack")
-WALK = _load("walk")
 
 
-def expected_cycles(p):
-    """walk.py's word-by-word replay of the program."""
-    return WALK.walk(p)["cycles"]
+expected_cycles = cycle_formula(load_manifest(Path(__file__).parent))
 
 
 def shape(channels, hw, to_cm=False):

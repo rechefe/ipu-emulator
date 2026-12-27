@@ -11,6 +11,8 @@ import numpy as np
 import pytest
 
 from ipu_harness.assembly import AssemblyCache, assemble
+from ipu_harness.cycles import cycle_formula
+from ipu_harness.manifest import load_manifest
 from ipu_harness.params import plan_case
 from ipu_isa.formats import ElementFormat
 
@@ -23,13 +25,7 @@ PACK = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(PACK)
 
 
-def expected_cycles(p):
-    """Setup 4 (+1 to reach the act 1 body); a wrap (next output channel) 3,
-    the last one 1 then HALT; an output row 9 cin taps + 2 nch + 4."""
-    cin, cout, h, w = (int(p[n]) for n in ("cin", "cout", "h", "w"))
-    nb = -(-((h + 2) * (w + 1) + 1) // LANES)
-    nch = -(-cin // 28)
-    return 4 + int(p["act"]) + 3 * cout + 2 + cout * nb * (9 * cin + 2 * nch + 4)
+expected_cycles = cycle_formula(load_manifest(Path(__file__).parent))
 
 
 def utilisation(p):

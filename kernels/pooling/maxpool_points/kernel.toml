@@ -5,6 +5,7 @@
 op = "maxpool_points"
 formats = ["fp32"]
 tables = "tables.py:tables"              # x's walk: S, M.., L per (channel, frame)
+cycles = "cycles.py:cycles"
 
 [params]
 channels = { type = "int", min = 1, max = 4096 }

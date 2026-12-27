@@ -7,6 +7,7 @@
 op = "channel_scale_rows"
 formats = ["fp32"]                      # ACTIVATE.EXACT sigmoid
 tables = "tables.py:tables"             # tile-outer walk of x
+cycles = "cycles.py:cycles"
 
 [params]
 rows     = { type = "int", min = 1, max = 32767 }   # tokens or pixels (H * W)

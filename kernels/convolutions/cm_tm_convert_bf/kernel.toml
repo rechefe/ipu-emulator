@@ -9,6 +9,7 @@ op = "cm_tm_convert"
 cost = -1                                # wins over cm_tm_convert wherever it applies (stride 1, last tile >= 5)
 formats = ["fp32"]
 tables = "tables.py:tables"
+cycles = "cycles.py:cycles"
 
 [params]
 channels = { type = "int", min = 5, max = 4096 }   # the last 128-channel tile >= 5 (tiles_ok)

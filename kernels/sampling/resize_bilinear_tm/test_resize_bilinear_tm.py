@@ -15,6 +15,8 @@ import torch.nn.functional as F
 
 from ipu_harness.assembly import AssemblyCache, assemble
 from ipu_harness.chain import Chain
+from ipu_harness.cycles import cycle_formula
+from ipu_harness.manifest import load_manifest
 from ipu_harness.params import plan_case
 from ipu_isa.formats import ElementFormat
 
@@ -26,9 +28,7 @@ WALK = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(WALK)
 
 
-def expected_cycles(p):
-    """walk.py's word-by-word replay of the program."""
-    return WALK.walk(p)["cycles"]
+expected_cycles = cycle_formula(load_manifest(Path(__file__).parent))
 
 
 def shape(c, n_in, n_out, align=1):

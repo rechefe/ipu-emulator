@@ -15,6 +15,7 @@
 op = "rope_tm"                          # x [tokens, width]; rope takes channel-major [heads * head_dim, tokens]
 formats = ["fp32"]
 tables = "tables.py:tables"             # head_dim 256 re-walks x per head
+cycles = "cycles.py:cycles"
 
 [params]
 tokens   = { type = "int", min = 1 }

@@ -8,12 +8,16 @@ channels; the guards fail both.
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import numpy as np
 import torch
 import torch.nn.functional as F
 
 from ipu_harness.assembly import AssemblyCache, assemble
 from ipu_harness.cases import at_values, inputs_for
+from ipu_harness.cycles import cycle_formula
+from ipu_harness.manifest import load_manifest
 from ipu_harness.params import plan_case
 from ipu_isa.formats import ElementFormat
 
@@ -39,16 +43,7 @@ def _pool(x, k, pad_value):
     return t[0].permute(1, 2, 0).numpy()
 
 
-def expected_cycles(p):
-    """2 + h_out (ct (k^2 w_out + 3 + [k = 3] (1 + [w_out > 1])) + 3) + [k = 3, h_in odd, > 1]."""
-    k, h, w = p.get("k", 3), p["h_in"], p["w_in"]
-    ct = -(-p["channels"] // 128)
-    if k == 3:
-        h_out, w_out = (h - 1) // 2 + 1, (w - 1) // 2 + 1
-        extra, bottom = 1 + (w_out > 1), h % 2 == 1 and h > 1
-    else:
-        h_out, w_out, extra, bottom = h // 2, w // 2, 0, False
-    return 2 + h_out * (ct * (k * k * w_out + 3 + extra) + 3) + bottom
+expected_cycles = cycle_formula(load_manifest(Path(__file__).parent))
 
 
 def test_the_output_is_the_pool_over_every_tile(kernel, cases, run_case):

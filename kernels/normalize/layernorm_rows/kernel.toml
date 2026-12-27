@@ -11,6 +11,7 @@
 [kernel]
 op = "layernorm_rows"                    # x [batch, features]; layernorm takes [channels, tokens]
 formats = ["fp32"]                       # D and G go through memory: FP32 rows; ACTIVATE.EXACT mish / silu
+cycles = "cycles.py:cycles"
 
 [params]
 batch    = { type = "int", min = 1 }                 # samples (tokens), one row group each
