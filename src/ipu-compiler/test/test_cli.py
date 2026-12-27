@@ -5,13 +5,15 @@ from __future__ import annotations
 
 import warnings
 
+import numpy as np
 import pytest
 import torch
 from torch import nn
 
 from ipu_compiler import archive
 from ipu_compiler import execute as execute_module
-from ipu_compiler.cli import main
+from ipu_compiler.cli import _compare, main
+from ipu_compiler.execute import Run
 
 warnings.filterwarnings("ignore")
 
@@ -41,6 +43,62 @@ def test_run_compares_every_output_and_every_written_input(graph_file, capsys):
     out = capsys.readouterr().out
     error = float(out.split("max |error| ")[1].split()[0])
     assert error < 1e-5
+
+
+class ReturnsAMask(nn.Module):
+    def __init__(self) -> None:
+        super().__init__()
+        self.a = nn.Linear(8, 8)
+
+    def forward(self, x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+        return self.a(x), x > 0
+
+
+def _changed(change):
+    """The reference, its outputs passed through ``change``."""
+    reference = archive.reference
+    return lambda *args: change(reference(*args))
+
+
+@pytest.fixture
+def mask_file(tmp_path):
+    torch.manual_seed(0)
+    path = tmp_path / "mask.pt2"
+    archive.save(ReturnsAMask(), (torch.randn(4, 8),), path)
+    return str(path)
+
+
+def test_run_compares_a_bool_output(mask_file, capsys, monkeypatch):
+    assert main([mask_file, "--run"]) == 0
+    error = float(capsys.readouterr().out.split("max |error| ")[1].split()[0])
+    assert error < 1e-5
+    monkeypatch.setattr(archive, "reference", _changed(lambda out: [out[0], ~out[1]]))
+    assert main([mask_file, "--run"]) == 1
+    assert "max |error| 1 " in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("change", "said"),
+    [
+        (lambda out: [out[0] + 1000, out[1]], "max |error| 1e+03"),
+        (lambda out: [out[0], torch.full_like(out[1], float("nan"))], "max |error| nan"),
+        (lambda out: [out[0], out[1][:2]], "max |error| inf"),
+    ],
+    ids=["shifted", "NaN in the second output", "another shape"],
+)
+def test_run_fails_when_the_output_is_not_torchs(graph_file, capsys, monkeypatch, change, said):
+    monkeypatch.setattr(archive, "reference", _changed(lambda out: [*change(out[:2]), *out[2:]]))
+    assert main([graph_file, "--run"]) == 1
+    captured = capsys.readouterr()
+    assert said in captured.out
+    assert "--run: the output is not torch's" in captured.err
+
+
+def test_equal_nans_and_infinities_are_no_error():
+    run = Run([])
+    run.outputs = [np.array([np.nan, np.inf, 1.0]), np.zeros(0)]
+    _compare(run, [], [np.array([np.nan, np.inf, 1.0]), np.zeros(0)])
+    assert run.error == 0 and run.scale == 1
 
 
 def test_a_run_a_step_stops_is_reported_without_a_comparison(graph_file, capsys, monkeypatch):

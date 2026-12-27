@@ -245,12 +245,14 @@ py_pytest_test(
 # place; a plan that does not fit XMEM is not run.
 py_pytest_test(
     name = "test_cli",
-    size = "small",
+    size = "medium",
     srcs = ["test/test_cli.py"],
     data = ["pytest.ini"],
     deps = [
         ":ipu_compiler_lib",
+        requirement("numpy"),
         requirement("pytest"),
+        requirement("torch"),
     ],
 )
 

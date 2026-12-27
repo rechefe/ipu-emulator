@@ -29,12 +29,21 @@ from ipu_compiler.report import render
 
 __all__ = ["main"]
 
+#: ``--run`` fails when an output is further from torch's than this part of the
+#: largest output, or :data:`LEAST_ERROR`: only that comparison sees an error
+#: of the planner or of a rewrite.
+LARGEST_ERROR, LEAST_ERROR = 1e-3, 1e-6
+
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="ipu_compiler", description=__doc__)
     parser.add_argument("model", help="a graph file (.pt2), or dp3")
     parser.add_argument("--small", action="store_true", help="the quarter-channel config")
-    parser.add_argument("--run", action="store_true", help="run the plan on the emulator")
+    parser.add_argument(
+        "--run",
+        action="store_true",
+        help="run the plan on the emulator; fail if its output is not torch's",
+    )
     parser.add_argument("--tables", action="store_true", help="list every step's tables")
     parser.add_argument("--strict", action="store_true", help="fail when any op runs on the host")
     parser.add_argument("--no-handover", action="store_true",
@@ -88,7 +97,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             run=run,
         )
     )
-    ok = run is None or run.passed  # every step held to its golden; the error is reported
+    ok = run is None or (run.passed and _close(run))
+    if run is not None and run.passed and not ok:
+        print("--run: the output is not torch's", file=sys.stderr)
     if args.strict and covered.host_ops:
         print(f"--strict: {len(covered.host_ops)} op(s) run on the host", file=sys.stderr)
         ok = False
@@ -96,10 +107,30 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 
 def _compare(run: Run, mutated: list[np.ndarray], want: list[np.ndarray]) -> None:
-    """Record how far ``run``'s outputs and ``mutated`` inputs are from ``want``."""
+    """Record how far ``run``'s outputs and ``mutated`` inputs are from ``want``:
+    NaN if one is NaN or infinite where the other is not."""
     got = [*run.outputs, *mutated]
-    run.error = max(float(np.abs(g - w).max(initial=0.0)) for g, w in zip(got, want, strict=True))
-    run.scale = max(float(np.abs(w).max(initial=0.0)) for w in want)
+    errors = [_distance(g, w) for g, w in zip(got, want, strict=True)]
+    run.error = float(np.max(errors, initial=0.0))  # NaN if any is; max() may drop one
+    sizes = [np.abs(w[np.isfinite(w)].astype(np.float64)).max(initial=0.0) for w in want]
+    run.scale = float(max(sizes, default=0.0))
+
+
+def _distance(got: np.ndarray, want: np.ndarray) -> float:
+    """The largest |got - want|, a bool as 0 or 1; two NaNs, or two infinities
+    of one sign, are the same."""
+    if got.shape != want.shape:
+        return float("inf")
+    a, b = got.astype(np.float64), want.astype(np.float64)
+    differ = (a != b) & ~(np.isnan(a) & np.isnan(b))
+    return float(np.abs(a[differ] - b[differ]).max(initial=0.0))
+
+
+def _close(run: Run) -> bool:
+    """Whether the comparison with torch holds (none was made: it does)."""
+    if run.error is None:
+        return True
+    return run.error <= max(LARGEST_ERROR * (run.scale or 0.0), LEAST_ERROR)
 
 
 def _written(graph: Graph) -> list[str]:

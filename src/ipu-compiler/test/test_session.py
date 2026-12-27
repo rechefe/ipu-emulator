@@ -16,7 +16,7 @@ from torch import nn
 
 from ipu_compiler import execute as execute_module
 from ipu_compiler.capture import capture
-from ipu_compiler.execute import Session
+from ipu_compiler.execute import Session, execute
 from ipu_compiler.planner import plan
 
 HIDDEN, HEADS, KV, D = 96, 4, 2, 32
@@ -497,10 +497,12 @@ def test_reset_after_a_call_that_failed_partway(how, monkeypatch):
             assert not expert.run([torch.randn(1, NEW, HIDDEN)]).passed
         else:
 
-            def stop(*args):
-                raise RuntimeError("stopped")
+            def stop(executor, step):
+                if executor.wrote_cache:
+                    raise RuntimeError("stopped")
+                return []
 
-            broken.setattr(execute_module, "_call", stop)
+            broken.setattr(execute_module._Executor, "moved", stop)
             with pytest.raises(RuntimeError, match="stopped"):
                 expert.run([torch.randn(1, NEW, HIDDEN)])
     for session, given in ((expert, torch.randn(1, NEW, HIDDEN)), (prefix, x)):
@@ -516,6 +518,82 @@ def test_reset_after_a_call_that_failed_partway(how, monkeypatch):
     with torch.no_grad():
         writer(x.double())
     _check_expert(expert, model, writer)
+
+
+def test_a_call_refused_before_a_cache_is_written_changes_nothing():
+    """A NaN the first step refuses: the prefix stays, and the next call is
+    as if that one had not been made."""
+    model = decoder(12)
+    x = torch.randn(1, 3, HIDDEN)
+    session = Session(plan(capture(model, (x[:, :1], torch.arange(1)))))
+    outputs = [session.run([x[:, :1], torch.tensor([0])]).outputs[0]]
+    held = session.state("keys")
+    nan = torch.full((1, 1, HIDDEN), float("nan"))
+    for _ in range(2):
+        with pytest.raises(ValueError, match="not finite"):
+            session.run([nan, torch.tensor([1])])
+        assert torch.equal(session.state("keys"), held)
+    for i in (1, 2):
+        run = session.run([x[:, i : i + 1], torch.tensor([i])])
+        assert run.passed, [s.detail for s in run.steps if not s.passed]
+        outputs.append(run.outputs[0])
+    np.testing.assert_allclose(np.concatenate(outputs, axis=1), whole(model, x), atol=2e-5)
+
+
+class Given(nn.Module):
+    """A cache the caller gives, read by an attention."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.q = nn.Linear(64, 64)
+
+    def forward(self, x, keys, at):
+        q = self.q(x).view(1, 1, 2, 32).transpose(1, 2)
+        keys.index_copy_(2, at, q)
+        return F.scaled_dot_product_attention(q, keys, keys)
+
+
+def test_a_refused_cache_is_not_what_reset_returns_to():
+    torch.manual_seed(0)
+    x, at = torch.randn(1, 1, 64), torch.tensor([0])
+    keys = torch.randn(1, 2, 8, 32)
+    bad = keys.clone()
+    bad[0, 0, 3, 3] = float("nan")
+    session = Session(plan(capture(Given().eval(), (x, keys, at))))
+    with pytest.raises(ValueError, match="finite"):
+        session.run([x, bad, at])
+    with pytest.raises(ValueError, match="no call has given it yet"):
+        session.run([x, None, at])
+    assert session.run([x, keys, at]).passed
+    held = session.state("keys")
+    for given, cache in ((x, bad), (x * float("nan"), 2 * keys)):  # a replacement, refused
+        with pytest.raises(ValueError, match="finite"):
+            session.run([given, cache, at])
+        assert torch.equal(session.state("keys"), held)
+    assert session.run([x, None, at]).passed
+    session.reset()
+    assert torch.equal(session.state("keys"), keys.double().to(keys.dtype))
+
+
+class ReturnsWhatItHolds(nn.Module):
+    def __init__(self) -> None:
+        super().__init__()
+        self.register_buffer("w", torch.ones(4))
+        self.a = nn.Linear(8, 8)
+
+    def forward(self, x):
+        return self.a(x.float()), self.w, x.view(8, 4)
+
+
+def test_an_output_is_the_callers_own():
+    """Neither the plan's constant nor the caller's input changes with it."""
+    x = torch.randn(4, 8, dtype=torch.float64)
+    given = x.clone()
+    covered = plan(capture(ReturnsWhatItHolds().eval(), (x,)))
+    for output in execute(covered, [x]).outputs:
+        output[:] = 9
+    assert torch.equal(x, given)
+    np.testing.assert_array_equal(execute(covered, [x]).outputs[1], np.ones(4))
 
 
 class Masked(nn.Module):

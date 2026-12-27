@@ -134,6 +134,7 @@ class _Executor:
         self.chain = Chain(ElementFormat.FP32, options=self.options)
         self.host_writes = 0
         self.at_run_time: dict[int, dict[str, int]] = {}  # step -> its parameters this call
+        self.wrote_cache = False  # a step of this call has begun to write one
         self.buffers: dict[str, Resident] = {}
         self.host: dict[str, torch.Tensor] = {}
         # What each step wrote, read back right after it ran (the hand-over check's).
@@ -160,7 +161,7 @@ class _Executor:
         host = {**self.constants, **{n: _wide(t) for n, t in given.items()}}
         at_run_time = {s.index: self.positions(s, host) for s in self.plan.steps}
         self.host, self.at_run_time, self.host_writes = host, at_run_time, 0
-        self.written, self.derived = {}, {}
+        self.written, self.derived, self.wrote_cache = {}, {}, False
 
     def note_shared(self) -> None:
         """What another plan's caches hold as the call starts: the hand-over
@@ -174,9 +175,7 @@ class _Executor:
         """Release what the call held to its end: the caches alone stay."""
         self.host, self.written, self.derived = {}, {}, {}
         for buffer in [b for b in self.buffers if b not in self.plan.persistent]:
-            if self.last[buffer] >= len(self.plan.units):  # a result, held to the call's end
-                self.chain.release(self.buffers[buffer])
-            del self.buffers[buffer]
+            self.chain.release(self.buffers.pop(buffer))
 
     def positions(self, step: Step, host: Mapping[str, torch.Tensor]) -> dict[str, int]:
         """``step``'s run-time parameters, from the values the host was given."""
@@ -281,9 +280,16 @@ class _Executor:
     def step(self, step: Step) -> StepRun:
         inputs, wrong = self.inputs(step)
         at: dict[str, int | Resident] = dict(self.memory.regions[step.index])
-        for name, placed in step.outputs.items():
-            if placed.buffer in self.plan.persistent:
-                at[name] = self.buffers[placed.buffer]
+        caches = {n: p for n, p in step.outputs.items() if p.buffer in self.plan.persistent}
+        for name, placed in caches.items():
+            at[name] = self.buffers[placed.buffer]
+        if caches:  # the chain refuses such an input too, but may not say it wrote nothing
+            for name, given in inputs.items():
+                if isinstance(given, np.ndarray) and not _held(given):
+                    raise ValueError(
+                        f"{step.kernel}: input {name} holds a value that is not finite in FP32"
+                    )
+            self.wrote_cache = True
         params = {**step.case.params, **self.at_run_time[step.index]}
         self.chain.options = replace(self.options, max_cycles=cycle_limit(step))
         ran = self.chain.run(step.manifest, params, inputs, check=self.check, at=at)
@@ -356,7 +362,7 @@ class _Executor:
                 held.pop(value, None)
         for buffer, last in self.last.items():
             if last == index and buffer in self.buffers:
-                self.chain.release(self.buffers[buffer])
+                self.chain.release(self.buffers.pop(buffer))
 
 
 def _asked_by(unit: Step | HostOp | Elided) -> list[str | None]:
@@ -406,6 +412,12 @@ def _written_as(plan: Plan, cache: str) -> str | None:
     raise AssertionError(f"no plan writes {cache}")
 
 
+def _held(values: np.ndarray) -> bool:
+    """Whether FP32 holds every one of ``values`` as a finite number."""
+    with np.errstate(over="ignore"):
+        return bool(np.isfinite(values.astype(np.float32)).all())
+
+
 def _wide(tensor: torch.Tensor) -> torch.Tensor:
     """``tensor`` in float64 if it is floating: every host value is, so an op
     that makes its own tensor (``torch.randn(n)``, float32) mixes with them."""
@@ -423,12 +435,22 @@ class _State:
     host: dict[str, torch.Tensor] = field(default_factory=dict)  # what the host keeps
     #: Before the first call: a buffer's contents from capture, an input's as first given.
     initial: dict[str, torch.Tensor] = field(default_factory=dict)
-    whole: bool = True  # no call ended early, its caches part written
+    whole: bool = True  # no call ended early once a step had begun to write a cache
     turn: _Executor | None = None  # the plan whose table IDs the caches have
 
     def restart(self) -> None:
         self.chain = Chain(ElementFormat.FP32)
         self.rows, self.host, self.whole, self.turn = {}, {}, True, None
+
+
+@dataclass(frozen=True)
+class _Before:
+    """What a call that is refused gives back: the state it started from."""
+
+    initial: dict[str, torch.Tensor]
+    host: dict[str, torch.Tensor]
+    rows: dict[str, Resident]
+    contents: dict[str, np.ndarray]  # of the caches the call replaces
 
 
 class Session:
@@ -514,7 +536,9 @@ class Session:
                 floating where an integer or a mask was captured, or bool
                 where no mask was (or the other way round); a position is
                 not one the caches have; or an earlier call ended early, a
-                step not halting (:meth:`reset` starts again).
+                step not halting or failing once a cache was being written
+                (:meth:`reset` starts again); or a value a kernel reads is not
+                finite. An error before a step writes a cache changes nothing.
         """
         self._usable()
         state, ex = self._state, self._ex
@@ -523,7 +547,23 @@ class Session:
         held = {**state.initial, **state.host, **first}
         ex.chain = state.chain
         ex.begin(given | {v: held[n] for n, v in self._names.items() if n not in self._cached})
-        state.whole = False
+        replaced = {n: state.chain.read(state.rows[n]) for n in first if n in state.rows}
+        before = _Before(dict(state.initial), dict(state.host), dict(state.rows), replaced)
+        try:
+            return self._finish(first, progress)
+        except BaseException:
+            if ex.wrote_cache:
+                state.whole = False
+            else:
+                self._undo(before)
+            raise
+
+    def _finish(
+        self, first: Mapping[str, torch.Tensor], progress: Callable[[str], None] | None
+    ) -> Run:
+        """The call :meth:`run` has checked and begun; ``first``: what the
+        caller gave of the values that are kept."""
+        state, ex = self._state, self._ex
         for name, tensor in first.items():
             state.initial.setdefault(name, tensor.clone())
         self._take_turn()
@@ -536,6 +576,7 @@ class Session:
         ex.note_shared()
         run = _call(ex, progress)
         if len(run.steps) != len(self.plan.steps) or (run.steps and not run.steps[-1].halted):
+            state.whole = False
             return run
         for name, value in self._names.items():
             new = self.plan.graph.mutated.get(value)
@@ -543,8 +584,19 @@ class Session:
                 state.host[name] = ex.value(new).clone()
                 run.mutated[value] = state.host[name].numpy().copy()
         ex.release_results()
-        state.whole = True
         return run
+
+    def _undo(self, before: _Before) -> None:
+        """Leave the state as it was ``before`` a call that wrote no cache."""
+        state, ex = self._state, self._ex
+        ex.release_results()
+        for name in self._cached - before.rows.keys():
+            rows = ex.buffers.pop(self.plan.placed[self._names[name]].buffer, None)
+            if rows is not None:
+                ex.chain.release(rows)
+        for name, contents in before.contents.items():
+            ex.chain.write(contents, at=before.rows[name])
+        state.initial, state.host, state.rows = before.initial, before.host, before.rows
 
     def _take_turn(self) -> None:
         """The caches in XMEM as this plan has them: the held ones under its
@@ -728,7 +780,8 @@ def _call(ex: _Executor, progress: Callable[[str], None] | None) -> Run:
         elif isinstance(unit, Elided):
             ex.elided(unit)
         ex.release(i)
-    run.outputs = [ex.value(name).numpy() for name in plan.graph.outputs]
+    # copies: an output may be a constant of the plan, or a view of an input
+    run.outputs = [ex.value(name).numpy().copy() for name in plan.graph.outputs]
     run.host_writes = ex.host_writes
     run.retags = len(ex.chain.retags) - retags
     return run
