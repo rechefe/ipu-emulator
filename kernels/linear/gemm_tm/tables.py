@@ -18,6 +18,7 @@ accepts for it (as kernels/linear/pointnet_layer/tables.py does):
        window's a rows (stride ct_in), yc's row written per input tile, and
        the next output's seed row (bias row, or yc's own row with
        cache_write; the last one past the region)
+  batch  token-major: more tokens; cm: the walk again on the batch's a and yc rows
 """
 
 LANES = 128
@@ -113,7 +114,7 @@ def _tm(p, d, acc):
     seeds = hb, hr = p["has_bias"], p["has_residual"]
     walk = n_ve * inp + agg * ct_in * r  # rows 0 .. walk (the last a prefetch)
     ptrs = {"yp": -1, "rp": 0}
-    for t in range(p["tokens"]):
+    for t in range(p["batch"] * p["tokens"]):
         xb = t * ct_in
         acc["w"] += list(range(walk + 1))  # R1 row 0, then one row a MAC word
         if not (hb or hr):
@@ -143,6 +144,16 @@ def window_tiles(p, d):
 
 
 def _cm(p, d, acc):
+    """Every batch's walk: the first's, on its own a and yc rows."""
+    for b in range(p["batch"]):
+        walk = {k: [] for k in acc}
+        _cm_batch(p, d, walk)
+        first = {"x": b * p["tokens"] * d["ct_in"], "y": b * p["out_features"] * d["kt_all"]}
+        for k, rows in walk.items():
+            acc[k] += [first.get(k, 0) + row for row in rows]
+
+
+def _cm_batch(p, d, acc):
     out, ct_in, kts = p["out_features"], d["ct_in"], d["kt_all"]
     seed = "b" if p["has_bias"] else ("w" if p["cache_write"] else "n")
     for kt, tb, nt, _lane in window_tiles(p, d):
@@ -206,7 +217,8 @@ def _pitched(p, d, acc):
 def tables(plan):
     p, d = plan.params, plan.derived
     acc = {"x": [], "w": [], "b": [], "r": [], "y": [], "gu": [], "kmask": []}
-    rows_a = p["tokens"] * d["ct_in"]
+    tokens = p["batch"] * p["tokens"]
+    rows_a = tokens * d["ct_in"]
     if p["gated"]:
         _gated(rows_a, acc)
     if p["cm_out"]:
@@ -217,13 +229,13 @@ def tables(plan):
         "x": rows_a,
         "w": None,
         "b": d["ct_out"],
-        "r": (p["tokens"] - 1) * d["y_pitch"] + d["ct_out"],
-        "y": (p["tokens"] - 1) * d["y_pitch"] + d["ct_out"],
+        "r": (tokens - 1) * d["y_pitch"] + d["ct_out"],
+        "y": (tokens - 1) * d["y_pitch"] + d["ct_out"],
         "gu": 2 * rows_a,
         "kmask": d["kmask_rows"],
     }
     if p["cm_out"]:
-        sizes["y"] = p["out_features"] * d["kt_all"]
+        sizes["y"] = p["batch"] * p["out_features"] * d["kt_all"]
         sizes["b"] = p["out_features"]
     w_rows = (
         p["out_features"] * d["ct_in"]

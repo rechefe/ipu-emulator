@@ -37,7 +37,8 @@ def reference(
     (gated, gate_act: silu / gelu_tanh / gelu / relu); ``b`` / ``r`` only
     when the case has them (``rest`` also holds the other parameters). ``cm_out`` returns ``yc [out, lk]`` = ``y.T`` in
     keys ``key_offset .. + tokens - 1``, 0 elsewhere (a fresh region; with
-    ``cache_write`` those keys are the region's earlier contents)."""
+    ``cache_write`` those keys are the region's earlier contents); ``batch``
+    stacks groups of token rows, each its own ``[out, lk]`` block of ``yc``."""
     gu, b = rest.get("gu"), rest.get("b")
     r = rest.get("r", rest.get("rs"))  # rs: the pitched residual
     a = rest["x"] if gu is None else gated_input(gu, in_features, int(rest.get("gate_act", 0)))
@@ -49,7 +50,7 @@ def reference(
             raise ValueError("gemm_tm: cm_out has no residual or act_out")
         tokens, k0 = int(rest["tokens"]), int(rest["key_offset"])
         lk = int(rest["cache_keys"]) or tokens
-        yc = torch.zeros((y.shape[1], lk), dtype=y.dtype)
-        yc[:, k0 : k0 + tokens] = y.T
-        return {"yc": yc}
+        yc = torch.zeros((y.shape[0] // tokens, y.shape[1], lk), dtype=y.dtype)
+        yc[:, :, k0 : k0 + tokens] = y.reshape(-1, tokens, y.shape[1]).transpose(1, 2)
+        return {"yc": yc.reshape(-1, lk)}
     return {"ys" if rest.get("pitched") else "y": ACTS[act_out](y)}

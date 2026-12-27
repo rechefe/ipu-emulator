@@ -2,8 +2,9 @@
 
 Layouts (rows of 128 lanes, D = head_dim):
 
-* q ``[lq, 128 * tq]`` token-major, heads contiguous at stride D (zero past
-  ``heads * D``);
+* q ``[batch * lq, 128 * tq]`` token-major, heads contiguous at stride D (zero
+  past ``heads * D``), the batches stacked; k / v and s / e number the heads
+  (KV heads) through the batches;
 * k / v ``[kv_heads * D, lk]`` channel-major: row ``(D g + c) * T + kt``;
 * m ``[lq, lk]`` query-major additive mask (0 / NEG);
 * s / e ``[heads * np * T * 2, 128]`` pair-interleaved (attn_scores_tm/gen.py:
@@ -100,8 +101,9 @@ def qkm(plan, rng):
     """attn_scores_hd's inputs: q, k (channel-major), the mask (when masked)."""
     p, d = plan.params, plan.derived
     heads, kv, hd, lq, lk = p["heads"], p["kv_heads"], p["head_dim"], p["lq"], p["lk"]
-    q = rng.uniform(-1.0, 1.0, size=(lq, heads * hd))
-    k = rng.uniform(-1.0, 1.0, size=(lk, kv * hd))
+    batch = p["batch"]
+    q = rng.uniform(-1.0, 1.0, size=(batch * lq, heads * hd))
+    k = rng.uniform(-1.0, 1.0, size=(lk, batch * kv * hd))
     out = {"q": _f32(q_rows(q, d["tq"])), "k": _f32(strided(to_cm(k), plan, rng, _junk))}
     if p["masked"]:
         out["m"] = strided(mask_bias(allowed(p["mask_kind"], lq, lk, rng)), plan, rng, _junk)
@@ -112,7 +114,8 @@ def pv(plan, rng):
     """attn_v_hd's inputs: numerators e in (0, 1] (pair-interleaved), their rv
     rows, V (channel-major)."""
     p = plan.params
-    heads, kv, hd, lq, lk = p["heads"], p["kv_heads"], p["head_dim"], p["lq"], p["lk"]
+    hd, lq, lk = p["head_dim"], p["lq"], p["lk"]
+    heads, kv = p["batch"] * p["heads"], p["batch"] * p["kv_heads"]
     n2 = 2 * (-(-lq // 2))
     w = _f32(rng.uniform(0.01, 1.0, size=(heads, n2, lk)))
     v = rng.uniform(-1.0, 1.0, size=(lk, kv * hd))

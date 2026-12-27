@@ -1,5 +1,5 @@
 {#- ==========================================================================
-    attn_scores_hd.asm -- token-major attention scores for head_dim D in {16, 32, 48, 64, 72, 96, 128, 256}, keys in the lanes: S[h, i, keys] = SUM_c Q[i, D h + c] * K^T[(D g + c), keys] + M[i, keys], g = h // group, optional tanh softcap, FP32.
+    attn_scores_hd.asm -- token-major attention scores for an even head_dim D of 6 to 128, or 256, keys in the lanes: S[h, i, keys] = SUM_c Q[i, D h + c] * K^T[(D g + c), keys] + M[i, keys], g = h // group, optional tanh softcap, FP32.
 
     The general-head_dim twin of attn_scores_tm (which stays the D = 64
     head-pair kernel of SmolVLA). One binary for every shape, MHA / GQA /
@@ -43,6 +43,17 @@
     pointer at each token's last tile; Ts = T is the dense layout (same
     words, same cycles).
 
+    Batches (batch > 1, its own program: batch 1 pays nothing). q's batches
+    are stacked token rows, as gemm_tm writes [B, L, C]: row (b lq + i) tq +
+    j. K^T, the scores and all after them number the heads through the
+    batches (head b heads + h, KV head b kv_heads + g), the mask is every
+    batch's. After a batch's last head the Q tile and offset start again,
+    past the batch's lq tq rows. Kept in the same registers by asking the
+    dense layouts (Ts = T, tq = ceil(heads D / 128)): CR13.H holds heads,
+    CR9.L the K step to the next tile, whose LR counts a batch's heads.
+    The softcap's pre-pass runs per batch. Cycles: a batch 3 (4 when heads
+    D fills its last tile), a KV group 1 more.
+
     ABI: q CR2, k CR3, m CR4 (or no_mask), s CR5, qs CR6, CR7 = (T - 1 | lq),
     CR8 = (D - 1 | tq - 1), CR9 = (D Ts | Ts), CR10 = (2 T | group), qrew = lq
     tq CR11, slast = 2 heads np T - 1 CR12, CR13 = (masked: 1 + Ts - T, the
@@ -63,7 +74,7 @@
 {%- set GRP = cr.tg ~ ".H" %}
 {%- set SCI = cr.softcap_inv %}
 {%- set MSKD = "CR13.L" %}
-{%- set DTS = "CR13.H" %}
+{%- set DTS = "CR13.H" if batch == 1 %}                   {#- undefined with batches: 0, and CR13.H is HEADS -#}
 {%- set ZERO = "LR0" %}
 {%- set KS = "LR1" %}
 {%- set MS = "LR2" %}
@@ -77,7 +88,9 @@
 {%- set ost = "LR10" %}
 {%- set off = "LR11" %}
 {%- set bnd = "LR12" %}
-{%- set skt = "LR13" %}
+{%- set skt = "LR13" if batch == 1 else cr.dt ~ ".L" %}   {#- K step to the next tile -#}
+{%- set hc = "LR13" %}                                    {#- batch > 1: a batch's heads done -#}
+{%- set HEADS = "CR13.H" %}                               {#- batch > 1 -#}
 {%- set sun = "LR14" %}
 {%- set pos = "LR15" %}
 
@@ -126,6 +139,7 @@
     B head_end ;;
 {%- endmacro %}
 
+{%- if batch == 1 %}
 # -- prologue: constants, K steps (to the next tile 1 - (D - 1) Ts, to the next token 1 - (D - 1) Ts - T + 1).
     SET {{ ZERO }} CR0 ; SET {{ KS }} CR0 ; SET {{ MS }} CR0 ;;
     INC {{ KS }} 128 ; INC {{ MS }} 128 ; SUB {{ sun }} {{ ZERO }} {{ DT }} ;;
@@ -137,6 +151,21 @@
     SET {{ ti }} CR0 ; SUB {{ mp }} {{ ZERO }} CR1 ; SET {{ kt }} {{ cr.qrew }} ;
     LD.MULT.CYCLIC {{ ti }} {{ cr.q }} {{ ZERO }} ;;
     DEC {{ kt }} 1 ;;
+{%- else %}
+# -- prologue: constants, the K step to the next token (1 - D T: the one to the next tile - T).
+    SET {{ ZERO }} CR0 ; SET {{ KS }} CR0 ; SET {{ MS }} CR0 ;;
+    INC {{ KS }} 128 ; INC {{ MS }} 128 ; SET {{ sun }} {{ skt }} ;;
+    INC {{ MS }} 128 ; SUB {{ sun }} {{ sun }} {{ TS }} ; SET {{ kp }} CR0 ;;
+    SET {{ hc }} CR0 ; SET {{ pos }} CR0 ; SET {{ off }} CR0 ;;
+    SUB {{ op }} {{ ZERO }} CR1 ; SUB {{ qp }} {{ ZERO }} {{ TQM1 }} ;;
+# a batch: with a softcap its pre-pass, qs = q * softcap_inv over its lq tq rows from qp + tq - 1.
+batch_start:
+    ADD {{ ti }} {{ qp }} {{ TQM1 }} ;
+    BZ {{ SCI }} head_start ;;
+    SUB {{ mp }} {{ ti }} CR1 ; ADD {{ kt }} {{ ti }} {{ cr.qrew }} ;
+    LD.MULT.CYCLIC {{ ti }} {{ cr.q }} {{ ZERO }} ;;
+    DEC {{ kt }} 1 ;;
+{%- endif %}
 qs_row:
     ADD {{ ti }} {{ ti }} CR1 ; ADD {{ mp }} {{ mp }} CR1 ;
     LD.MULT.CYCLIC {{ ti }} {{ cr.q }} {{ ZERO }} ;
@@ -169,15 +198,34 @@ phantom:
     BLT.S {{ kt }} {{ TM1 }} phantom ;;
 next_head:
     SUB {{ qp }} {{ qp }} {{ cr.qrew }} ; ADD {{ off }} {{ off }} {{ DM1 }} ; INC {{ pos }} 1 ;;
+{%- if batch == 1 %}
     INC {{ off }} 1 ;
     BLT.S {{ pos }} {{ GRP }} tile_step ;;
     ADD {{ kp }} {{ kp }} {{ DT }} ; SET {{ pos }} CR0 ;;
+{%- else %}
+    INC {{ off }} 1 ; INC {{ hc }} 1 ;
+    BLT.S {{ pos }} {{ GRP }} tile_step ;;
+    SUB {{ kp }} {{ kp }} {{ sun }} ; SET {{ pos }} CR0 ;;
+    INC {{ kp }} 1 ;;
+{%- endif %}
 tile_step:
     BLT.S {{ off }} {{ KS }} heads_left ;;
     SUB {{ off }} {{ off }} {{ KS }} ; INC {{ qp }} 1 ;
     B tile_step ;;
 heads_left:
+{%- if batch == 1 %}
     BLT.S {{ op }} {{ cr.slast }} head_start ;;
+{%- else %}
+    BLT.S {{ hc }} {{ HEADS }} head_start ;;
+# the next batch's first Q row: past this one's, back over the tile steps
+# (tq - 1 of them, tq when the last head ends its tile: off = 0).
+    SUB {{ qp }} {{ qp }} {{ TQM1 }} ; SET {{ hc }} CR0 ;
+    BNZ {{ off }} batch_next ;;
+    DEC {{ qp }} 1 ;;
+batch_next:
+    ADD {{ qp }} {{ qp }} {{ cr.qrew }} ; SET {{ off }} CR0 ;
+    BLT.S {{ op }} {{ cr.slast }} batch_start ;;
+{%- endif %}
 
 # -- softcap with a mask: s += m * softcap_inv, 2 words a score row. Rows (h, p, kt, m)
 # read mask rows (2 p + m) Ts + kt: two pointers Ts apart (ti for m = 0, mp for 1).
@@ -202,7 +250,7 @@ fix_pair:
     INC {{ ti }} 1 ; INC {{ mp }} 1 ;
     BLE.S {{ kt }} {{ TM1 }} fix_pair ;;
     ADD {{ ti }} {{ ti }} {{ TS }} ; ADD {{ mp }} {{ mp }} {{ TS }} ; SET {{ kt }} CR0 ;;
-    INC {{ qp }} 2 ; ADD {{ ti }} {{ ti }} {{ DTS }} ; ADD {{ mp }} {{ mp }} {{ DTS }} ;;
+    INC {{ qp }} 2{% if batch == 1 %} ; ADD {{ ti }} {{ ti }} {{ DTS }} ; ADD {{ mp }} {{ mp }} {{ DTS }}{% endif %} ;;
     BLT.S {{ qp }} {{ LQ2 }} fix_pair ;;
     SET {{ qp }} CR0 ; SET {{ ti }} CR0 ; SET {{ mp }} {{ TS }} ;
     BLT.S {{ ix }} {{ cr.slast }} fix_pair ;;

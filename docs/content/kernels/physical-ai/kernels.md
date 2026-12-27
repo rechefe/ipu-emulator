@@ -49,10 +49,11 @@ Kernels under `kernels/attention/`.
 | `attn_scores_tm` | scores with the keys in the lanes, mask added, scale left to the softmax | [section](#token-major-kernel-notes) | Used by SmolVLA |
 | `attn_softmax_tm` | softmax over the keys, `scale * log2(e)` folded into the `exp2`; emits the numerators and `1 / sum`, and `attn_v_tm` applies the `1 / sum` in its re-pack | [section](#token-major-kernel-notes) | Used by SmolVLA |
 | `attn_v_tm` | `P V` as lane dot products, O back token-major for `o_proj` | [section](#token-major-kernel-notes) | Used by SmolVLA |
-| `attn_scores_hd`, `attn_v_hd` | token-major attention for `head_dim` 48 to 256 (16 and 32 later), MHA / GQA / MQA, `lq` 1 to 2048, `lk` up to 8192, optional mask and softcap | [section](#attn_scores_hd-and-attn_v_hd) | pi0, OpenVLA, RDT, GR00T, Octo, DINO-WM; per-model cycles in the section |
+| `attn_scores_hd`, `attn_v_hd` | token-major attention for an even `head_dim` of 6 to 128, or 256, MHA / GQA / MQA, `lq` 1 to 2048, `lk` up to 8192, optional mask and softcap | [section](#attn_scores_hd-and-attn_v_hd) | pi0, OpenVLA, RDT, GR00T, Octo, DINO-WM; per-model cycles in the section |
 | `attn_scores_hd`, `attn_v_hd` `kv_tiles` | K^T / mask laid out for `Ts` >= `T` tiles; the host issues one call per query block and each computes only its visible key tiles | words unchanged, tiles cut | Octo attention **-24.6%**, causal 1024x1024 **-42.4%**. `attn_*_tm` has no `kv_tiles` yet |
 | `attn_decode_hd` | one-query (`lq` = 1) decode attention in one call over the existing K^T / V^T cache: all heads, `D` one of 16, 32, 48, 64, 72, 96, 128, 256, GQA / MQA, keys past `lk` cut by a DS tail, scale in `exp2_scale` | per head `3 + T D + (T = 1: 6, else 4 T + 1)` + P.V + tail 3 (exact form in the header) | 1.31x over the three-call sum at `lk` 16, 4 x 48 (locomotion), 1.14x Gato (`lk` 300), 1.06x OpenVLA |
 | `attn_scores_hd`, `attn_v_hd`, `attn_decode_hd` `head_dim` 16 / 32 | `D` 16 and 32 join 48, 64, 72, 96, 128 and 256 (the floor of 48 was only the parameter list) | formulas unchanged | Gato attention (24 heads x 32) -32% against padding to 48; decode -30% |
+| `attn_scores_hd`, `attn_v_hd`, `gemm_tm` `batch` | batched attention without a host rewrite: `q` and `o` hold the batches one under another as token rows (`[B, L, C]` as `gemm_tm` writes and reads it), `gemm_tm` `cm_out` writes each batch its own K^T / V^T, and the heads are numbered through the batches from there to the softmax; a program of its own, so `batch` 1 keeps its words and cycles | scores + 3 or 4 a batch + 1 a KV group; P.V + 2 a batch; `cm_out` a batch 4 more and 1 less a key tile, 2 less a call | MobileViT's 9 attention layers (4 pixel positions a patch, 4 x 36 / 48 / 60) |
 | `attn_merge_tm`, `attn_softmax_tm` `maxv` | attention over any number of keys: run `attn_scores_hd` -> `attn_softmax_tm` -> `attn_v_hd` per key chunk (<= 8192 keys, own K^T / V^T region), then merge the normalised chunk outputs with weights `l_c 2^(c (m_c - M)) / sum_j l_j 2^(c (m_j - M))` (flash-style); `attn_softmax_tm` now outputs the row max `maxv` (cycles unchanged); 2 to 64 chunks, lq <= 4096; heads > 1 need head_dim 128 or 256 | `6 + heads (2 + nbh (12 C + 6 + sum rounds) + nbh - 1 + RH lq (2 + 3 (NR - 1)))`, `NR = ceil(C / 2)` | SAM 2 memory attention 4096 queries x 28,736 keys (4 chunks): 21,895 a 2048-query block, 0.009% of the cross-attention (`test_attn_key_chunks_chain.py`) |
 | `attn_scores_win`, `attn_v_win` | windowed self-attention (Hiera, Swin-style) for many windows in one call: dot orientation on token-major Q / K / V rows in window order (no per-window K^T / V^T `cm_out` gemms); scores land in `attn_softmax_tm`'s layout; n = 2 to 128 tokens a window, head_dim 64 / 96 / 128, windows x n <= 4096; `q_stride = 2` takes pooled-query blocks (n / 4 max-pooled queries a window, pooled by the caller) | scores `4 + sum_heads (5 + lq (n + 1))` (2n + 2 for a head straddling two tiles) + windows; P.V `6 + heads (2 + lq + 5 nbq) + sum_tiles lq (n + 1)` + windows + 6 | SAM 2 Hiera-T stages 1 / 2 / 4: 1.24x / 1.68x / 1.06x a block, -24.0 M a frame; pooled-query blocks b1 / b3 1.18x / 1.58x, -16.8 M a frame; stage 3 and b10 (196 keys) stay on `attn_scores_hd` |
 | `attn_scores_dot`, `attn_v_dot` | single-head attention with head_dim 512 (scores) / 256, 384 or 512 (P.V) on token-major Q / K / V: each key's 4 `MULT.RC.VV` against the resident query tiles AGG.SUM into the key's lane, so the 4 partial sums meet without an add pass and no `cm_out` K^T / V^T is needed; scores in `attn_softmax_tm`'s layout; P.V one `MULT.RC.VE` word a key, rv scale in a second pass | scores `4 + lq (5 + 4 lk + T + min(T, 2)) + 2 + [lq odd] (1 + T)`; P.V `3 + lq (ct (3 + lk + T + min(T, 2)) + 1) + 3 + lq (ct + 1) + nbh + min(nbh, 2) + 1` | Cosmos CV8x8x8 mid-block spatial attention 1024 x 1024: scores 4,209,670 (99.6% SOL), per clip 38.21 M against 38.55 M for today's head split plus its `residual_add_rows` sums (1.009x) |
@@ -151,7 +152,8 @@ Kernels under `kernels/elementwise/`.
 | Kernel | What it does | Cycles | Headline or used by |
 |---|---|---|---|
 | `rope` | half-split rotary position embedding with host cos / sin | [section](#rope) | Used by SmolVLA, OpenVLA, pi0 |
-| `swiglu_gate` | the `silu(gate) * up` of a SwiGLU MLP | [section](#swiglu_gate) | No mapped model uses it: each folds the gate into `gemm_tm` `gated` |
+| `swiglu_gate` | the `act(gate) * up` of a gated MLP (`gate`: SiLU, GELU, sigmoid, ..., or none: a product) | [section](#swiglu_gate) | No mapped model uses it: each folds the gate into `gemm_tm` `gated` |
+| `affine_act_rows` | `act(s * x + c)`, one `s` and `c` a batch | [section](#affine_act_rows) | adaLN's modulate (DiT), FiLM, a (de)normalized action, an activation no Linear fuses |
 | `rope_tm` (op ``rope_tm``) | half-split RoPE on token-major rows, `rotate_half` as a lane shift; q and k in place in a fused `[q, k, v]` row | [section](#token-major-kernel-notes) | Used by SmolVLA |
 | `gated_residual_rows` | `out = r + gate * y` (openpi's gated residual), optional relu; in place allowed | [section](#rope_tm-at-head_dim-256-rmsnorm_rows-modulate-gated_residual_rows) | pi0 / pi0.5, Diffusion Policy, ResNet block exit |
 | `rnn_cell_tm` | the elementwise step after one `gemm_tm` gate GEMM: LSTM, PyTorch GRU, DreamerV3 RSSM GRU | [section](#rnn_cell_tm-and-softmax_groups_tm) | DreamerV3, locomotion |
@@ -268,10 +270,24 @@ Measured for `15 x 64 x 241` (SmolVLA's 15 query heads over the 241-token VLM pr
 cycles, 2.003 per output row). Tolerance tier: `FP32_ORDER` (two exact FP32
 products and one FP32 add per element).
 
+### `affine_act_rows`
+
+```
+out[b, t, f] = act(s[b, f] * x[b, t, f] + c[b, f])
+```
+
+Token- or pixel-major rows. `act` is an `ACTIVATE.EXACT` id (0: none), one
+program each; `shift = false` drops `c` and one of the two words a row. With
+constant `s` and `c` it also computes functions that are one of these scaled
+and shifted: `exp(x) = exp2(x * log2(e))`, a clamp as a ReLU6.
+
+Query: `bazel run //kernels:query -- affine_act_rows batch=2 tokens=64 features=768`.
+Run as `//kernels/elementwise/affine_act_rows`.
+
 ### `swiglu_gate`
 
 ```
-y = silu(g) * u        silu(x) = x * sigmoid(x)
+y = act(g) * u         act = silu by default: silu(x) = x * sigmoid(x)
 ```
 
 The elementwise middle of a Llama-style MLP, `down(silu(gate(h)) * up(h))`.
@@ -297,6 +313,9 @@ meets:
 ```
 cycles = 3 * rows + 2
 ```
+
+`gate = 0` is a plain product of two tensors, with nothing to store and
+reload: `2 * rows + 2`.
 
 | Shape (channels x tokens) | Rows | Cycles |
 |---|---|---|
@@ -730,7 +749,7 @@ gained `gelu` (erf) and `relu6`. Gemma 2B `down_proj` 16384 to 2048 with a
 
 ### `attn_scores_hd` and `attn_v_hd`
 
-Token-major attention for `head_dim` 48, 64, 72, 96, 128 or 256; `heads` and
+Token-major attention for an even `head_dim` of 6 to 128, or 256; `heads` and
 `kv_heads` up to 64 with `heads % kv_heads == 0` (MHA, GQA, MQA); `lq` 1..2048
 (1 is decode); `lk` up to 8192; an optional mask and a Gemma-2 softcap. They
 share `attn_softmax_tm` with SmolVLA's pair, so the call is scores, softmax,
@@ -742,7 +761,14 @@ P.V.
   row `(D g + c) T + kt` with `T = ceil(lk / 128)`, `g = h // group`. The
   scores `s` use `attn_scores_tm`'s pair-interleaved rows, so the softmax reads
   them unchanged. `o` is token-major `["lq", "heads * D"]`, what `o_proj` reads.
-  A `D` = 256 head is two virtual heads of 128 channels in `attn_v_hd`.
+  A `D` = 256 head is two virtual heads of 128 channels in `attn_v_hd`; one of
+  130 to 254 is refused.
+- **Batches** (`batch` > 1). `q` and `o` stack the batches as token rows: row
+  `(b lq + i) tq + j`. `k`, `v`, `s`, `e` and `rv` number the heads through the
+  batches: head `b heads + h` reads KV head `b kv_heads + h // group`.
+  `gemm_tm` `cm_out` with the same `batch` writes such a `k` or `v`: row
+  `(b out + o) T + kt`, each batch's keys from lane 0. The scores take no
+  `kv_tiles` or `q_tiles` padding then, `cm_out` no key window.
 - **CRs.** Scores: q CR2, k CR3, m CR4, s CR5, qs CR6, `softcap_inv` CR14 (scale /
   cap, Gemma-2's cap tanh(scale qk / cap); 0.0 = off); `T - 1`, `lq`, `D - 1`, `tq - 1`, `D T`, `T`, `2 T`, `group`
   are packed halves in CR7 to CR10. P.V: e CR2, v CR3, o CR4, staging CR5, rv

@@ -104,7 +104,7 @@ def test_no_row_exceeds_the_speed_of_light(model_id, variant):
 
 def test_a_head_dim_no_kernel_takes_is_refused():
     with pytest.raises(ValueError, match="head_dim"):
-        attention_parts(Att(8, 24, 4, 820))
+        attention_parts(Att(8, 192, 4, 820))
     with pytest.raises(ValueError, match="head_dim"):
         rope_tm_cycles(4, 192, 24)
 

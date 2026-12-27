@@ -22,10 +22,8 @@ from dataclasses import dataclass, field
 from functools import cache
 from pathlib import Path
 
-if sys.version_info >= (3, 11):
-    import tomllib
-else:
-    import tomli as tomllib
+from ipu_harness.manifest import load_manifest
+from ipu_harness.params import PlanError, check_params
 
 REPO = Path(__file__).resolve().parents[3]
 KERNELS = REPO / "kernels"
@@ -67,17 +65,15 @@ def cycles_of(family: str, name: str):
 
 
 @cache
-def _head_dims(family: str, name: str) -> tuple[int, ...]:
-    """The ``head_dim`` choices of ``kernels/<family>/<name>/kernel.toml``."""
-    manifest = tomllib.loads((KERNELS / family / name / "kernel.toml").read_text(encoding="utf-8"))
-    return tuple(manifest["params"]["head_dim"]["choices"])
-
-
 def check_head_dim(family: str, name: str, head_dim: int) -> None:
-    """Raise ValueError when the kernel does not take ``head_dim``: its formula would still answer."""
-    choices = _head_dims(family, name)
-    if head_dim not in choices:
-        raise ValueError(f"{name} takes head_dim {choices}, not {head_dim}")
+    """Raise ValueError when the kernel does not take ``head_dim`` (its smallest call with
+    it, every other parameter at its default or least): its formula would still answer."""
+    manifest = load_manifest(KERNELS / family / name)
+    least = {n: int(p.min or 1) for n, p in manifest.params.items() if p.default is None}
+    try:
+        check_params(manifest, {**least, "head_dim": head_dim})
+    except PlanError as error:
+        raise ValueError(f"{name} does not take head_dim {head_dim}: {error.reason}") from error
 
 
 # --- mirrored header formulas ------------------------------------------------
