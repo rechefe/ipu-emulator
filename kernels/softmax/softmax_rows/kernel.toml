@@ -15,7 +15,6 @@ scale = { type = "float", default = 5.0 }                 # the generator's: x =
 seed  = { type = "int", default = 0 }                     # the generator's
 
 [derived]
-step       = "128 * ceil(rows / 128)"
 row_stride = "1"                                     # one XMEM row per row
 group_cap  = "128"                                   # rows per group, and maxvec's R1 index base
 qf         = "case_qf"                               # the case's QF half (0: FP32 ignores it)

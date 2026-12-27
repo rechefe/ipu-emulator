@@ -173,9 +173,10 @@ vh_load:
     LD.MULT.CYCLIC {{ vp }} {{ cr.v }} {{ ZERO }} ;
     BLT.S {{ sp }} {{ cr.stlast }} head ;;
 
-# -- pass 2: a zero row (st row stlast + 1) into R_CYCLIC slots 0 / 256.
+# -- pass 2: a zero row (st row stlast + 1) into R_CYCLIC slots 0 / 256: of
+# R0[0], an e; slot 0 holds the row past V^T's last, maybe NaN.
     INC {{ sp }} 1 ; SET {{ rcb }} CR0 ;
-    MULT.RC.VE {{ ZERO }} CR0 0 {{ ZERO }} {{ DS }} {{ QF }} ; ACC.ADD.FIRST ;
+    MULT.EE {{ ZERO }} CR0 0 {{ ZERO }} {{ DS }} {{ QF }} ; ACC.ADD.FIRST ;
     ACTIVATE.EXACT identity {{ DS }} {{ cr.st }} {{ sp }} ;;
     INC {{ rcb }} 128 ; SET {{ C127 }} {{ KS }} ;
     LD.MULT.CYCLIC {{ sp }} {{ cr.st }} {{ ZERO }} ;;
