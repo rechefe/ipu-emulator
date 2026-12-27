@@ -108,6 +108,18 @@ def test_the_older_kernel_accepts_its_query(registry, params, kernel):
     assert registry.kernel(kernel).label == f"//kernels/convolutions/{kernel}"
 
 
+@pytest.mark.parametrize("h_in", [1025, 2048])
+def test_a_tall_1x1_query_without_has_bias_is_conv1x1s_alone(registry, h_in):
+    # Taller than conv2d_tm takes: the older kernels are the cheapest, and only
+    # conv1x1 answers without has_bias, which is no schema parameter.
+    params = tiled(1, cin=4096, cout=4096, h_in=h_in, w_in=16)
+    verdict = registry.resolve("conv2d", **params)
+    assert verdict.kernel_name == "conv1x1", verdict.reason
+    assert "pointwise_conv_unified" in verdict.alternatives
+    for has_bias, name in ((False, "pointwise_conv_unified"), (True, "pointwise_conv_unified_bias")):
+        assert registry.resolve("conv2d", **params, has_bias=has_bias).kernel_name == name
+
+
 def test_one_input_channel_prefers_the_cin1_kernel_of_the_tiled_ones(registry):
     names = accepted(registry, "conv2d", tiled(3, cin=1))
     assert names.index("conv3x3_relu_cin1") < names.index("conv3x3_relu")
