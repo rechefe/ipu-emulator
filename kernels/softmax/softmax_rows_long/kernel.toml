@@ -19,7 +19,6 @@ seed  = { type = "int", default = 0 }                # the generator's
 cpr               = "ceil(n / 128)"                  # chunks per row
 full_chunks       = "(n - 1) // 128"                 # whole chunks before the tail; the last chunk of a row is always the tail"
 device_rows       = "rows * cpr"
-step              = "128 * ceil(device_rows / 128)"
 row_stride        = "1"                              # one XMEM row per chunk
 tail              = "ds(n - 128 * full_chunks)"      # the tail block's DS: 1..128 valid elements (128 when 128 divides n)
 group_cap         = "128"                            # maxvec's R1 index base
