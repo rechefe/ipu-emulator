@@ -1,0 +1,62 @@
+# concat_groups: two tables interleaved in blocks of whole rows, FP32: y =
+# groups x (rows_a rows of a, then rows_b rows of b). cat((a, b), channels) of
+# token-, time- or pixel-major maps whose first part fills its last row (a
+# multiple of 128 channels): a U-Net's skip concatenation. One group is concat.
+# One binary for every shape (concat_groups.asm); a row is never looked into.
+[kernel]
+op = "concat_groups"
+formats = ["fp32"]
+cycles = "cycles.py:cycles"
+
+[params]
+groups = { type = "int", min = 1, max = 32767 }   # tokens, time steps or pixels
+rows_a = { type = "int", min = 1, max = 32767 }   # rows a group of a
+rows_b = { type = "int", min = 1, max = 32767 }   # rows a group of b
+
+[derived]
+gm1   = "groups - 1"
+last  = "halves(rows_a - 1, rows_b - 1)"
+ds_qf = "halves(ds(128), case_qf)"
+
+[inputs.a]
+shape = ["groups * rows_a", 128]
+
+[inputs.b]
+shape = ["groups * rows_b", 128]
+
+[outputs.y]
+shape = ["groups * (rows_a + rows_b)", 128]
+
+[abi]
+a     = "CR2"
+b     = "CR3"
+y     = "CR4"
+gm1   = "CR5"
+last  = "CR6"
+ds_qf = "CR15"
+
+[tables]                                # each walked once, in order
+a = { overhead_rows = 1 }               # the last group prefetches a row past a
+b = {}
+y = {}
+
+[golden]
+reference = "reference.py:reference"
+tolerance = { fp32 = "EXACT" }
+
+[cases.default]                         # DP3's last skip concat: 8 steps of 1024 + 1024 channels
+groups = 8
+rows_a = 8
+rows_b = 8
+
+[cases.shapes]                          # a block of one row is peeled
+groups = [1, 3]
+rows_a = [1, 2, 5]
+rows_b = [1, 2, 4]
+
+[benchmark]
+per = "groups"
+points = [
+    { groups = 4, rows_a = 16, rows_b = 16 },   # DP3's up path: 2048 + 2048
+    { groups = 8, rows_a = 8, rows_b = 8 },     # 1024 + 1024
+]

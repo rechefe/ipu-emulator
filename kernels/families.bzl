@@ -122,6 +122,7 @@ KERNELS = {
     ],
     "reshape": [
         "concat",
+        "concat_groups",
         "depth_to_space",
         "fold_16x16x192",
         "fold_32x32x144",
@@ -129,6 +130,9 @@ KERNELS = {
         "identity",
         "packed_pack",
         "packed_unpack",
+        "permute_rows",
+        "regroup_rows",
+        "splice_lanes",
         "unfold_16x16x192",
         "unfold_32x32x144",
         "unfold_8x8x240",

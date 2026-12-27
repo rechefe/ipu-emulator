@@ -1,0 +1,96 @@
+# regroup_rows: several short vectors a row <-> one a row, FP32. Vector n (of
+# `width` lanes) is slot n % slots of the full row n // slots, at lane (n %
+# slots) * width: a token's heads side by side (gemm_tm's [tokens, heads *
+# head_dim]) <-> a head a row (a norm over each head: QK-norm), softmax_rows_
+# partial's packed rows <-> a row each. One program each way (join), for every
+# shape (regroup_rows.asm).
+[kernel]
+op = "regroup_rows"
+formats = ["fp32"]
+tables = "tables.py:tables"
+cycles = "cycles.py:cycles"
+
+[params]
+count = { type = "int", min = 1, max = 32767 }   # vectors
+width = { type = "int", min = 1, max = 64 }      # their lanes
+slots = { type = "int", min = 2, max = 128 }     # vectors a full row
+join  = { type = "bool", default = false }       # false: full rows -> one a row; true: back
+
+[derived]
+full  = "ceil(count / slots)"                                # full rows, the last maybe not
+last  = "count - slots * (ceil(count / slots) - 1)"          # the last one's vectors
+fits  = "1 / (1 + max(0, slots * width - 128))"              # refused: past the row
+split_step = "halves(width, ((slots - 2) * width + 65536) % 65536)"
+split_tail = "halves((full + 65534) % 65536, ((last - 2) * width + 65536) % 65536)"
+join_step  = "halves(width, slots)"
+join_tail  = "halves((full + 65534) % 65536, last)"
+ds_w  = "halves(ds(width), 384)"               # HIGH: R_CYCLIC's last row
+ds_qf = "halves(ds(128), case_qf)"
+
+[inputs.x_full]
+shape = ["full", "slots * width"]        # lanes past slots * width are not read
+when = "not join"
+
+[inputs.x_rows]
+shape = ["count", "width"]               # lanes past width are not read
+when = "join"
+
+[outputs.y_rows]
+shape = ["count", "width"]
+when = "not join"
+
+[outputs.y_full]
+shape = ["full", "slots * width"]        # 0 past the last vector
+when = "join"
+
+[scratch.window]                         # row 0: 0; row 1 + s: 1 in slot s's lanes, 0 elsewhere
+shape = ["slots + 1", 128]
+bytes = "gen.py:windows"
+when = "join"
+
+[abi]
+x_full = { register = "CR2", when = "not join" }
+x_rows = { register = "CR2", when = "join" }
+y_rows = { register = "CR3", when = "not join" }
+y_full = { register = "CR3", when = "join" }
+window = { register = "CR4", when = "join" }
+split_step = { register = "CR5", when = "not join" }
+join_step  = { register = "CR5", when = "join" }
+split_tail = { register = "CR6", when = "not join" }
+join_tail  = { register = "CR6", when = "join" }
+ds_w  = "CR7"
+ds_qf = "CR15"
+
+[golden]
+reference = "reference.py:reference"
+tolerance = { fp32 = "EXACT" }
+
+[cases.default]                          # 4 heads of 32 a token, 12 tokens
+count = 48
+width = 32
+slots = 4
+
+[cases.joined]
+count = 48
+width = 32
+slots = 4
+join = true
+
+[cases.shapes]                           # one full row, a last row of one, of all; odd widths
+count = [1, 3, 4, 7]
+width = [1, 20, 42]
+slots = 3
+join = [false, true]
+
+[cases.many]
+count = 200
+width = 1
+slots = 128
+join = [false, true]
+
+[benchmark]
+per = "count"
+points = [
+    { count = 1024, width = 64, slots = 2 },
+    { count = 1024, width = 64, slots = 2, join = true },
+]
