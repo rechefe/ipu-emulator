@@ -71,7 +71,7 @@ ds_qf          = "CR15"
 # The XMEM tables (ipu_harness.tables): how the program walks each region.
 [tables]
 x = { repetitions = "cout * plane_advance" }
-w = {}
+w = { jump_back = "channel_groups - 1" }   # its rows again for every output row
 b = {}
 y = {}
 
