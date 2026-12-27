@@ -42,8 +42,8 @@ when = "join"
 [outputs.y]
 shape = ["rows", "take + c_b"]           # 0 past the last feature
 
-[scratch.masks]                          # of the row a and b share: 1 in a's lanes, 1 in b's
-shape = [2, 128]
+[scratch.masks]                          # R_MASK's image: slot 1 a's lanes of the row a and b share, slot 2 b's
+shape = [1, 128]
 bytes = "gen.py:masks"
 when = "join"
 
@@ -74,6 +74,14 @@ rows = 3
 c_a = 256
 take = [1, 100, 128, 200, 256]
 c_b = [1, 28, 128, 300]
+join = true
+
+[cases.offset]                           # the first token's window of a reaches a slot not loaded yet
+rows = 3
+c_a = 105
+start = [30, 82]
+take = 23
+c_b = 427
 join = true
 
 [cases.slice]

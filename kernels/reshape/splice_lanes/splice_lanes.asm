@@ -7,8 +7,10 @@
       turn, one a word. A y row is the window of 128 lanes at its first feature,
       over two rows loaded one after the other: read (times 1.0) a word after
       the later of them is loaded, before a fourth row past the first replaces
-      it, and stored in the same word. The y row a and b share takes two words:
-      each part's window times its row of `masks` (R0 a's lanes, R1 b's), added.
+      it, and stored in the same word. The y row a and b share takes two words,
+      added: each part's window under R_MASK's slot of its lanes (1 a's, 2 b's).
+      The mask makes the other lanes 0 whatever they hold: a's window may reach a
+      slot the first token has not loaded, and NaN times 0 would be NaN.
     CYCLES: 5 + rows WORDS, WORDS = the token's: at most 3 past its loads or stores
       (pinned by test_splice_lanes.py).
     ABI: CR2 a  CR3 b  CR4 y  CR5 masks  CR6 = the row before a's first, the step
@@ -44,8 +46,8 @@
 
     SET {{Z}} CR0 ; SET {{slot[1]}} CR0 ; SET {{pa}} {{cr.pa}}.L ;;
     INC {{slot[1]}} 128 ; SUB {{q}} {{Z}} CR1 ; SUB {{pb}} {{Z}} CR1 ;;
-    ADD {{slot[2]}} {{slot[1]}} {{slot[1]}}{% if join %} ; SET {{wa}} CR1 ; LD.MULT R0 {{Z}} {{cr.masks}}{% endif %} ;;
-    ADD {{slot[3]}} {{slot[2]}} {{slot[1]}}{% if join %} ; LD.MULT R1 {{wa}} {{cr.masks}}{% endif %} ;;
+    ADD {{slot[2]}} {{slot[1]}} {{slot[1]}} ;;
+    ADD {{slot[3]}} {{slot[2]}} {{slot[1]}}{% if join %} ; LD.MASK {{Z}} {{cr.masks}}{% endif %} ;;
 token:
 {%- for t in range(at[-1] + 1) %}
 {%- set ops = [] %}
@@ -66,9 +68,9 @@ token:
 {%- set i = at.index(t) %}
 {%- set of_b, need, ends = windows[i] %}
 {%- set joins = shared and i == y_a %}
-{%- set mask = "R1" if joins else ("R0" if not ends else "") %}
+{%- set mask = 2 if joins else (0 if ends else 1) %}
 {%- set lanes = cr.ds_a ~ ".H" if i == windows | length - 1 else (cr.ds_a ~ ".L" if i == y_a - 1 else DS) %}
-{%- set _ = ops.append((("MULT.RC.VV " if mask else "MULT.RC.VE ") ~ (wb if of_b else wa) ~ " " ~ (mask or "CR1")) ~ " 0 " ~ Z ~ " " ~ lanes ~ " " ~ QF) %}
+{%- set _ = ops.append("MULT.RC.VE " ~ (wb if of_b else wa) ~ " CR1 " ~ mask ~ " " ~ Z ~ " " ~ lanes ~ " " ~ QF) %}
 {%- set _ = ops.append("ACC.ADD" if joins else "ACC.ADD.FIRST") %}
 {%- if ends %}{% set _ = ops.append("ACTIVATE.EXACT identity " ~ lanes ~ " " ~ cr.y ~ " " ~ q) %}{% endif %}
 {%- endif %}
