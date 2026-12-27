@@ -819,6 +819,7 @@ def _regions_written(
             {n: stored_rows(t, plan) for n, t in tensors.items()},
             pins={**pinned, **placed},
             reserved=reserved,
+            resident=tuple(pinned),
         )
     except (ValueError, PlanError):
         return []
