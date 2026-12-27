@@ -21,7 +21,6 @@ seed  = { type = "int", default = 0 }                # the generator's
 gw          = "16 + 16 * min(1, max(0, width - 16)) + 32 * min(1, max(0, width - 32)) + 64 * min(1, max(0, width - 64))"
 rpv         = "128 / gw"                             # rows per XMEM row: the fold's step count
 device_rows = "ceil(rows * gw / 128)"                # XMEM rows, the last filled up with padding slots
-step        = "128 * ceil(device_rows / 128)"
 row_stride  = "1"                                    # one XMEM row per vector
 dup_index   = "128"                                  # the fold's duplicate-load element index
 qf          = "case_qf"                              # the case's QF half (0: FP32 ignores it)
