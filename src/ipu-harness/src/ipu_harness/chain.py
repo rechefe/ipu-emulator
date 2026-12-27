@@ -280,8 +280,9 @@ class Chain:
     def keep_id(self, resident: Resident, table_id: int) -> Resident:
         """Give a held tensor the table ID ``table_id`` until it is released:
         every step that reads or writes it has it under that ID, and no other
-        table of any step takes the ID (a buffer that stays in its banks
-        across many kernels, such as a KV cache).
+        tensor's table takes the ID (a buffer that stays in its banks across
+        many kernels, such as a KV cache). A step that reads it as two inputs
+        has two tables on its rows: one has the kept ID, the other is retagged.
 
         Returns:
             ``resident``.
