@@ -8,7 +8,8 @@
 [kernel]
 op = "conv2d"
 formats = ["fp32"]
-cost = 1                                   # more than conv2d_tm's 0: where both accept, the pixel-major kernel wins
+cost = 2                                   # more than conv1x1's 1: its entries need has_bias, which is no schema parameter, so a query
+                                           # without it goes to conv1x1; and more than conv2d_tm's 0, which wins over both
 
 # Declared in the order the refusals check them: h_in, then the kernel size,
 # padding, stride, the channel multiples, w_in and act, so a refusal names the
