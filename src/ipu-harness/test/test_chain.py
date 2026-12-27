@@ -123,6 +123,26 @@ def test_a_scale_chained_into_a_scale(first, second):
     np.testing.assert_array_equal(two.result.outputs["y"], X * 2 * 4)
 
 
+def test_only_two_resident_inputs_of_a_step_may_share_rows(tmp_path):
+    """The host writes each array input: a second one on the rows of the first
+    would replace it, and the step compute with the wrong x."""
+    directory = _kernel(tmp_path, "pair")
+    toml = directory / "kernel.toml"
+    second_input = '[inputs.r]\nshape = ["rows", 128]\n\n[outputs.y]'
+    text = toml.read_text().replace("[outputs.y]", second_input)
+    toml.write_text(text.replace('s    = "CR5"', 's    = "CR5"\nr    = "CR6"'))
+    reference = directory / "reference.py"
+    reference.write_text(reference.read_text().replace("(x, *", "(x, r, *"))
+    pair, chain = load_manifest(directory), Chain(E4)
+    for r in (4, 5):
+        with pytest.raises(PlanError, match="r .* overlaps x"):
+            chain.run(pair, SCALE_2, {"x": X, "r": 5 - X}, at={"x": 4, "r": r})
+    y = chain.run(pair, SCALE_2, {"x": X, "r": 5 - X}).resident["y"]
+    with pytest.raises(PlanError, match="overlaps"):
+        chain.run(pair, SCALE_2, {"x": y, "r": X}, at={"r": y.base_row})
+    assert chain.run(pair, SCALE_2, {"x": y, "r": y}, check=True).result.passed
+
+
 def test_a_mismatched_layout_fails_before_running(first, second):
     chain = Chain(E4)
     resident = chain.run(first, SCALE_2, {"x": X}).resident["y"]

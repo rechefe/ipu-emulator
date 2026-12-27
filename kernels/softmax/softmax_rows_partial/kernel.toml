@@ -21,7 +21,6 @@ seed  = { type = "int", default = 0 }                # the generator's
 ps           = "16 + 16 * min(1, max(0, n - 16)) + 32 * min(1, max(0, n - 32)) + 64 * min(1, max(0, n - 64))"
 parts        = "128 / ps"                            # P: rows per XMEM row
 device_rows  = "ceil(rows * ps / 128)"               # XMEM rows, the last filled up with padding slots
-step         = "128 * ceil(device_rows / 128)"
 row_stride   = "1"                                   # one XMEM row per chunk
 maxvec_base  = "halves(128, ds(128))"                # LOW: maxvec's R1 index base (an LR reads CR8.L); HIGH: the full-row DS
 ring         = "512"                                 # r_cyclic's ring, in elements

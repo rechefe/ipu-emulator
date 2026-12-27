@@ -19,7 +19,6 @@ seed  = { type = "int", default = 0 }                # the generator's
 [derived]
 cpr               = "ceil(width / 128)"              # chunk columns
 device_rows       = "rows * cpr"
-step              = "128 * ceil(device_rows / 128)"
 row_stride        = "1"                              # one XMEM row per chunk
 row_stride_chunks = "cpr"                            # XMEM rows per matrix row (a second name: one register each)
 qf                = "case_qf"                        # the case's QF half (0: FP32 ignores it)
