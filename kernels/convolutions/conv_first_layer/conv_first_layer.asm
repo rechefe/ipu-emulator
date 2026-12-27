@@ -11,22 +11,22 @@
 
     Design notes
 
-    - MEMORY (rows of 128 elements; regions pinned by kernel.toml at the old
-      harness's addresses, byte address / 512):
-        x       row 0:    row-interleaved by channel: (row r, channel ch) at
+    - MEMORY (rows of 128 elements; each region anywhere, reached through
+      its CR):
+        x                 row-interleaved by channel: (row r, channel ch) at
                           element (r*3 + ch)*256 (pack row_interleaved), so one
                           channel-row is two rows and one spatial row of all
                           three channels is row_group = 6 rows.
-        filters row 2048: one row per filter: element 0 = bias, elements
+        filters           one row per filter: element 0 = bias, elements
                           1 + ch*9 + (kr+1)*3 + (kc+1) = the 27 taps, the rest
                           zero. R0 holds one filter block.
-        mask    row 2080: the 128-byte R_MASK blob (8 slots x 16 bytes, bit 1
+        mask              the 128-byte R_MASK blob (8 slots x 16 bytes, bit 1
                           keeps a lane): slot 0 all keep, slot 1 zeros lane 0,
                           slot 2 zeros lane 127. Only slot 0 is selected: the
                           edges are zeroed by mask_shift (below), so slots 1
                           and 2 are dead data.
-        temp    rows 2082-2083: temp0 (slot-0 half) and temp1 (slot-1 half).
-        y       row 2560: row-interleaved: (row r, filter f) at element
+        temp              temp0 (slot-0 half) and temp1 (slot-1 half).
+        y                 row-interleaved: (row r, filter f) at element
                           (r*16 + f)*128 (pack row_interleaved).
 
     - The 256-wide input strip trick (no seam): each channel-row is two

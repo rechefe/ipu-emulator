@@ -123,6 +123,26 @@ def test_a_scale_chained_into_a_scale(first, second):
     np.testing.assert_array_equal(two.result.outputs["y"], X * 2 * 4)
 
 
+def test_only_two_resident_inputs_of_a_step_may_share_rows(tmp_path):
+    """The host writes each array input: a second one on the rows of the first
+    would replace it, and the step compute with the wrong x."""
+    directory = _kernel(tmp_path, "pair")
+    toml = directory / "kernel.toml"
+    second_input = '[inputs.r]\nshape = ["rows", 128]\n\n[outputs.y]'
+    text = toml.read_text().replace("[outputs.y]", second_input)
+    toml.write_text(text.replace('s    = "CR5"', 's    = "CR5"\nr    = "CR6"'))
+    reference = directory / "reference.py"
+    reference.write_text(reference.read_text().replace("(x, *", "(x, r, *"))
+    pair, chain = load_manifest(directory), Chain(E4)
+    for r in (4, 5):
+        with pytest.raises(PlanError, match="r .* overlaps x"):
+            chain.run(pair, SCALE_2, {"x": X, "r": 5 - X}, at={"x": 4, "r": r})
+    y = chain.run(pair, SCALE_2, {"x": X, "r": 5 - X}).resident["y"]
+    with pytest.raises(PlanError, match="overlaps"):
+        chain.run(pair, SCALE_2, {"x": y, "r": X}, at={"r": y.base_row})
+    assert chain.run(pair, SCALE_2, {"x": y, "r": y}, check=True).result.passed
+
+
 def test_a_mismatched_layout_fails_before_running(first, second):
     chain = Chain(E4)
     resident = chain.run(first, SCALE_2, {"x": X}).resident["y"]
@@ -472,6 +492,31 @@ def test_a_target_keeps_its_tensor_live_only_if_the_rest_is_unwritten(first, fre
     with pytest.raises(ConfigurationError, match="no longer in XMEM"):
         chain.run(second, FOUR_ROWS, {"x": whole})  # x went over its rows 64..65
     out = chain.run(second, {"rows": 2, "s": 1.0}, {"x": step.resident["y"]}).result.outputs["y"]
+    np.testing.assert_array_equal(out, X * 4)
+
+
+def test_reserve_at_a_row_places_it_there_but_not_on_a_held_tensor(first):
+    chain = Chain(E4)
+    assert chain.reserve(3, at=10).base_row == 10
+    chain.hold(chain.run(first, SCALE_2, {"x": X}).resident["y"])  # rows 64..65
+    with pytest.raises(ConfigurationError, match="reach the held tensor"):
+        chain.reserve(2, at=63)
+    with pytest.raises(ConfigurationError, match="not a row"):
+        chain.reserve(2, at=-1)
+
+
+def test_one_resident_may_be_two_inputs_of_a_step(tmp_path, first):
+    """x and r on the same rows: two reads of one tensor, no host copy."""
+    directory = _kernel(tmp_path, "twice")
+    toml = (directory / "kernel.toml").read_text()
+    toml = toml.replace("[outputs.y]", '[inputs.r]\nshape = ["rows", 128]\n\n[outputs.y]')
+    (directory / "kernel.toml").write_text(
+        toml.replace('s    = "CR5"', 's    = "CR5"\nr    = "CR6"')
+    )
+    twice = load_manifest(directory)
+    chain = Chain(E4)
+    y = chain.run(first, SCALE_2, {"x": X}).resident["y"]
+    out = chain.run(twice, SCALE_2, {"x": y, "r": y}).result.outputs["y"]
     np.testing.assert_array_equal(out, X * 4)
 
 

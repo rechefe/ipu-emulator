@@ -20,7 +20,7 @@ region (``ST.AAQ``'s spill and ``ST.ACC``'s accumulator stride left with them).
 from __future__ import annotations
 
 import math
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
 
@@ -158,6 +158,7 @@ def _pinned(
     capacity: int,
     extra: Mapping[str, int],
     overhead: Mapping[str, int],
+    resident: Collection[str],
 ) -> list[Region]:
     pins: list[Region] = []
     for tensor in plan.manifest.tensors.values():
@@ -169,6 +170,8 @@ def _pinned(
         )
         _check_fits(plan, tensor, region, capacity)
         for other in pins:
+            if region.name in resident and other.name in resident:
+                continue  # two reads of rows nothing writes (x and a residual of x)
             if region.base_row < other.end_row and other.base_row < region.end_row:
                 raise PlanError(
                     plan.manifest,
@@ -206,7 +209,7 @@ def _row_counts(plan: CasePlan, row_counts: Mapping[str, int] | None) -> dict[st
     }
 
 
-def place(
+def place(  # noqa: PLR0913 -- each an independent fact about the rows
     plan: CasePlan,
     row_counts: Mapping[str, int] | None = None,
     *,
@@ -214,6 +217,7 @@ def place(
     reserved: Mapping[str, tuple[int, int]] | None = None,
     avoid: Iterable[tuple[int, int]] = (),
     overhead: Mapping[str, int] | None = None,
+    resident: Collection[str] = (),
 ) -> Placement:
     """Place every tensor of ``plan``. Takes the plan as checked; checks no parameter.
 
@@ -233,6 +237,9 @@ def place(
             first fit places no region on them, and a pin's may not overlap
             another pin's rows (a pin may sit on another's overhead rows: the
             prefetch then reads its first row). A tensor left out reserves none.
+        resident: The pinned inputs already in XMEM, by name: the run writes
+            nothing for them, so two of them may share rows. An input the host
+            writes may share none, as the second write would replace the first.
 
     Returns:
         The placement, deterministic for the plan.
@@ -250,7 +257,7 @@ def place(
     if unknown:
         raise ValueError(f"pins for {sorted(unknown)}, which are no tensors")
     reserve = dict(overhead or {})
-    taken = _pinned(plan, rows, capacity, extra, reserve)
+    taken = _pinned(plan, rows, capacity, extra, reserve, resident)
     blocked = [Region(name, "scratch", base, n) for name, (base, n) in (reserved or {}).items()]
     fenced = blocked + [Region("(avoided)", "scratch", base, n) for base, n in avoid]
     for region in taken:

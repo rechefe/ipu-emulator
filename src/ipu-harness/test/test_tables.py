@@ -337,6 +337,7 @@ def test_a_pin_on_the_overhead_rows_is_allowed_and_warned(tmp_path):
     assert result.passed
     assert _messages(result) == []
     assert _messages(result, "warning") == ["warning: x: its overhead rows are the first rows of y"]
+    assert [(f.table, f.other) for f in result.tables.findings] == [("x", "y")]
     assert result.placement is not None and result.placement.region("y").base_row == 4
 
 

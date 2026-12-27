@@ -23,8 +23,7 @@ last_element  = "in_features - 1"    # the element loop's exit (BNE)
 cyclic_index  = "0"                  # LR15: R_CYCLIC index and mask shift
 qf            = "case_qf"            # the case's QF half: the MULT's and the store's
 
-# The regions sit where the old harness put them, at fixed byte
-# addresses: x at 0x0, w at 0x20000, y at 0x40000 (a row is 128 bytes in NX8).
+# The regions are placed by first fit, each reached through its CR.
 [inputs.x]
 shape = ["samples", "in_features"]
 range = { nx8 = [-4, 4] }                         # gen.py:extremes: every element at an end
@@ -32,12 +31,10 @@ range = { nx8 = [-4, 4] }                         # gen.py:extremes: every eleme
 [inputs.w]
 shape = ["out_features", "in_features"]          # logical: output-major, not transposed
 pack = "transposed"                               # one row per input feature (../pack.py)
-row = "131072 / row_bytes"                        # byte 0x20000
 range = { nx8 = [-4, 4] }
 
 [outputs.y]
 shape = ["samples", "out_features"]
-row = "262144 / row_bytes"                        # byte 0x40000
 
 [abi]
 x             = "CR0"                # table 0 (pinned): the hardwired 0; the tensor is placed anywhere
