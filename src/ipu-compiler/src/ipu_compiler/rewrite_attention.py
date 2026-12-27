@@ -263,11 +263,13 @@ def _unrepeated(
 ) -> tuple[str, str]:
     """K and V before the model repeated their heads for Q's (views of them,
     added to ``nodes``, where their axes are not Q's); both as given unless
-    each has a head for as many of Q's."""
+    each has a head for as many of Q's, the same number in every batch."""
     found = [s for t in (k, v) if (s := _heads_source(graph, t)) is not None]
     lead = values[q].shape[:-3]
     if len(found) < 2 or len({math.prod(values[s].shape[:-2]) for s in found}) != 1:
         return k, v
+    if math.prod(values[found[0]].shape[:-2]) % math.prod(lead):
+        return k, v  # heads that several batches share
     out = []
     for name, source in zip((k, v), found, strict=True):
         *held, n, d = values[source].shape

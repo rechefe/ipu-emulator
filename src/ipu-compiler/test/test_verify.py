@@ -12,10 +12,20 @@ import torch
 from torch import nn
 
 from ipu_compiler.capture import Graph, capture
+from ipu_compiler.layout import assign
 from ipu_compiler.planner import Edge, plan
-from ipu_compiler.selection import Claim, Selection
+from ipu_compiler.relayout import Relayouts
+from ipu_compiler.selection import Claim, Selection, select
 from ipu_compiler.units import Elided, Placed, Plan, Step
-from ipu_compiler.verify import VerifyError, check_graph, check_layout, check_plan, check_selection
+from ipu_compiler.verify import (
+    VerifyError,
+    check_graph,
+    check_layout,
+    check_plan,
+    check_relayouts,
+    check_selection,
+)
+from ipu_harness.registry import default_registry
 
 warnings.filterwarnings("ignore")
 
@@ -68,6 +78,18 @@ def test_overlapping_claims():
         sel.claims[last] = Claim(tuple(nodes), last, (object(),))  # type: ignore[arg-type]
     with pytest.raises(VerifyError, match="after select: .* is in two claims"):
         check_selection(graph, sel)
+
+
+def test_a_claim_that_reads_a_value_the_graph_lost():
+    registry = default_registry()
+    graph = capture(Two().eval(), (torch.randn(2, 128),))
+    selection = select(graph, registry, "fp32")
+    chosen = assign(graph, selection, Relayouts(registry, "fp32", None))
+    check_relayouts(graph, chosen, chosen)
+    (lost,) = graph.inputs
+    values = {name: value for name, value in graph.values.items() if name != lost}
+    with pytest.raises(VerifyError, match=f"reads {lost}, which is no value of the graph"):
+        check_relayouts(replace(graph, values=values), chosen, chosen)
 
 
 def test_covered_must_agree_with_the_claims(covered):

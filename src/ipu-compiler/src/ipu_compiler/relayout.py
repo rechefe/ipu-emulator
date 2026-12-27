@@ -523,10 +523,11 @@ def insert(
             inputs.append(replace(b, value=made[key]))
         if inputs != list(variant.match.inputs):
             runs[last] = replace(variant, match=replace(variant.match, inputs=tuple(inputs)))
+            kept = {b.value for b in inputs}  # a value another input still reads as it was
             instead = {
                 a.value: b.value
                 for a, b in zip(variant.match.inputs, inputs, strict=True)
-                if a.value is not None and b.value not in (None, a.value)
+                if a.value is not None and b.value is not None and a.value not in kept
             }
             copied |= {n: instead for n in variant.match.nodes}
     before: dict[str, list[Node]] = defaultdict(list)

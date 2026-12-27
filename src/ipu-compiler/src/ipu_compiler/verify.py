@@ -15,8 +15,8 @@ select         claims name existing nodes, are disjoint, and agree
                with ``covered``; no refused anchor is covered; a claim's
                variants read and write the same values
 assign         each claim runs exactly one of its own variants
-relayout       a claim runs its assigned variant, each input the value it
-               was or a conversion of that value; each conversion reads
+relayout       a claim runs its assigned variant, each input a value of
+               the graph: the one it was or a conversion of that value; each conversion reads
                the value its node does and writes the node's result
 lowering       a step's edges are its match's bindings, each of the
                kind its value's place and rows call for; units are in
@@ -204,14 +204,23 @@ def check_relayouts(
         same = (run.case, run.match.nodes, run.match.outputs)
         if same != (was.case, was.match.nodes, was.match.outputs):
             raise VerifyError(stage, f"claim {last} runs another variant than assigned")
-        _check_reader(last, run, was, converted, stage)
+        _check_reader(graph, last, run, was, converted, stage)
 
 
-def _check_reader(
-    last: str, run: Variant, was: Variant, converted: dict[str | None, str], stage: str
+def _check_reader(  # noqa: PLR0913 -- a claim before and after, and what it is held to
+    graph: Graph,
+    last: str,
+    run: Variant,
+    was: Variant,
+    converted: dict[str | None, str],
+    stage: str,
 ) -> None:
-    """Each input of ``run`` is ``was``'s, or a conversion of its value."""
+    """Each input of ``run`` is a value of ``graph``: ``was``'s, or a conversion of it."""
     for b, a in zip(run.match.inputs, was.match.inputs, strict=True):
+        if b.value is not None and b.value not in graph.values:
+            raise VerifyError(
+                stage, f"claim {last}: {b.tensor} reads {b.value}, which is no value of the graph"
+            )
         source = b.value
         while source in converted:  # one conversion may read another's result
             source = converted[source]
