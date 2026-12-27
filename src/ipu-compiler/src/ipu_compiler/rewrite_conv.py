@@ -186,7 +186,9 @@ def pad_with_zeros(graph: Graph) -> Graph:
         sides = [(pad[i], pad[i + 1]) for i in range(0, len(pad), 2)]
         reader = sole(graph, node.out, CONV)
         spatial = len(values[x].shape) - 2
-        if reader is not None and reader.args[0] == node.out:
+        # a transposed convolution's padding crops its result
+        pads = reader is not None and not reader.arguments()["transposed"]
+        if reader is not None and pads and reader.args[0] == node.out:
             amounts = [before for before, _ in sides[::-1]]
             if len(sides) <= spatial and all(p == q for p, q in sides):
                 padded[node.out] = (x, [0] * (spatial - len(sides)) + amounts)

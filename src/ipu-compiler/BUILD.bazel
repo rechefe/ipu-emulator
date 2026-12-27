@@ -132,6 +132,21 @@ py_pytest_test(
     ],
 )
 
+# The legalised graph against torch, on the host: many batch sizes and shapes.
+py_pytest_test(
+    name = "test_legalize",
+    size = "medium",
+    srcs = ["test/test_legalize.py"],
+    data = ["pytest.ini"],
+    deps = [
+        ":ipu_compiler_lib",
+        "//src/ipu-harness:ipu_harness_lib",
+        requirement("numpy"),
+        requirement("pytest"),
+        requirement("torch"),
+    ],
+)
+
 # Every routed kernel is reached by selection over the zoo and the test blocks,
 # or listed in expected_kernels.py with why.
 py_pytest_test(

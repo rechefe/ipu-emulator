@@ -45,10 +45,18 @@ def _splits(graph: Graph, node: Node) -> bool:
         return False
     shape, out = graph.values[node.args[0]].shape, graph.values[node.out].shape
     others = node.reads[1:]
-    if node.op == "aten.mean.dim" and (_squares(graph, node) or sum(n > 1 for n in out[1:]) != 1):
-        return False  # an RMSNorm's mean, or not one row an image
+    if node.op == "aten.mean.dim" and (
+        _over_images(node, len(shape)) or _squares(graph, node) or sum(n > 1 for n in out[1:]) != 1
+    ):
+        return False  # over the images, an RMSNorm's mean, or not one row an image
     constant = all(graph.values[v].kind in ("param", "const") for v in others)
     return len(shape) > 2 and 1 < shape[0] <= LARGEST and out[:1] == shape[:1] and constant
+
+
+def _over_images(mean: Node, rank: int) -> bool:
+    """Whether ``mean`` reduces axis 0 (no axes named: every one)."""
+    axes = mean.arguments()["dim"]
+    return not axes or 0 in {axis % rank for axis in axes}
 
 
 def _squares(graph: Graph, mean: Node) -> bool:
@@ -92,16 +100,23 @@ class _Splitting:
         return False not in images
 
     def _images(self, value: str, shape: Sequence[int]) -> bool:
-        """Whether ``value`` has an axis 0 of ``shape``'s images, or one image for all."""
+        """Whether ``value`` has an axis 0 of ``shape``'s images, or one image for
+        all: of lower rank only if it is not split itself, as its images then
+        lie along a later axis of ``shape``."""
         own = self.graph.values[value].shape
-        return len(own) < len(shape) or own[0] in (1, shape[0])
+        if len(own) < len(shape):
+            return value not in self.parts
+        return own[0] in (1, shape[0])
 
     def _split(self, node: Node) -> None:
         shape = self.values[node.out].shape
         made = []
         for i in range(shape[0]):
             out = f"{node.out}.image{i}"
-            args = tuple(self._part(a, i, shape) for a in node.args)
+            args = tuple(  # an image op's weights may be as many as the images
+                a if k and node.op in _IMAGE_OPS else self._part(a, i, shape)
+                for k, a in enumerate(node.args)
+            )
             self.values[out] = replace(self.values[node.out], name=out, shape=(1, *shape[1:]))
             self.nodes.append(replace(node, name=out, out=out, args=args))
             made.append(out)
