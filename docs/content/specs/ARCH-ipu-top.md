@@ -90,8 +90,8 @@ block-beta
 | `CR0`-`CR15` | 2 banks of 16 registers of 32 bits | Control | Read. Write while the context is unlocked. |
 | `LR0`-`LR15` | 16 registers of 32 bits | Control | Read |
 | `LRD0`, `LRD2`, ..., `LRD14` | 8 pairs of `LR`s, 64 bits each. No added storage (section 4.2). | Control | Through `LR0`-`LR15` |
-| `R0`, `R1` | 128 elements of 8 bits, each with a metadata word | Mult and Load | None |
-| `R_CYCLIC` | 512 elements of 8 bits, with a metadata word per 128-element slot | Mult and Load | None |
+| `R0`, `R1` | 128 elements of 8 bits, each with a metadata word and a 16-bit `qf` | Mult and Load | None |
+| `R_CYCLIC` | 512 elements of 8 bits, with a metadata word and a 16-bit `qf` per 128-element slot | Mult and Load | None |
 | `R_MASK` | 8 slots of 128 bits | Mult and Load | None |
 | `R_ACC` | 128 elements of 32 bits | Accumulator | None |
 | LUT | 256 entries of 17 bits and a 46-bit metadata block | Activation and Quantization | None |
@@ -172,7 +172,7 @@ A cycle here is the execution of one word.
 |--------|----------|------------|
 | `COND`, `LR` | `LR`, `CR` | Start of the cycle. |
 | `LOAD`, `MULT`, `ACC`, `AAQ` | `LR` operands | End of the cycle. |
-| `MULT` | `R0`, `R1`, `R_CYCLIC`, `R_MASK` and their metadata | Start of the cycle. |
+| `MULT` | `R0`, `R1`, `R_CYCLIC`, `R_MASK` and their metadata and `qf` | Start of the cycle. |
 | `ACC` | `MULT_RES` | End of the cycle. |
 | `AAQ` | `R_ACC` | End of the cycle. |
 
