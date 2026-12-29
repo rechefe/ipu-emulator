@@ -13,7 +13,7 @@
   <text x="142" y="98" fill="#fff">Decode op and operands</text>
   <text x="142" y="128" fill="#fff">Operand checks:</text>
   <text x="152" y="146" fill="#fff">fix illegal values → cause</text>
-  <text x="142" y="176" fill="#fff">AGG: mask to valid_elements</text>
+  <text x="142" y="176" fill="#fff">Pad to FP32, flush to zero</text>
   <text x="142" y="206" fill="#fff">AGG tree, levels 1-5 (128 → 4)</text>
   <text x="142" y="236" fill="#fff">mult_res passes on to stage 2</text>
 

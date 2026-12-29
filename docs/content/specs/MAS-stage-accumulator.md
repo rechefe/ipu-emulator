@@ -3,7 +3,7 @@
 ## 1. Purpose
 
 The Accumulator (ACC) stage owns `R_ACC`, a register of 128 FP32 elements, and
-combines each cycle's multiply result (`mult_res`, from the MULT stage) into
+combines each cycle's multiply result (`mult_res`, 24-bit elements from the MULT stage, padded to FP32) into
 it. It is the third stage of the pipeline: CTRL → MULT → **ACC** → AaQ
 ([IPU ARCH 6.1](ARCH-ipu-top.md#61-stages)). This MAS implements the
 [Accumulator Stage ARCH](ARCH-stage-acc.md).
@@ -14,7 +14,7 @@ Depending on `op`, ACC:
   maximum, element by element (`ACC.SET`, `ACC.ADD`, `ACC.SUB`, `ACC.MAX`).
 - **Strides:** writes a predetermined pattern of `mult_res` (every second
   column and/or row) into a range of `R_ACC` (`ACC.STRIDE`).
-- **Aggregates:** reduces the first `valid_elements` elements of `mult_res` to
+- **Aggregates:** reduces all 128 elements of `mult_res` to
   one value, sum or maximum, in one `R_ACC` element (`AGG.SUM`, `AGG.MAX` and
   their `.FIRST` variants).
 - **Reshapes:** copies up to 8 elements of `mult_res` to arbitrary `R_ACC`
@@ -72,7 +72,7 @@ The widths of each signal are in sections 3.1 and 3.2.
 | `rst_n` | `input logic` | Asynchronous reset, active low. Asserts asynchronously; the top level deasserts it synchronously to `clk`. See section 4.4. |
 | `op` | `input logic [3:0]` | Selects the ACC operation (section 3.1.1). |
 | `operands` | `input logic [115:0]` | The operands of the instruction, resolved by CTRL. A union: the layout depends on `op` (section 3.1.2). |
-| `mult_res` | `input logic [127:0][31:0]` | The multiply result from the MULT stage: 128 FP32 elements. |
+| `mult_res` | `input logic [127:0][23:0]` | The multiply result from the MULT stage: 128 elements of 24 bits, FP32 with a 15-bit mantissa (section 3.1.3). |
 | `aaq_bus` | `input logic [AAQ_BUS_W-1:0]` | The AAQ slot and its operands. ACC passes it to the AaQ stage unchanged. **TBD:** `AAQ_BUS_W`. |
 
 ACC does not read the `CR` and `LR` files. CTRL resolves every operand and
@@ -119,24 +119,25 @@ Bits that an opcode does not use are don't-care.
 | `op` | Fields | Used bits |
 |------|--------|-----------|
 | `NOP`, `ACC.SET`, `ACC.ADD`, `ACC.SUB`, `ACC.MAX`, `BYPASS` | None | 0 |
-| `ACC.STRIDE` | `ds` `[15:0]`, `horizontal_stride` `[17:16]`, `vertical_stride` `[19:18]`, `offset` `[22:20]` | 23 |
-| `AGG.SUM`, `AGG.SUM.FIRST`, `AGG.MAX`, `AGG.MAX.FIRST` | `ds` `[15:0]`, `dest_slot` `[22:16]` | 23 |
+| `ACC.STRIDE` | `num_partitions` `[1:0]`, `horizontal_stride` `[3:2]`, `vertical_stride` `[5:4]`, `offset` `[8:6]` | 9 |
+| `AGG.SUM`, `AGG.SUM.FIRST`, `AGG.MAX`, `AGG.MAX.FIRST` | `dest_slot` `[6:0]` | 7 |
 | `ACC.RESHAPE` | `source` `[55:0]`, `dest` `[111:56]`, `number_idx` `[115:112]` | 116 |
 
 `ACC.RESHAPE` is the widest opcode, so it sets the width of `operands`.
 
 ##### `ds`
 
-`ACC.STRIDE` and `AGG.*` get the whole 16-bit `ds` half of a `CR`
-([IPU ARCH 8.2](ARCH-ipu-top.md#82-data-structure-ds)), always at `[15:0]`.
-ACC takes from it the fields that the opcode needs:
+Only `ACC.STRIDE` uses the `ds` operand
+([IPU ARCH 8.2](ARCH-ipu-top.md#82-data-structure-ds)), and only its
+`num_partitions` field, `ds[9:8]`. CTRL sends those 2 bits, not the whole
+16-bit half of the `CR`:
 
-| Bits | Field | Used by |
-|------|-------|---------|
-| `[15:12]` | `valid_partitions` | - |
-| `[11:10]` | `mask_type` | - |
-| `[9:8]` | `num_partitions` | `ACC.STRIDE`: code `0`-`3` = `1`, `2`, `4`, `8` rows. Every code is legal. Rows = `1 << code`, elements per row = `128 >> code`: shifts, no divider. |
-| `[7:0]` | `valid_elements` | `AGG.*`: `0`-`128`. ACC uses `min(valid_elements, 128)`. |
+| `ds` bits | Field | In ACC |
+|-----------|-------|--------|
+| `[15:12]` | `valid_partitions` | Not sent. |
+| `[11:10]` | `mask_type` | Not sent. |
+| `[9:8]` | `num_partitions` | `ACC.STRIDE`, `operands[1:0]`: code `0`-`3` = `1`, `2`, `4`, `8` rows. Every code is legal. Rows = `1 << code`, elements per row = `128 >> code`: shifts, no divider. |
+| `[7:0]` | `valid_elements` | Not sent. `AGG.*` always reduces all 128 elements (section 4.1). |
 
 ##### No operands
 
@@ -147,10 +148,10 @@ ACC takes from it the fields that the opcode needs:
 
 | Bits | Field | Source | Values |
 |------|-------|--------|--------|
-| `[15:0]` | `ds` | `CRn.L` or `CRn.H` | `num_partitions` (`ds[9:8]`): rows = `1 << ds[9:8]`, elements per row = `128 >> ds[9:8]`. |
-| `[17:16]` | `horizontal_stride` | Immediate | `0` = `OFF`, `1` = `ON`, `2` = `ON_INV`. `3` is reserved: ACC treats it as `2` (`ON_INV`) and sets `H_STRIDE_RESERVED`. |
-| `[19:18]` | `vertical_stride` | Immediate | `0` = `OFF`, `1` = `ON`, `2` = `ON_INV`. `3` is reserved: ACC treats it as `2` (`ON_INV`) and sets `V_STRIDE_RESERVED`. |
-| `[22:20]` | `offset` | Immediate | `0`-`7`: the first written `R_ACC` element is `offset x 16` (`0`, `16`, ..., `112`). |
+| `[1:0]` | `num_partitions` | `ds[9:8]` of `CRn.L` or `CRn.H` | Rows = `1 << num_partitions`, elements per row = `128 >> num_partitions`. |
+| `[3:2]` | `horizontal_stride` | Immediate | `0` = `OFF`, `1` = `ON`, `2` = `ON_INV`. `3` is reserved: ACC treats it as `2` (`ON_INV`) and sets `H_STRIDE_RESERVED`. |
+| `[5:4]` | `vertical_stride` | Immediate | `0` = `OFF`, `1` = `ON`, `2` = `ON_INV`. `3` is reserved: ACC treats it as `2` (`ON_INV`) and sets `V_STRIDE_RESERVED`. |
+| `[8:6]` | `offset` | Immediate | `0`-`7`: the first written `R_ACC` element is `offset x 16` (`0`, `16`, ..., `112`). |
 
 **Row padding.** A row is at least 16 elements. With `num_partitions = 8`
 (rows of 16) and `horizontal_stride` = `ON` or `ON_INV`, each kept row has
@@ -190,8 +191,9 @@ and sets `STRIDE_OVERFLOW` (section 3.3). For example, `offset = 7` with
 
 | Bits | Field | Source | Values |
 |------|-------|--------|--------|
-| `[15:0]` | `ds` | `CRn.L` or `CRn.H` | `valid_elements` (`ds[7:0]`) |
-| `[22:16]` | `dest_slot` | `LR`, value at the end of the cycle | `0`-`127`: the written `R_ACC` element. CTRL sends the 7 LSBs of the `LR` value. A value above 127 is CTRL's case\*. |
+| `[6:0]` | `dest_slot` | `LR`, value at the end of the cycle | `0`-`127`: the written `R_ACC` element. CTRL sends the 7 LSBs of the `LR` value. A value above 127 is CTRL's case\*. |
+
+`AGG.*` takes no `ds`: it always reduces all 128 elements of `mult_res`.
 
 ##### `ACC.RESHAPE`
 
@@ -209,6 +211,34 @@ The `LRD` holds 8 indices of 1 byte, with index `k` in byte `k`
 ([IPU ARCH 4.2](ARCH-ipu-top.md#42-lrd)). CTRL sends the 7 LSBs of each byte.
 A participating index of 128 or more, or a `number_idx` above 8, is F-5, which
 CTRL detects\*.
+
+#### 3.1.3 `mult_res` Element Format
+
+Each `mult_res` element is 24 bits: FP32 with a 15-bit mantissa instead of 23.
+
+| Bits | Field |
+|------|-------|
+| `[23]` | Sign |
+| `[22:15]` | Exponent, 8 bits, the same bias as FP32 (127) |
+| `[14:0]` | Mantissa, 15 bits |
+
+**Padding to FP32.** ACC appends 8 zero bits below the mantissa. This is
+wiring, no logic:
+
+```text
+fp32[i] = {mult_res[i], 8'b0}       // {sign, exp[7:0], mantissa[14:0], 8'b0}
+```
+
+Every value is unchanged: the 8 new mantissa bits are `0`. `inf` and `NaN`
+stay `inf` and `NaN` (exponent `0xFF`; a non-zero 15-bit mantissa stays
+non-zero). From here on, ACC works in FP32: `R_ACC`, `data_out` and every
+adder and comparator.
+
+**No subnormals (flush to zero).** ACC has no subnormal values. An input
+element with exponent `0` is `0`, whatever its mantissa: ACC clears the
+mantissa and keeps the sign. So the only value with exponent `0` inside ACC
+is `±0`. The adders flush their results the same way (section 4.1), so
+`R_ACC` never holds a subnormal.
 
 ### 3.2 Outputs
 
@@ -246,7 +276,7 @@ mantissa is `0`. ACC compares the inputs with the result:
 | Operation | Checked values | `ACC_OVERFLOW` when |
 |-----------|----------------|---------------------|
 | `ACC.ADD`, `ACC.SUB` | Each of the 128 elements: `R_ACC[i]`, `mult_res[i]` and the result | For some `i`, the result is `±inf` and neither input is `±inf`. |
-| `AGG.SUM`, `AGG.SUM.FIRST` | The final result of the tree only, against the 128 masked tree inputs (and `R_ACC[dest_slot]` for `AGG.SUM`) | The result is `±inf` and no input is `±inf`. |
+| `AGG.SUM`, `AGG.SUM.FIRST` | The final result of the tree only, against the 128 tree inputs (and `R_ACC[dest_slot]` for `AGG.SUM`) | The result is `±inf` and no input is `±inf`. |
 
 ACC ORs the 128 element checks of `ACC.ADD` and `ACC.SUB` into the one bit.
 An overflow inside the AGG tree is not checked: only the final result is.
@@ -294,7 +324,7 @@ The pipeline is drawn in section 2.
 
 | Stage | Cycle | Work |
 |-------|-------|------|
-| 1 | `T` → `T+1` | Decode of `op` and `operands`. The operand checks (section 3.3): each replaces an out-of-range value with a legal one and raises its `cause` bit. AGG: masking to the first `valid_elements` elements, and levels 1-5 of the tree (128 → 4 partial results). |
+| 1 | `T` → `T+1` | Decode of `op` and `operands`. The operand checks (section 3.3): each replaces an out-of-range value with a legal one and raises its `cause` bit. Flush to zero of the `mult_res` inputs (section 3.1.3). AGG: levels 1-5 of the tree (128 → 4 partial results), over all 128 elements. |
 | 2 | `T+1` → `T+2` | AGG: levels 6-7 of the tree (4 → 1), and, for `AGG.SUM` and `AGG.MAX`, the combine with `R_ACC[dest_slot]`. `ACC.SET`, `ACC.ADD`, `ACC.SUB` and `ACC.MAX` (128 FP32 units). The element selection of `ACC.STRIDE` and the 8-element copy of `ACC.RESHAPE`. The write to `R_ACC`, and the arithmetic events for `cause`. |
 
 **Every read of `R_ACC` is in stage 2.** ACC starts one instruction per cycle,
@@ -315,18 +345,17 @@ Selecting from it in stage 2 carries only the instruction's fields across the
 stage boundary, not the selected elements. The selection runs in parallel with
 the FP32 units, so it does not lengthen stage 2.
 
-**AGG masking.** The tree always has 128 inputs. Element `i` enters as
-`mult_res[i]` when `i < min(valid_elements, 128)`, and as the identity value
-otherwise: `0` for `AGG.SUM`, `-inf` for `AGG.MAX`. So `AGG.MAX.FIRST` with
-`valid_elements = 0` writes `-inf`, and `AGG.SUM.FIRST` writes `0`.
+**AGG inputs.** The tree always reduces all 128 elements of `mult_res`, with
+no masking: `valid_elements` is not used (section 3.1.2).
 
 **FP32 adder.** Every FP32 add in ACC (`ACC.ADD`, `ACC.SUB`, the AGG.SUM tree
-and the running `AGG.SUM` add) is IEEE-754 single precision, combinational:
+and the running `AGG.SUM` add) is IEEE-754 single precision, combinational,
+except that subnormals are flushed to zero:
 
 | Topic | Requirement |
 |-------|-------------|
 | Rounding | Round to nearest, ties to even. Alignment keeps guard, round and sticky bits. |
-| Subnormals | Full support, as inputs and as results. |
+| Subnormals | None: flush to zero. An input with exponent `0` is `±0`, whatever its mantissa. A result that would be subnormal is written as `±0` (sign kept, exponent and mantissa `0`). |
 | `NaN` input | The result is `NaN` (`0x7FC00000`). |
 | `inf + (-inf)` | `NaN` (`0x7FC00000`). |
 | `±inf + f`, `inf + inf` of the same sign | That infinity. |
@@ -409,14 +438,18 @@ the AaQ stage must not use it.
 - `NOP` changes no state. `R_ACC` keeps its value, and `data_out` is the
   `R_ACC` value from before the `NOP`.
 - ACC never reads the `CR` and `LR` files. CTRL resolves every operand value
-  (`ds`, `LR` values, `LRD` indices) and sends it in `operands` (section 3.1).
+  (`num_partitions` from `ds`, `LR` values, `LRD` indices) and sends it in
+  `operands` (section 3.1).
 
 ## 6. Data and Register Model
 
-- `R_ACC` is **128 elements x 32 bits**, the same as `mult_res`
-  (`NUM_ELEMENTS`, [IPU ARCH 13](ARCH-ipu-top.md#13-parameters)).
-- Each element of `R_ACC` and of `mult_res` is an FP32 value (IEEE-754 single
-  precision). It can be `inf` or `-inf`.
+- `R_ACC` is **128 elements x 32 bits** (`NUM_ELEMENTS`,
+  [IPU ARCH 13](ARCH-ipu-top.md#13-parameters)).
+- `mult_res` is 128 elements of 24 bits: FP32 with a 15-bit mantissa. ACC pads
+  each element to FP32 with 8 zero mantissa bits (section 3.1.3).
+- Each element of `R_ACC` and `data_out` is an FP32 value (IEEE-754 single
+  precision, without subnormals). It can be `inf` or `-inf`. A value with
+  exponent `0` is always `±0` (flush to zero, section 3.1.3).
 - **Initialization:**
   - `ACC.SET` sets every `R_ACC` element to `mult_res`. It starts a new
     element-wise accumulation.
@@ -425,10 +458,9 @@ the AaQ stage must not use it.
   - `AGG.SUM` and `AGG.MAX` each have a `.FIRST` variant. The running variant
     uses the current `R_ACC[dest_slot]`. The `.FIRST` variant does not: its
     result depends on `mult_res` only.
-- `AGG.SUM` and `AGG.MAX` reduce the **first `valid_elements` elements of
-  `mult_res`** (`n = min(valid_elements, 128)`), not of `R_ACC`, to one value.
-  ACC writes it to `R_ACC[dest_slot]`. `valid_elements` comes from the `ds`
-  operand (`CRn.L` or `CRn.H`).
+- `AGG.SUM` and `AGG.MAX` reduce **all 128 elements of `mult_res`**, not of
+  `R_ACC`, to one value. ACC writes it to `R_ACC[dest_slot]`. There is no
+  `valid_elements` masking.
 - **Historical note** (from the old MAS): cross-element aggregation (`AGG.*`)
   was moved into the ACC slot specifically to remove a RAW hazard that existed
   when it lived in a separate AAQ-writable scalar register file consumed by
@@ -639,10 +671,10 @@ ACC.STRIDE CR3.L, on, on, 0;;
 | Topic | In hardware |
 |-------|-------------|
 | `op` | `5` (section 3.1.1). |
-| `ds` | `operands[15:0]`. ACC uses `num_partitions` = `ds[9:8]`, code `0`-`3`, all legal: rows = `1 << code`, elements per row = `128 >> code`. |
-| `horizontal_stride` | `operands[17:16]`: `0` = `OFF`, `1` = `ON`, `2` = `ON_INV`. `3` is treated as `ON_INV` and sets `H_STRIDE_RESERVED`. |
-| `vertical_stride` | `operands[19:18]`, the same codes. `3` is treated as `ON_INV` and sets `V_STRIDE_RESERVED`. |
-| `offset` | `operands[22:20]`: the code `0`-`7`, which is `offset / 16`. The first written element is `code << 4`. |
+| `num_partitions` | `operands[1:0]`, from `ds[9:8]`; CTRL sends only these 2 bits. Code `0`-`3`, all legal: rows = `1 << code`, elements per row = `128 >> code`. |
+| `horizontal_stride` | `operands[3:2]`: `0` = `OFF`, `1` = `ON`, `2` = `ON_INV`. `3` is treated as `ON_INV` and sets `H_STRIDE_RESERVED`. |
+| `vertical_stride` | `operands[5:4]`, the same codes. `3` is treated as `ON_INV` and sets `V_STRIDE_RESERVED`. |
+| `offset` | `operands[8:6]`: the code `0`-`7`, which is `offset / 16`. The first written element is `code << 4`. |
 | One row | With `num_partitions = 1`, `vertical_stride` is ignored: row 0 is kept for every code (section 3.1.2). |
 | Row padding | The note above, in hardware: with `num_partitions = 8` and `horizontal_stride` on, each kept row of 8 is written as 8 elements and 8 `0`s. `N` doubles: 128 instead of 64, or 64 instead of 32. The ARCH `N` table and example describe only the packed case (section 3.1.2). |
 | `offset + N > 128` | The ARCH rule "`offset + N` is at most 128" is not trusted. ACC writes the elements up to `R_ACC[127]`, drops the rest and sets `STRIDE_OVERFLOW`. `N` includes the row padding. |
@@ -702,12 +734,12 @@ AGG.SUM.FIRST LR0, CR3.L;;      // R_ACC[LR0 % 128] = sum of the first valid_ele
 | Topic | In hardware |
 |-------|-------------|
 | `op` | `AGG.SUM` = `6`, `AGG.SUM.FIRST` = `7`, `AGG.MAX` = `8`, `AGG.MAX.FIRST` = `9` (section 3.1.1). |
-| `ds` | `operands[15:0]`. ACC uses `valid_elements` = `ds[7:0]`. `n = min(valid_elements, 128)`; a value above 128 sets no `cause` bit. |
-| `dest_slot` | `operands[22:16]`: the 7 LSBs of the `LR` value, `0`-`127`. CTRL drops the upper bits. This matches the ARCH example `R_ACC[LR0 % 128]`. |
-| Masking | Stage 1. Element `i` enters the tree as `mult_res[i]` when `i < n`, otherwise as `0` (SUM) or `-inf` (MAX). So `AGG.MAX.FIRST` with `n = 0` writes `-inf`, and `AGG.SUM.FIRST` writes `0`. |
+| `ds` | Not used. The ARCH operand `ds` (for `valid_elements`) is not sent: AGG always reduces all 128 elements. |
+| `dest_slot` | `operands[6:0]`: the 7 LSBs of the `LR` value, `0`-`127`. CTRL drops the upper bits. This matches the ARCH example `R_ACC[LR0 % 128]`. |
+| Masking | None. All 128 elements of `mult_res` enter the tree. This differs from the ARCH text above ("the first `valid_elements` elements"). |
 | Tree | Stage 1: levels 1-5 (128 → 4). Stage 2: levels 6-7 (4 → 1). SUM uses FP32 adders, MAX uses comparators. The 4 partial results cross to stage 2 in elements `0`-`3` of the `T+1` `mult_res` register (section 4.1). |
 | Running variants | `AGG.SUM` and `AGG.MAX` combine the tree result with `R_ACC[dest_slot]` in stage 2, after level 7. The `.FIRST` variants do not read `R_ACC`. |
-| `cause` | `AGG.SUM`, `AGG.SUM.FIRST`: `ACC_OVERFLOW` and `NAN_RESULT` on the final result only, against the masked inputs (and `R_ACC[dest_slot]` for `AGG.SUM`). An overflow inside the tree is not checked. `AGG.MAX`, `AGG.MAX.FIRST`: none. |
+| `cause` | `AGG.SUM`, `AGG.SUM.FIRST`: `ACC_OVERFLOW` and `NAN_RESULT` on the final result only, against the 128 inputs (and `R_ACC[dest_slot]` for `AGG.SUM`). An overflow inside the tree is not checked. `AGG.MAX`, `AGG.MAX.FIRST`: none. |
 
 ---
 
@@ -844,3 +876,15 @@ BYPASS;;      // send the multiply result to the AaQ stage
 | Stages | No work. `R_ACC` is not written. |
 | `data_out` | The 2:1 mux in stage 2 selects `mult_res` after the `T+1` register, and the `data_out` register samples it at `T+2` (section 4.2). In the next cycle `data_out` shows `R_ACC` again. |
 | `cause` | None. |
+
+## 8. Change Notes
+
+### 2026-12-29
+
+| Change | Sections |
+|--------|----------|
+| **`mult_res` is 24 bits, not FP32.** Each element is `{sign, exponent[7:0], mantissa[14:0]}`. ACC pads 8 zero bits below the mantissa to get FP32 (wiring only). `R_ACC`, `data_out` and the arithmetic stay FP32. | 1, 3.1, 3.1.3 (new), 6 |
+| **No subnormals: flush to zero.** An input with exponent `0` is `±0`, whatever its mantissa; an adder result that would be subnormal is written as `±0`. The only value with exponent `0` in ACC is `±0`. Replaces "full subnormal support" in the FP32 adder requirements. | 3.1.3, 4.1, 6 |
+| **AGG reduces all 128 elements.** `valid_elements` is no longer used: no masking, no identity values (`0` / `-inf`). The `AGG.MAX.FIRST` with `valid_elements = 0` case is gone. This differs from the ARCH text in section 7.4. | 1, 3.1.2, 3.3, 4.1, 6, 7.4 |
+| **Only `ds[9:8]` is sent.** CTRL sends `num_partitions` (2 bits) for `ACC.STRIDE`, not the whole 16-bit `ds`; `AGG.*` takes no `ds`. The `operands` layout is packed again: `ACC.STRIDE` uses `[8:0]` (`num_partitions` `[1:0]`, `horizontal_stride` `[3:2]`, `vertical_stride` `[5:4]`, `offset` `[8:6]`), `AGG.*` uses `dest_slot` `[6:0]`. `ACC.RESHAPE` and the 116-bit width are unchanged. | 3.1.2, 5, 7.3, 7.4 |
+| **Pipeline image.** Stage 1 lists "Pad to FP32, flush to zero" in place of "AGG: mask to valid_elements". | 2 |

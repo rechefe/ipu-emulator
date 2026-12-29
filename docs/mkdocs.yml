@@ -164,6 +164,7 @@ nav:
           - AaQ Stage ARCH: specs/ARCH-stage-aaq-str.md
           - Accumulator Stage MAS: specs/MAS-stage-accumulator.md
           - Accumulator Stage ARCH: specs/ARCH-stage-acc.md
+          - Multiply Stage MAS: specs/MAS-stage-mult.md
           - Multiply Stage ARCH: specs/ARCH-stage-mult.md
           - Control Stage ARCH: specs/ARCH-stage-ctrl.md
           - RISC-V Host Integration: specs/riscv-host-integration.md
