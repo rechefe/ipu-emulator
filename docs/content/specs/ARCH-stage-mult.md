@@ -5,14 +5,15 @@
 The MULT (Multiply) stage performs the following tasks:
 
 - **Dequantize:** Converts each NX8 input element to FP32, with the format
-  from the quantization format (`qf`) and the vector scale.
+  from the quantization format (`qf`) and the scale of its row.
 - **Multiply:** Multiplies 128 pairs of FP32 elements. The operands come from
   `R0`/`R1`, `R_CYCLIC` or a scalar. Each product is an FP32 value.
 - **Mask:** Replaces the products of masked elements with a pad value. The mask
   comes from `R_MASK`.
 - **Load:** Owns the load instructions (`LDR_MULT_REG`, `LDR_CYCLIC_MULT_REG`,
   `LDR_MULT_MASK_REG`). Writes the load data from XMEM into one of the stage
-  registers: `R0`, `R1`, one slot of `R_CYCLIC` or `R_MASK`.
+  registers: `R0`, `R1`, one slot of `R_CYCLIC` or `R_MASK`. A load into `R0`,
+  `R1` or `R_CYCLIC` also writes the `qf` of the row.
 
 ## Table of Contents
 
@@ -46,8 +47,8 @@ flowchart LR
 
     subgraph STAGE["MULT Stage"]
         LDW["Load<br>Registers"]:::blk
-        RA["R0 / R1<br>2 x 128 x 8-bit"]:::reg
-        RC["R_CYCLIC<br>512 x 8-bit"]:::reg
+        RA["R0 / R1<br>2 x 128 x 8-bit<br>+ metadata, qf"]:::reg
+        RC["R_CYCLIC<br>512 x 8-bit<br>+ metadata, qf per slot"]:::reg
         RMASK["R_MASK<br>8 x 128-bit"]:::reg
         SEL["Operand<br>Select"]:::blk
         MUL["Multiply"]:::blk
@@ -55,14 +56,14 @@ flowchart LR
     end
 
     LD_DATA --> LDW
+    QF --> LDW
     LDW --> RA
     LDW --> RC
     LDW --> RMASK
     RA --> SEL
     RC --> SEL
     INSTR ----> SEL
-    SEL --> MUL
-    QF -----> MUL
+    SEL -->|"elements<br>+ metadata, qf"| MUL
     MUL --> MASK
     RMASK --> MASK
     DS ------> MASK
@@ -80,7 +81,7 @@ flowchart LR
 |------|-----------|-------------|
 | load data | Input | One XMEM row: 128 8-bit elements (128 B) and the vector metadata ([IPU ARCH 7.2](ARCH-ipu-top.md#72-row-layout)). |
 | Instruction | Input | The operation that the stage does on its registers. |
-| quantization format (`qf`) | Input | The NX8 format of the input elements ([IPU ARCH 8.1](ARCH-ipu-top.md#81-quantization-format-qf)). |
+| quantization format (`qf`) | Input | The NX8 format of the row that a load writes ([IPU ARCH 8.1](ARCH-ipu-top.md#81-quantization-format-qf)). |
 | data structure (`ds`) | Input | The groups of the 128-element vector and the pad value of masked elements ([IPU ARCH 8.2](ARCH-ipu-top.md#82-data-structure-ds)). |
 | output data | Output | `MULT_RES`: 128 FP32 elements, to the ACC stage. |
 
@@ -92,15 +93,52 @@ flowchart LR
 
 ### 3.1 Element Format
 
-Input elements are in the NX8 format ([IPU ARCH 7.1](ARCH-ipu-top.md#71-nx8-element-format)). One format applies to all
-elements. Each product (`MULT_RES` element) is FP32.
+Input elements are in the NX8 format ([IPU ARCH 7.1](ARCH-ipu-top.md#71-nx8-element-format)). Each product (`MULT_RES` element) is FP32.
 
 Every MULT instruction converts each NX8 input element to FP32 before it
 multiplies.
 
-`R0`, `R1` and each 128-element slot of `R_CYCLIC` keep the metadata of the
-vector loaded into them. Each element uses the metadata of the register or
-slot that holds it.
+`R0`, `R1` and each 128-element slot of `R_CYCLIC` hold one row. Each keeps the
+metadata and the quantization format (`qf`) of its row. The load instruction
+supplies the `qf`. Each element uses the metadata and the `qf` of the register
+or slot that holds it:
+
+| Element | Row that supplies the `qf` and the metadata |
+|---------|---------------------------------------------|
+| `Ra[j]`, `j < 128` | `R0` |
+| `Ra[j]`, `j >= 128` | `R1` |
+| `R_CYCLIC[j]` | Slot `j / 128` (integer division) of `R_CYCLIC` |
+
+The conversion to FP32 ([IPU ARCH 7.1](ARCH-ipu-top.md#71-nx8-element-format)) uses these fields of the row:
+
+| Field | From | Use |
+|-------|------|-----|
+| `sign`, `num_bits` | `qf` | The sign bit and the width `W` of the element. |
+| `dynamic`, `exp_format` | `qf` | The exponent width `fe`. |
+| `dynamic_exponent` | Metadata | The exponent width `fe` when `dynamic = 1`. |
+| `scale` | Metadata | The block scale `s`. |
+
+The two operands of a multiplication can have different `qf` values.
+
+**Operand from two slots.** An `R_CYCLIC` vector operand can take its 128
+elements from two slots. The stage selects the `qf` and the metadata for each
+element, together with the element:
+
+```text
+for i in 0..127:
+    j           = (start + i) % 512
+    slot        = j / 128                    // integer division
+    element[i]  = R_CYCLIC[j]
+    qf[i]       = R_CYCLIC.slot[slot].qf
+    metadata[i] = R_CYCLIC.slot[slot].metadata
+```
+
+**Example:** `start = 96`.
+
+| Operand elements `i` | `R_CYCLIC` elements | `qf` and metadata |
+|----------------------|---------------------|-------------------|
+| `0`-`31` | `96`-`127` | Slot `0` |
+| `32`-`127` | `128`-`223` | Slot `1` |
 
 A `CR` that supplies a scalar (`src` in `MULT.RC.VE`, `cr_idx` in `MULT.VE` and
 `MULT.EE`) holds an NX Constant ([IPU ARCH 8.4](ARCH-ipu-top.md#84-nx-constant)).
@@ -202,8 +240,10 @@ by [`sv_package.py`](../../../src/ipu-gen/src/ipu_gen/sv_package.py).
 | [`MULT.VE`](#48-multve-ra-vector-x-cr-scalar) | `Ra` vector x a `CR` scalar. |
 | [`MULT.EE`](#49-multee-ra-element-x-cr-scalar-broadcast) | One `Ra` element x a `CR` scalar, broadcast to all 128 elements. |
 
-In every `MULT` Operation below, `x` converts both NX8 operands to FP32
-([IPU ARCH 7.1](ARCH-ipu-top.md#71-nx8-element-format)) and multiplies them. `apply_mask` is section 3.3.
+In every `MULT` Operation below, `x` converts each NX8 operand to FP32 and
+multiplies the two FP32 values. An `Ra` or `R_CYCLIC` element converts with the
+`qf` and the metadata of its row (section 3.1). A `CR` constant converts with
+its own fields ([IPU ARCH 8.4](ARCH-ipu-top.md#84-nx-constant)). `apply_mask` is section 3.3.
 
 ---
 
@@ -231,12 +271,13 @@ NOP;;
 
 ### 4.2 `LDR_MULT_REG`: Load R0 or R1
 
-Loads one XMEM row into `R0` or `R1`, with its vector metadata.
+Loads one XMEM row into `R0` or `R1`, with its vector metadata. Also writes the
+`qf` of the row.
 
 #### Syntax
 
 ```text
-LDR_MULT_REG dest, offset, base
+LDR_MULT_REG dest, offset, base, qf
 ```
 
 #### Operands
@@ -246,17 +287,19 @@ LDR_MULT_REG dest, offset, base
 | `dest` | [`Imm`](../reference/isa/operand-types.md#multstagereg) | `R0` or `R1`. The register that is written. |
 | `offset` | [`LrIdx`](../reference/isa/operand-types.md#lridx) | `LR0`-`LR15`. Row offset in XMEM. |
 | `base` | [`CrIdx`](../reference/isa/operand-types.md#cridx) | `CR0`-`CR15`. Holds the table ID (`0`-`15`) of the table that is read ([IPU ARCH 9](ARCH-ipu-top.md#9-memory-model)). |
+| `qf` | [`HalfCrIdx`](../reference/isa/operand-types.md#halfcridx) | `CR0.L`-`CR15.H`. Supplies the NX8 format of the loaded row ([IPU ARCH 8.1](ARCH-ipu-top.md#81-quantization-format-qf)). |
 
 #### Operation
 
 ```text
-dest = XMEM[{base, offset}]      // 128 elements + metadata (IPU ARCH 7.2)
+dest    = XMEM[{base, offset}]   // 128 elements + metadata (IPU ARCH 7.2)
+dest.qf = qf                     // IPU ARCH 8.1
 ```
 
 #### Example
 
 ```text
-LDR_MULT_REG R0, LR0, CR0;;
+LDR_MULT_REG R0, LR0, CR0, CR14.L;;
 ```
 
 ---
@@ -264,12 +307,12 @@ LDR_MULT_REG R0, LR0, CR0;;
 ### 4.3 `LDR_CYCLIC_MULT_REG`: Load an R_CYCLIC Slot
 
 Loads one XMEM row into one 128-element slot of `R_CYCLIC`, with its vector
-metadata. The other slots keep their values.
+metadata. Also writes the `qf` of the row. The other slots keep their values.
 
 #### Syntax
 
 ```text
-LDR_CYCLIC_MULT_REG offset, base, index
+LDR_CYCLIC_MULT_REG offset, base, index, qf
 ```
 
 #### Operands
@@ -279,17 +322,19 @@ LDR_CYCLIC_MULT_REG offset, base, index
 | `offset` | [`LrIdx`](../reference/isa/operand-types.md#lridx) | `LR0`-`LR15`. Row offset in XMEM. |
 | `base` | [`CrIdx`](../reference/isa/operand-types.md#cridx) | `CR0`-`CR15`. Holds the table ID (`0`-`15`) of the table that is read ([IPU ARCH 9](ARCH-ipu-top.md#9-memory-model)). |
 | `index` | [`LrIdx`](../reference/isa/operand-types.md#lridx) | `LR0`-`LR15` whose value is `0`, `128`, `256` or `384`. The first element of the written slot. |
+| `qf` | [`HalfCrIdx`](../reference/isa/operand-types.md#halfcridx) | `CR0.L`-`CR15.H`. Supplies the NX8 format of the loaded row ([IPU ARCH 8.1](ARCH-ipu-top.md#81-quantization-format-qf)). |
 
 #### Operation
 
 ```text
-R_CYCLIC[index .. index + 127] = XMEM[{base, offset}]   // 128 elements + metadata (IPU ARCH 7.2)
+R_CYCLIC[index .. index + 127]    = XMEM[{base, offset}]   // 128 elements + metadata (IPU ARCH 7.2)
+R_CYCLIC[index .. index + 127].qf = qf                     // one qf for the slot (IPU ARCH 8.1)
 ```
 
 #### Example
 
 ```text
-LDR_CYCLIC_MULT_REG LR0, CR0, LR1;;
+LDR_CYCLIC_MULT_REG LR0, CR0, LR1, CR14.L;;
 ```
 
 ---
@@ -333,7 +378,7 @@ element.
 #### Syntax
 
 ```text
-MULT.RC.VV rc_idx, ra, mask_offset, mask_shift, ds, qf
+MULT.RC.VV rc_idx, ra, mask_offset, mask_shift, ds
 ```
 
 #### Operands
@@ -347,7 +392,6 @@ The Type column links to the [operand type reference](../reference/isa/operand-t
 | `mask_offset` | [`Imm`](../reference/isa/operand-types.md#multmaskoffsetimmediate) | `0`-`7`. `R_MASK` slot (section 3.3). |
 | `mask_shift` | [`LrIdx`](../reference/isa/operand-types.md#lridx) | `LR0`-`LR15`. Mask shift, `-3`-`+3` (section 3.3). |
 | `ds` | [`HalfCrIdx`](../reference/isa/operand-types.md#halfcridx) | `CR0.L`-`CR15.H`. Supplies `num_partitions` and `mask_type` ([IPU ARCH 8.2](ARCH-ipu-top.md#82-data-structure-ds)). |
-| `qf` | [`HalfCrIdx`](../reference/isa/operand-types.md#halfcridx) | `CR0.L`-`CR15.H`. Supplies the NX8 format of the input elements ([IPU ARCH 8.1](ARCH-ipu-top.md#81-quantization-format-qf)). |
 
 #### Operation
 
@@ -360,7 +404,7 @@ apply_mask(mask_offset, mask_shift, ds)
 #### Example
 
 ```text
-MULT.RC.VV LR0, R0, 0, LR2, CR15.L, CR14.L;;
+MULT.RC.VV LR0, R0, 0, LR2, CR15.L;;
 ```
 
 ---
@@ -373,7 +417,7 @@ element of `Ra` or a `CR` constant.
 #### Syntax
 
 ```text
-MULT.RC.VE rc_idx, src, mask_offset, mask_shift, ds, qf
+MULT.RC.VE rc_idx, src, mask_offset, mask_shift, ds
 ```
 
 #### Operands
@@ -387,7 +431,6 @@ The Type column links to the [operand type reference](../reference/isa/operand-t
 | `mask_offset` | [`Imm`](../reference/isa/operand-types.md#multmaskoffsetimmediate) | `0`-`7`. `R_MASK` slot (section 3.3). |
 | `mask_shift` | [`LrIdx`](../reference/isa/operand-types.md#lridx) | `LR0`-`LR15`. Mask shift, `-3`-`+3` (section 3.3). |
 | `ds` | [`HalfCrIdx`](../reference/isa/operand-types.md#halfcridx) | `CR0.L`-`CR15.H`. Supplies `num_partitions` and `mask_type` ([IPU ARCH 8.2](ARCH-ipu-top.md#82-data-structure-ds)). |
-| `qf` | [`HalfCrIdx`](../reference/isa/operand-types.md#halfcridx) | `CR0.L`-`CR15.H`. Supplies the NX8 format of the input elements ([IPU ARCH 8.1](ARCH-ipu-top.md#81-quantization-format-qf)). |
 
 #### Operation
 
@@ -401,7 +444,7 @@ apply_mask(mask_offset, mask_shift, ds)
 #### Example
 
 ```text
-MULT.RC.VE LR0, LR3, 0, LR2, CR15.L, CR14.L;;      // scalar = Ra[LR3]
+MULT.RC.VE LR0, LR3, 0, LR2, CR15.L;;      // scalar = Ra[LR3]
 ```
 
 ---
@@ -413,7 +456,7 @@ Multiplies a 128-element window of `R_CYCLIC` by itself, element by element.
 #### Syntax
 
 ```text
-MULT.RC.VS rc_idx, mask_offset, mask_shift, ds, qf
+MULT.RC.VS rc_idx, mask_offset, mask_shift, ds
 ```
 
 #### Operands
@@ -426,7 +469,6 @@ The Type column links to the [operand type reference](../reference/isa/operand-t
 | `mask_offset` | [`Imm`](../reference/isa/operand-types.md#multmaskoffsetimmediate) | `0`-`7`. `R_MASK` slot (section 3.3). |
 | `mask_shift` | [`LrIdx`](../reference/isa/operand-types.md#lridx) | `LR0`-`LR15`. Mask shift, `-3`-`+3` (section 3.3). |
 | `ds` | [`HalfCrIdx`](../reference/isa/operand-types.md#halfcridx) | `CR0.L`-`CR15.H`. Supplies `num_partitions` and `mask_type` ([IPU ARCH 8.2](ARCH-ipu-top.md#82-data-structure-ds)). |
-| `qf` | [`HalfCrIdx`](../reference/isa/operand-types.md#halfcridx) | `CR0.L`-`CR15.H`. Supplies the NX8 format of the input elements ([IPU ARCH 8.1](ARCH-ipu-top.md#81-quantization-format-qf)). |
 
 #### Operation
 
@@ -440,7 +482,7 @@ apply_mask(mask_offset, mask_shift, ds)
 #### Example
 
 ```text
-MULT.RC.VS LR0, 0, LR2, CR15.L, CR14.L;;
+MULT.RC.VS LR0, 0, LR2, CR15.L;;
 ```
 
 ---
@@ -452,7 +494,7 @@ Multiplies `R0` or `R1` by a `CR` constant.
 #### Syntax
 
 ```text
-MULT.VE ra_idx, cr_idx, mask_offset, mask_shift, ds, qf
+MULT.VE ra_idx, cr_idx, mask_offset, mask_shift, ds
 ```
 
 #### Operands
@@ -466,7 +508,6 @@ The Type column links to the [operand type reference](../reference/isa/operand-t
 | `mask_offset` | [`Imm`](../reference/isa/operand-types.md#multmaskoffsetimmediate) | `0`-`7`. `R_MASK` slot (section 3.3). |
 | `mask_shift` | [`LrIdx`](../reference/isa/operand-types.md#lridx) | `LR0`-`LR15`. Mask shift, `-3`-`+3` (section 3.3). |
 | `ds` | [`HalfCrIdx`](../reference/isa/operand-types.md#halfcridx) | `CR0.L`-`CR15.H`. Supplies `num_partitions` and `mask_type` ([IPU ARCH 8.2](ARCH-ipu-top.md#82-data-structure-ds)). |
-| `qf` | [`HalfCrIdx`](../reference/isa/operand-types.md#halfcridx) | `CR0.L`-`CR15.H`. Supplies the NX8 format of the input elements ([IPU ARCH 8.1](ARCH-ipu-top.md#81-quantization-format-qf)). |
 
 #### Operation
 
@@ -479,7 +520,7 @@ apply_mask(mask_offset, mask_shift, ds)
 #### Example
 
 ```text
-MULT.VE LR0, CR3, 0, LR2, CR15.L, CR14.L;;
+MULT.VE LR0, CR3, 0, LR2, CR15.L;;
 ```
 
 ---
@@ -492,7 +533,7 @@ product to all 128 elements.
 #### Syntax
 
 ```text
-MULT.EE ra_idx, cr_idx, mask_offset, mask_shift, ds, qf
+MULT.EE ra_idx, cr_idx, mask_offset, mask_shift, ds
 ```
 
 #### Operands
@@ -506,7 +547,6 @@ The Type column links to the [operand type reference](../reference/isa/operand-t
 | `mask_offset` | [`Imm`](../reference/isa/operand-types.md#multmaskoffsetimmediate) | `0`-`7`. `R_MASK` slot (section 3.3). |
 | `mask_shift` | [`LrIdx`](../reference/isa/operand-types.md#lridx) | `LR0`-`LR15`. Mask shift, `-3`-`+3` (section 3.3). |
 | `ds` | [`HalfCrIdx`](../reference/isa/operand-types.md#halfcridx) | `CR0.L`-`CR15.H`. Supplies `num_partitions` and `mask_type` ([IPU ARCH 8.2](ARCH-ipu-top.md#82-data-structure-ds)). |
-| `qf` | [`HalfCrIdx`](../reference/isa/operand-types.md#halfcridx) | `CR0.L`-`CR15.H`. Supplies the NX8 format of the input elements ([IPU ARCH 8.1](ARCH-ipu-top.md#81-quantization-format-qf)). |
 
 #### Operation
 
@@ -520,7 +560,7 @@ apply_mask(mask_offset, mask_shift, ds)
 #### Example
 
 ```text
-MULT.EE LR0, CR3, 0, LR2, CR15.L, CR14.L;;
+MULT.EE LR0, CR3, 0, LR2, CR15.L;;
 ```
 
 ## 5. Disagreements with the Emulator
@@ -528,6 +568,7 @@ MULT.EE LR0, CR3, 0, LR2, CR15.L, CR14.L;;
 | Topic | Spec | Emulator |
 |-------|------|----------|
 | Load mnemonics | `LDR_MULT_REG`, `LDR_CYCLIC_MULT_REG` and `LDR_MULT_MASK_REG`. | `LD.MULT`, `LD.MULT.CYCLIC` and `LD.MASK`. |
+| `qf` operand | An operand of `LDR_MULT_REG` and `LDR_CYCLIC_MULT_REG`. `R0`, `R1` and each `R_CYCLIC` slot keep their own `qf`. | An operand of each `MULT` instruction. One `qf` applies to all the `R0`, `R1` and `R_CYCLIC` elements that the instruction reads. |
 | `R_CYCLIC` start index | Section 3.2. | Any value, modulo 512. |
 | `MULT.VE` `ra_idx` | `0` (`R0`) or `128` (`R1`). | Any value, modulo 256. The vector is 128 consecutive elements of `Ra` and can cross from `R0` to `R1`. |
 | `mask_type = 3` | The pad value is `NaN`. | Configuration error. |
