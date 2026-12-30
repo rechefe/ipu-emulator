@@ -3472,12 +3472,12 @@ by <a href="../../../src/ipu-gen/src/ipu_gen/sv_package.py"><code>sv_package.py<
 </thead>
 <tbody>
 <tr>
-<td><code>0</code>-<code>3</code></td>
+<td><code>0</code>-<code>2</code></td>
 <td>One 1024-bit slice of the table.</td>
 </tr>
 <tr>
-<td><code>4</code></td>
-<td>The last 256 bits of the table, plus the metadata block (section 4.2.2).</td>
+<td><code>3</code></td>
+<td>The last 768 bits of the table, plus the metadata block (section 4.2.2).</td>
 </tr>
 </tbody>
 </table>
@@ -3497,7 +3497,7 @@ by <a href="../../../src/ipu-gen/src/ipu_gen/sv_package.py"><code>sv_package.py<
 <tr>
 <td><code>lut_addr</code></td>
 <td><code>Imm</code></td>
-<td><code>0</code>-<code>4</code>. LUT segment index: <code>0</code>-<code>3</code> = table slices, <code>4</code> = last table bits + metadata.</td>
+<td><code>0</code>-<code>3</code>. LUT segment index: <code>0</code>-<code>2</code> = table slices, <code>3</code> = last table bits + metadata.</td>
 </tr>
 <tr>
 <td><code>table_id</code></td>
@@ -3514,16 +3514,16 @@ by <a href="../../../src/ipu-gen/src/ipu_gen/sv_package.py"><code>sv_package.py<
 <h4 id="operation">Operation<a class="headerlink" href="#operation" title="Permanent link">&para;</a></h4>
 <div class="language-text highlight"><pre><span></span><code><span id="__span-3-1"><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a>payload[1023:0] = {input_data[31], ..., input_data[0]}     // 32 words x 32 bits
 </span><span id="__span-3-2"><a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a>
-</span><span id="__span-3-3"><a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a>if lut_addr &lt;= 3:                                          // full table slice
+</span><span id="__span-3-3"><a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a>if lut_addr &lt;= 2:                                          // full table slice
 </span><span id="__span-3-4"><a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a>    TABLE_BITS[1024*lut_addr +: 1024] = payload
 </span><span id="__span-3-5"><a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a>
-</span><span id="__span-3-6"><a id="__codelineno-3-6" name="__codelineno-3-6" href="#__codelineno-3-6"></a>else if lut_addr == 4:                                     // last table bits + metadata
-</span><span id="__span-3-7"><a id="__codelineno-3-7" name="__codelineno-3-7" href="#__codelineno-3-7"></a>    TABLE_BITS[4351:4096] = payload[255:0]
-</span><span id="__span-3-8"><a id="__codelineno-3-8" name="__codelineno-3-8" href="#__codelineno-3-8"></a>    {pos_mode, neg_mode, range_mode, pos_c, neg_c, max_exp_num} = payload[301:256]
+</span><span id="__span-3-6"><a id="__codelineno-3-6" name="__codelineno-3-6" href="#__codelineno-3-6"></a>else if lut_addr == 3:                                     // last table bits + metadata
+</span><span id="__span-3-7"><a id="__codelineno-3-7" name="__codelineno-3-7" href="#__codelineno-3-7"></a>    TABLE_BITS[3839:3072] = payload[767:0]
+</span><span id="__span-3-8"><a id="__codelineno-3-8" name="__codelineno-3-8" href="#__codelineno-3-8"></a>    {sign_mode, pos_mode, neg_mode, range_mode, pos_c, neg_c, max_exp_num} = payload[810:768]
 </span><span id="__span-3-9"><a id="__codelineno-3-9" name="__codelineno-3-9" href="#__codelineno-3-9"></a>    // field layout in section 4.2.2
 </span></code></pre></div>
 <h4 id="example_1">Example<a class="headerlink" href="#example_1" title="Permanent link">&para;</a></h4>
-<div class="language-text highlight"><pre><span></span><code><span id="__span-4-1"><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a>LD.LUT 4 CR13 LR0;;      // load the metadata block
+<div class="language-text highlight"><pre><span></span><code><span id="__span-4-1"><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a>LD.LUT 3 CR13 LR0;;      // load the metadata block
 </span></code></pre></div>
 <blockquote>
 <p><strong>Note:</strong> The AaQ-Str stage gets only the data, on <code>input data</code>. It drives no
@@ -3543,24 +3543,44 @@ XMEM write address for <code>LD.LUT</code>.</p>
 <tbody>
 <tr>
 <td>Table</td>
-<td>256 entries x 17 bits = <strong>4,352 bits</strong></td>
+<td>256 entries x 15 bits = <strong>3,840 bits</strong></td>
 <td>The function values.</td>
 </tr>
 <tr>
 <td>Metadata block</td>
-<td><strong>46 bits</strong></td>
+<td><strong>43 bits</strong></td>
 <td>Configures range handling.</td>
 </tr>
 </tbody>
 </table>
-<p><strong>Entry format.</strong> A table entry, <code>neg_c</code> and <code>pos_c</code> each have 1 sign bit, 8
-exponent bits and 8 mantissa bits: <code>{S, e, M}</code>. The fp32 result is
-<code>{S, e, M, 15'b0}</code>.</p>
+<p><strong>Entry format.</strong> A table entry, <code>neg_c</code> and <code>pos_c</code> each have 15 bits.
+<code>sign_mode</code> (section 4.2.2) selects the format:</p>
+<table>
+<thead>
+<tr>
+<th><code>sign_mode</code></th>
+<th>Entry</th>
+<th>fp32 result</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>0</code> (unsigned)</td>
+<td>8 exponent bits and 7 mantissa bits: <code>{e, M}</code>.</td>
+<td><code>{1'b0, e, M, 16'b0}</code></td>
+</tr>
+<tr>
+<td><code>1</code> (signed)</td>
+<td>1 sign bit, 8 exponent bits and 6 mantissa bits: <code>{S, e, M}</code>.</td>
+<td><code>{S, e, M, 17'b0}</code></td>
+</tr>
+</tbody>
+</table>
 <p>Both parts are filled by <code>LD.LUT</code>, one segment per instruction. The 3-bit
-<code>lut_addr</code> selects the segment. Five <code>LD.LUT</code> instructions (<code>lut_addr</code>
-<code>0</code>-<code>4</code>) program the whole LUT.</p>
+<code>lut_addr</code> selects the segment. Four <code>LD.LUT</code> instructions (<code>lut_addr</code>
+<code>0</code>-<code>3</code>) program the whole LUT.</p>
 <h4 id="422-metadata-block">4.2.2 Metadata Block<a class="headerlink" href="#422-metadata-block" title="Permanent link">&para;</a></h4>
-<p><strong>Where it lives.</strong> The metadata is in bits <code>[301:256]</code> of the <code>lut_addr = 4</code>
+<p><strong>Where it lives.</strong> The metadata is in bits <code>[810:768]</code> of the <code>lut_addr = 3</code>
 payload.</p>
 <p><strong>Fields.</strong></p>
 <table>
@@ -3578,29 +3598,34 @@ payload.</p>
 <td>The <strong>biased</strong> FP32 exponent of the LUT range: <code>max_exp_num = range_exp + 127</code>. <code>exp &gt;= max_exp_num</code> flags the element as out-of-range.</td>
 </tr>
 <tr>
-<td><code>[24:8]</code></td>
+<td><code>[22:8]</code></td>
 <td><code>neg_c</code></td>
-<td>17-bit constant substituted for negative out-of-range elements.</td>
+<td>15-bit constant substituted for negative out-of-range elements.</td>
 </tr>
 <tr>
-<td><code>[41:25]</code></td>
+<td><code>[37:23]</code></td>
 <td><code>pos_c</code></td>
-<td>17-bit constant substituted for positive out-of-range elements.</td>
+<td>15-bit constant substituted for positive out-of-range elements.</td>
 </tr>
 <tr>
-<td><code>[43:42]</code></td>
+<td><code>[39:38]</code></td>
 <td><code>range_mode</code></td>
 <td>LUT domain. See the <code>range_mode</code> table.</td>
 </tr>
 <tr>
-<td><code>[44]</code></td>
+<td><code>[40]</code></td>
 <td><code>neg_mode</code></td>
 <td>Result for negative out-of-range elements: <code>0</code> = <code>x</code> (identity), <code>1</code> = <code>neg_c</code>.</td>
 </tr>
 <tr>
-<td><code>[45]</code></td>
+<td><code>[41]</code></td>
 <td><code>pos_mode</code></td>
 <td>Result for positive out-of-range elements: <code>0</code> = <code>x</code> (identity), <code>1</code> = <code>pos_c</code>.</td>
+</tr>
+<tr>
+<td><code>[42]</code></td>
+<td><code>sign_mode</code></td>
+<td>Format of the table entries, <code>neg_c</code> and <code>pos_c</code>: <code>0</code> = unsigned, <code>1</code> = signed (section 4.2.1).</td>
 </tr>
 </tbody>
 </table>
@@ -4533,7 +4558,7 @@ negative, so the block selects <strong><code>fe1</code></strong>.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="November 3, 2026 19:33:52 UTC"><span class="timeago" datetime="2026-11-03T19:33:52+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="November 3, 2026 19:33:52 UTC">2026-11-03</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 15, 2026 08:42:29 UTC"><span class="timeago" datetime="2026-12-15T08:42:29+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 15, 2026 08:42:29 UTC">2026-12-15</span>
   </span>
 
     
@@ -4543,7 +4568,7 @@ negative, so the block selects <strong><code>fe1</code></strong>.</p>
     <span class="md-icon" title="Created">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M14.47 15.08 11 13V7h1.5v5.25l3.08 1.83c-.41.28-.79.62-1.11 1m-1.39 4.84c-.36.05-.71.08-1.08.08-4.42 0-8-3.58-8-8s3.58-8 8-8 8 3.58 8 8c0 .37-.03.72-.08 1.08.69.1 1.33.32 1.92.64.1-.56.16-1.13.16-1.72 0-5.5-4.5-10-10-10S2 6.5 2 12s4.47 10 10 10c.59 0 1.16-.06 1.72-.16-.32-.59-.54-1.23-.64-1.92M18 15v3h-3v2h3v3h2v-3h3v-2h-3v-3z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="November 3, 2026 19:33:52 UTC"><span class="timeago" datetime="2026-11-03T19:33:52+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="November 3, 2026 19:33:52 UTC">2026-11-03</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 15, 2026 08:42:29 UTC"><span class="timeago" datetime="2026-12-15T08:42:29+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 15, 2026 08:42:29 UTC">2026-12-15</span>
   </span>
 
     
