@@ -94,7 +94,7 @@ block-beta
 | `R_CYCLIC` | 512 elements of 8 bits, with a metadata word per 128-element slot | Mult and Load | None |
 | `R_MASK` | 8 slots of 128 bits | Mult and Load | None |
 | `R_ACC` | 128 elements of 32 bits | Accumulator | None |
-| LUT | 256 entries of 17 bits and a 46-bit metadata block | Activation and Quantization | None |
+| LUT | 256 entries of 15 bits and a 43-bit metadata block | Activation and Quantization | None |
 
 > **Note:** `CR0` reads as `0` and `CR1` reads as `1` in both banks.
 

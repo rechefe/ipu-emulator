@@ -139,8 +139,8 @@ NOP;;
 
 | `lut_addr` | What it loads |
 |------------|---------------|
-| `0`-`3` | One 1024-bit slice of the table. |
-| `4` | The last 256 bits of the table, plus the metadata block (section 4.2.2). |
+| `0`-`2` | One 1024-bit slice of the table. |
+| `3` | The last 768 bits of the table, plus the metadata block (section 4.2.2). |
 
 #### Syntax
 
@@ -152,7 +152,7 @@ LD.LUT lut_addr table_id table_offset
 
 | Name | Type | Details |
 |------|------|---------|
-| `lut_addr` | `Imm` | `0`-`4`. LUT segment index: `0`-`3` = table slices, `4` = last table bits + metadata. |
+| `lut_addr` | `Imm` | `0`-`3`. LUT segment index: `0`-`2` = table slices, `3` = last table bits + metadata. |
 | `table_id` | [`CrIdx`](../reference/isa/operand-types.md#cridx) | `CR0`-`CR15`. Holds the table ID (`0`-`15`) of the table. The CTRL stage resolves the row address `{table_id, table_offset}` ([IPU ARCH 9](ARCH-ipu-top.md#9-memory-model)). |
 | `table_offset` | [`LrIdx`](../reference/isa/operand-types.md#lridx) | `LR0`-`LR15`. Row offset in the table. The CTRL stage resolves it. |
 
@@ -161,19 +161,19 @@ LD.LUT lut_addr table_id table_offset
 ```text
 payload[1023:0] = {input_data[31], ..., input_data[0]}     // 32 words x 32 bits
 
-if lut_addr <= 3:                                          // full table slice
+if lut_addr <= 2:                                          // full table slice
     TABLE_BITS[1024*lut_addr +: 1024] = payload
 
-else if lut_addr == 4:                                     // last table bits + metadata
-    TABLE_BITS[4351:4096] = payload[255:0]
-    {pos_mode, neg_mode, range_mode, pos_c, neg_c, max_exp_num} = payload[301:256]
+else if lut_addr == 3:                                     // last table bits + metadata
+    TABLE_BITS[3839:3072] = payload[767:0]
+    {sign_mode, pos_mode, neg_mode, range_mode, pos_c, neg_c, max_exp_num} = payload[810:768]
     // field layout in section 4.2.2
 ```
 
 #### Example
 
 ```text
-LD.LUT 4 CR13 LR0;;      // load the metadata block
+LD.LUT 3 CR13 LR0;;      // load the metadata block
 ```
 
 > **Note:** The AaQ-Str stage gets only the data, on `input data`. It drives no
@@ -187,20 +187,24 @@ The stage holds one function estimation LUT. It has two parts:
 
 | Part | Size | Purpose |
 |------|------|---------|
-| Table | 256 entries x 17 bits = **4,352 bits** | The function values. |
-| Metadata block | **46 bits** | Configures range handling. |
+| Table | 256 entries x 15 bits = **3,840 bits** | The function values. |
+| Metadata block | **43 bits** | Configures range handling. |
 
-**Entry format.** A table entry, `neg_c` and `pos_c` each have 1 sign bit, 8
-exponent bits and 8 mantissa bits: `{S, e, M}`. The fp32 result is
-`{S, e, M, 15'b0}`.
+**Entry format.** A table entry, `neg_c` and `pos_c` each have 15 bits.
+`sign_mode` (section 4.2.2) selects the format:
+
+| `sign_mode` | Entry | fp32 result |
+|-------------|-------|-------------|
+| `0` (unsigned) | 8 exponent bits and 7 mantissa bits: `{e, M}`. | `{1'b0, e, M, 16'b0}` |
+| `1` (signed) | 1 sign bit, 8 exponent bits and 6 mantissa bits: `{S, e, M}`. | `{S, e, M, 17'b0}` |
 
 Both parts are filled by `LD.LUT`, one segment per instruction. The 3-bit
-`lut_addr` selects the segment. Five `LD.LUT` instructions (`lut_addr`
-`0`-`4`) program the whole LUT.
+`lut_addr` selects the segment. Four `LD.LUT` instructions (`lut_addr`
+`0`-`3`) program the whole LUT.
 
 #### 4.2.2 Metadata Block
 
-**Where it lives.** The metadata is in bits `[301:256]` of the `lut_addr = 4`
+**Where it lives.** The metadata is in bits `[810:768]` of the `lut_addr = 3`
 payload.
 
 **Fields.**
@@ -208,11 +212,12 @@ payload.
 | Local bits | Name | Meaning |
 |------------|------|---------|
 | `[7:0]` | `max_exp_num` | The **biased** FP32 exponent of the LUT range: `max_exp_num = range_exp + 127`. `exp >= max_exp_num` flags the element as out-of-range. |
-| `[24:8]` | `neg_c` | 17-bit constant substituted for negative out-of-range elements. |
-| `[41:25]` | `pos_c` | 17-bit constant substituted for positive out-of-range elements. |
-| `[43:42]` | `range_mode` | LUT domain. See the `range_mode` table. |
-| `[44]` | `neg_mode` | Result for negative out-of-range elements: `0` = `x` (identity), `1` = `neg_c`. |
-| `[45]` | `pos_mode` | Result for positive out-of-range elements: `0` = `x` (identity), `1` = `pos_c`. |
+| `[22:8]` | `neg_c` | 15-bit constant substituted for negative out-of-range elements. |
+| `[37:23]` | `pos_c` | 15-bit constant substituted for positive out-of-range elements. |
+| `[39:38]` | `range_mode` | LUT domain. See the `range_mode` table. |
+| `[40]` | `neg_mode` | Result for negative out-of-range elements: `0` = `x` (identity), `1` = `neg_c`. |
+| `[41]` | `pos_mode` | Result for positive out-of-range elements: `0` = `x` (identity), `1` = `pos_c`. |
+| `[42]` | `sign_mode` | Format of the table entries, `neg_c` and `pos_c`: `0` = unsigned, `1` = signed (section 4.2.1). |
 
 **`range_mode`.**
 
