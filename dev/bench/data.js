@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798636538462,
+  "lastUpdate": 1798718752391,
   "repoUrl": "https://github.com/rechefe/ipu-emulator",
   "entries": {
     "Times and memory (smaller is better)": [
@@ -5788,6 +5788,112 @@ window.BENCHMARK_DATA = {
             "value": 3570,
             "unit": "s",
             "extra": "ci run 50984452238; whole job 3592 s"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "name": "Eyal Rechef",
+            "username": "rechefe",
+            "email": "103856782+rechefe@users.noreply.github.com"
+          },
+          "committer": {
+            "name": "GitHub",
+            "username": "web-flow",
+            "email": "noreply@github.com"
+          },
+          "id": "7fee3ba4f72415bd23b3d04c6a651b1ae444e689",
+          "message": "Merge pull request #388 from rechefe/mult-row-qf\n\nUpdate ARCH documentation to include `qf` in R0, R1, and R_CYCLIC des…",
+          "timestamp": "2026-12-30T20:38:04Z",
+          "url": "https://github.com/rechefe/ipu-emulator/commit/7fee3ba4f72415bd23b3d04c6a651b1ae444e689"
+        },
+        "date": 1798718751217,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "assemble/all_kernels",
+            "value": 1.349083,
+            "unit": "s",
+            "extra": "files=206 words=14566"
+          },
+          {
+            "name": "assemble/render_s",
+            "value": 0.005796,
+            "unit": "s",
+            "extra": "files=209 words=14592"
+          },
+          {
+            "name": "assemble/parse_s",
+            "value": 1.168854,
+            "unit": "s",
+            "extra": "files=209 words=14592"
+          },
+          {
+            "name": "assemble/encode_s",
+            "value": 0.357792,
+            "unit": "s",
+            "extra": "files=209 words=14592"
+          },
+          {
+            "name": "emulator/ipu_state_construct_ms",
+            "value": 0.019761,
+            "unit": "ms",
+            "extra": "IpuState(), mean of 20"
+          },
+          {
+            "name": "emulator/ipu_state_tracemalloc_peak_mb",
+            "value": 0.06123,
+            "unit": "MB",
+            "extra": "the first IpuState() in a fresh interpreter"
+          },
+          {
+            "name": "emulator/ipu_state_rss_delta_mb",
+            "value": 0,
+            "unit": "MB",
+            "extra": "the first IpuState() in a fresh interpreter"
+          },
+          {
+            "name": "import/ipu_as",
+            "value": 0.085116,
+            "unit": "s",
+            "extra": "import ipu_as.lark_tree; best of 5; interpreter startup 0.012 s"
+          },
+          {
+            "name": "import/ipu_emu",
+            "value": 0.10052,
+            "unit": "s",
+            "extra": "import ipu_emu; best of 5; interpreter startup 0.012 s"
+          },
+          {
+            "name": "import/ipu_harness",
+            "value": 0.17422,
+            "unit": "s",
+            "extra": "import ipu_harness.runner; best of 5; interpreter startup 0.012 s"
+          },
+          {
+            "name": "kernel/identity/peak_rss_mb",
+            "value": 237.433594,
+            "unit": "MB",
+            "extra": "default case; cycles=17 run=0.001 s"
+          },
+          {
+            "name": "kernel/matmul_720x240_x128/peak_rss_mb",
+            "value": 246.613281,
+            "unit": "MB",
+            "extra": "default case; cycles=179282 run=17.607 s"
+          },
+          {
+            "name": "ci/full_suite_wall_s",
+            "value": 9016,
+            "unit": "s",
+            "extra": "nightly run 52940358896; whole job 9048 s"
+          },
+          {
+            "name": "ci/default_tier_wall_s",
+            "value": 472,
+            "unit": "s",
+            "extra": "ci run 52835366850; whole job 490 s"
           }
         ]
       }
