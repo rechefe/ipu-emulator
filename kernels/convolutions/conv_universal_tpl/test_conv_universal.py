@@ -21,13 +21,13 @@ def _run(cases, run_case, name, **fixed):
 
 def test_without_relu_every_negative_sum_stays_negative(cases, run_case):
     # conv_universal: weights -1 on an input of 5.
-    y = _run(cases, run_case, "negative_outputs", has_bias=False, apply_relu=False)
+    y = _run(cases, run_case, "negative_outputs", has_bias=False, act=0)
     assert np.all(y < 0)
 
 
 def test_relu_writes_exact_zeros_for_a_negative_bias(cases, run_case):
     # conv_universal_bn_activation: zero weights, every bias below zero.
-    y = _run(cases, run_case, "negative_bias", has_bias=True, apply_relu=True)
+    y = _run(cases, run_case, "negative_bias", has_bias=True, act=1)
     assert np.all(y == 0.0)
 
 
@@ -41,7 +41,7 @@ def test_relu_without_a_bias_ignores_the_bias_column(kernel, cases, run_case):
     seeded = rng(plan.manifest.name, case.name, "filters").uniform(-1, 1, plan.shapes["filters"])
     assert np.any(seeded[:, -1] != 0)
     assert np.all(inputs_for(case, plan).tensors["filters"][:, -1] == 0)
-    _run(cases, run_case, "relu_no_bias", has_bias=False, apply_relu=True)
+    _run(cases, run_case, "relu_no_bias", has_bias=False, act=1)
 
 
 def _bias(kernel, cases, name, **fixed):
@@ -55,7 +55,7 @@ def _bias(kernel, cases, name, **fixed):
 def test_the_bias_kernel_writes_the_bias_of_zero_weights_exactly(kernel, cases, run_case):
     # conv_universal_bias (E07-20): zero weights, every bias below zero; no
     # ReLU clamps it, so each output channel is its bias.
-    fixed = dict(has_bias=True, apply_relu=False)
+    fixed = dict(has_bias=True, act=0)
     b = _bias(kernel, cases, "negative_bias", **fixed)
     y = _run(cases, run_case, "negative_bias", **fixed)
     assert np.all(b < 0)
@@ -64,5 +64,5 @@ def test_the_bias_kernel_writes_the_bias_of_zero_weights_exactly(kernel, cases, 
 
 def test_the_bias_kernel_keeps_a_negative_sum_negative(cases, run_case):
     # conv_universal_bias: the seeded identity program over a zero bias.
-    y = _run(cases, run_case, "negative_outputs", has_bias=True, apply_relu=False)
+    y = _run(cases, run_case, "negative_outputs", has_bias=True, act=0)
     assert np.all(y < 0)

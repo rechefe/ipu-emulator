@@ -3,7 +3,8 @@
 # (see the .asm header). The program is rendered for each case from its
 # template values: the [derived] cpr (column chunks a row) and the parameter
 # height; the old harness assembled it per run in a temporary folder.
-# Routed in the universal conv2d vocabulary, every parameter required.
+# In the conv2d schema's vocabulary (kernels/query_schemas.toml), every geometry
+# parameter required; the program reads in_channels and height by those names.
 
 [kernel]
 op = "conv2d"
@@ -11,40 +12,46 @@ formats = ["fp32"]
 cost = 1                                   # an unoptimized fallback; no width overlaps conv_universal's (<= 128)
 
 [params]
-in_channels  = { type = "int", min = 1, query_required = true }
-out_channels = { type = "int", min = 2, multiple_of = 2, query_required = true }     # filters in pairs (the .asm)
-height       = { type = "int", min = 1, query_required = true }                      # the program's rows
-width        = { type = "int", min = 384, multiple_of = 128, query_required = true }
-kernel_size  = { type = "int", choices = [3], query_required = true }
-stride       = { type = "int", choices = [1], query_required = true }
-padding      = { type = "int", choices = [1], query_required = true }
-dilation     = { type = "int", choices = [1], query_required = true }
-groups       = { type = "int", choices = [1], query_required = true }
-has_bias     = { type = "bool", choices = [false], query_required = true }
-apply_relu   = { type = "bool", choices = [false], query_required = true }
+cin          = { type = "int", min = 1, query_required = true }
+cout         = { type = "int", min = 2, multiple_of = 2, query_required = true }     # filters in pairs (the .asm)
+h_in         = { type = "int", min = 1, query_required = true }                      # the program's rows
+w_in         = { type = "int", min = 384, multiple_of = 128, query_required = true }
+kh           = { type = "int", choices = [3], query_required = true }
+kw           = { type = "int", choices = [3], query_required = true }
+sh           = { type = "int", choices = [1], query_required = true }
+sw           = { type = "int", choices = [1], query_required = true }
+ph           = { type = "int", choices = [1], query_required = true }
+pw           = { type = "int", choices = [1], query_required = true }
+act          = { type = "int", choices = [0], query_required = true }                # no activation
+has_bias     = { type = "bool", choices = [false], default = false }                 # kernel-specific: no bias column
+residual     = { type = "bool", choices = [false], default = false }   # no shortcut input
+x_p64        = { type = "int", choices = [0], default = 0 }            # x one pixel a row
+y_p64        = { type = "int", choices = [0], default = 0 }            # y one pixel a row
 
 [derived]
-cpr               = "width / 128"                        # column chunks a row; also the template's CPR
+in_channels = "cin"
+height = "h_in"
+cpr               = "w_in / 128"                        # column chunks a row; also the template's CPR
 fpb               = "14"                                 # input channels a weight row: 128 // 9
-blocks_per_filter = "ceil(in_channels / 14)"             # weight rows a filter
-total_kernel_rows = "out_channels * blocks_per_filter"
+blocks_per_filter = "ceil(cin / 14)"             # weight rows a filter
+total_kernel_rows = "cout * blocks_per_filter"
 kernel_row_stride = "1"                                  # rows; the per-block weight reload advance
-row_limit         = "(height - 1) * out_channels * cpr"  # the last row's output row, relative to y (the row loop's bound)
-out_row_stride    = "out_channels * cpr"
-in_row_stride     = "in_channels * cpr"
+row_limit         = "(h_in - 1) * cout * cpr"  # the last row's output row, relative to y (the row loop's bound)
+out_row_stride    = "cout * cpr"
+in_row_stride     = "cin * cpr"
 ds_qf             = "halves(ds(128), case_qf)"   # CR15: LOW the default DS, HIGH the case's QF (FP32 ignores it)
 
 # Placed in the old harness's order: input, weights, mask, output.
 [inputs.x]
-shape = ["in_channels", "height", "width"]
+shape = ["cin", "h_in", "w_in"]
 pack  = "row_interleaved"                  # (c, h, w) stored (h, c, w): row (r * C + c) * cpr + cc
 
 [inputs.w]
-shape = ["out_channels", "in_channels", 3, 3]
+shape = ["cout", "cin", 3, 3]
 pack  = "conv_weight_groups"               # 14 input channels a row, then zeros
 
 [outputs.y]
-shape = ["out_channels", "height", "width"]
+shape = ["cout", "h_in", "w_in"]
 pack  = "row_interleaved"                  # the old teardown's transpose back to (c, h, w)
 
 [scratch.mask]                             # the R_MASK blob: 4 slots (masks.py)
@@ -73,12 +80,12 @@ ds_qf             = "CR15"
 # The XMEM tables (ipu_harness.tables): how the program walks each region.
 [tables]
 x = { jump_back = 1, pending = "repetitions not derived as a formula of the parameters" }
-w = { repetitions = "height" }
+w = { repetitions = "h_in" }
 y = {}
 mask = {}
 
 [golden]
-op = "conv2d"                          # x, w [out, in, 3, 3]; no bias, no ReLU
+reference = "reference.py:reference"   # x, w [out, in, 3, 3]; no bias, no ReLU
 # Measured on the harness's seeded data: max |err| 1.4e-6 (c3x4; 3.6e-7 on the
 # old data of the proof). The old check was max |diff| < 1e-2.
 tolerance = { fp32 = "FP32_ORDER" }
@@ -88,64 +95,68 @@ tolerance = { fp32 = "FP32_ORDER" }
 # (3, 8) and (3, 16) assemble to the same words (height changes them only at
 # 1 and 2).
 [cases.default]
-in_channels = 1
-out_channels = 2
-height = 8
-width = 384
-kernel_size = 3
-dilation = 1
-padding = 1
-stride = 1
-groups = 1
+cin = 1
+cout = 2
+h_in = 8
+w_in = 384
+kh = 3
+kw = 3
+ph = 1
+pw = 1
+sh = 1
+sw = 1
 has_bias = false
-apply_relu = false
+act = 0
 
 [cases.c2_h16]
-in_channels = 2
-out_channels = 2
-height = 16
-width = 384
-kernel_size = 3
-dilation = 1
-padding = 1
-stride = 1
-groups = 1
+cin = 2
+cout = 2
+h_in = 16
+w_in = 384
+kh = 3
+kw = 3
+ph = 1
+pw = 1
+sh = 1
+sw = 1
 has_bias = false
-apply_relu = false
+act = 0
 
 [cases.c3x4]
-in_channels = 3
-out_channels = 4
-height = 8
-width = 384
-kernel_size = 3
-dilation = 1
-padding = 1
-stride = 1
-groups = 1
+cin = 3
+cout = 4
+h_in = 8
+w_in = 384
+kh = 3
+kw = 3
+ph = 1
+pw = 1
+sh = 1
+sw = 1
 has_bias = false
-apply_relu = false
+act = 0
 
 [cases.w512]                               # cpr = 4
-in_channels = 1
-out_channels = 2
-height = 4
-width = 512
-kernel_size = 3
-dilation = 1
-padding = 1
-stride = 1
-groups = 1
+cin = 1
+cout = 2
+h_in = 4
+w_in = 512
+kh = 3
+kw = 3
+ph = 1
+pw = 1
+sh = 1
+sw = 1
 has_bias = false
-apply_relu = false
+act = 0
 
 # The benchmark points.
 [benchmark]
 max_cycles = 50_000_000
 points = [
-  { width = 384, height = 8,  in_channels = 1,  out_channels = 2 },   # minimal, cpr = 3
-  { width = 384, height = 16, in_channels = 3,  out_channels = 4 },   # moderate spatial + channels
-  { width = 512, height = 8,  in_channels = 2,  out_channels = 4 },   # cpr = 4
-  { width = 384, height = 8,  in_channels = 16, out_channels = 4 },   # in_channels > 14: the reload path
-  { width = 640, height = 4,  in_channels = 1,  out_channels = 2 },   # cpr = 5
+  { w_in = 384, h_in = 8, cin = 1, cout = 2 },   # minimal, cpr = 3
+  { w_in = 384, h_in = 16, cin = 3, cout = 4 },   # moderate spatial + channels
+  { w_in = 512, h_in = 8, cin = 2, cout = 4 },   # cpr = 4
+  { w_in = 384, h_in = 8, cin = 16, cout = 4 },   # in_channels > 14: the reload path
+  { w_in = 640, h_in = 4, cin = 1, cout = 2 },   # cpr = 5
 ]

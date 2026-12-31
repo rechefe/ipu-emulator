@@ -2,40 +2,50 @@
 # convolution (E07-17), FP32 wide vectors. Its variants are the entries
 # conv_universal, conv_universal_bn_activation and conv_universal_bias
 # (E07-20) in ../registry.toml; the
-# program reads has_bias and apply_relu itself (see the .asm header). Routed
-# in the universal conv2d vocabulary: every one of its 11 parameters must be
-# named by a query, as the old router's requires had it.
+# program reads has_bias and apply_relu (= act) itself (see the .asm header).
+# In the conv2d schema's vocabulary (kernels/query_schemas.toml): every
+# geometry parameter must be named by a query, as the old router's requires had
+# it. has_bias is the template's own: the entries fix it. The program reads
+# in_channels (= cin) by that name ([derived]).
 [kernel]
 op = "conv2d"
 formats = ["fp32"]
+cost = 1                                   # more than conv2d_tm's 0: where both accept, the pixel-major kernel wins
 
-# Declared in the order the refusals check them: the extents, then
-# kernel_size, dilation, padding, stride, groups, apply_relu, has_bias, and
-# width last, so its 128 ceiling is the last check and a refusal names the
-# first parameter out of range.
+# Declared in the order the refusals check them: the extents, then the kernel
+# size, padding, stride, act, and w_in last, so its 128 ceiling is the last
+# check and a refusal names the first parameter out of range.
 [params]
-in_channels  = { type = "int", min = 1, query_required = true }
-out_channels = { type = "int", min = 1, query_required = true }
-height       = { type = "int", min = 1, query_required = true }
-kernel_size  = { type = "int", choices = [3], query_required = true }
-dilation     = { type = "int", choices = [1], query_required = true }
-padding      = { type = "int", choices = [1], query_required = true }
-stride       = { type = "int", choices = [1], query_required = true }
-groups       = { type = "int", choices = [1], query_required = true }       # depthwise: its own kernels
-apply_relu   = { type = "bool", query_required = true }
-has_bias     = { type = "bool", query_required = true }
-width        = { type = "int", min = 1, max = 128, query_required = true }  # wider: conv_universal_wide384
+cin          = { type = "int", min = 1, query_required = true }
+cout         = { type = "int", min = 1, query_required = true }
+h_in         = { type = "int", min = 1, query_required = true }
+kh           = { type = "int", choices = [3], query_required = true }
+kw           = { type = "int", choices = [3], query_required = true }
+ph           = { type = "int", choices = [1], query_required = true }
+pw           = { type = "int", choices = [1], query_required = true }
+sh           = { type = "int", choices = [1], query_required = true }
+sw           = { type = "int", choices = [1], query_required = true }
+act          = { type = "int", choices = [0, 1], query_required = true }      # none or ReLU
+w_in         = { type = "int", min = 1, max = 128, query_required = true }    # wider: conv_universal_wide384
+# Kernel-specific, not a query parameter: whether the bias column is stored and
+# added. Without a default, each registry entry fixes it (or the case gives it).
+has_bias     = { type = "bool" }
+residual     = { type = "bool", choices = [false], default = false }   # no shortcut input
+x_p64        = { type = "int", choices = [0], default = 0 }            # x one pixel a row
+y_p64        = { type = "int", choices = [0], default = 0 }            # y one pixel a row
 
 [derived]
+in_channels = "cin"
+apply_relu = "act"
 # cols: the smallest of 16, 32, 64, 128 at least width (one packed spatial row
 # per mask-partition group); min(1, max(0, width - t)) is 1 when width > t.
-cols        = "16 + 16 * min(1, max(0, width - 16)) + 32 * min(1, max(0, width - 32)) + 64 * min(1, max(0, width - 64))"
-rows        = "max(height, ceil(256 / cols))"                # at least 2 chunks
+cols        = "16 + 16 * min(1, max(0, w_in - 16)) + 32 * min(1, max(0, w_in - 32)) + 64 * min(1, max(0, w_in - 64))"
+rows        = "max(h_in, ceil(256 / cols))"                # at least 2 chunks
 num_chunks  = "rows * cols // 128"                           # rounds down, as before (see the .asm header)
 fpb         = "28"                                           # channels per filter super-block
-kernel_rows = "out_channels * ceil(in_channels / 28) * 2"    # filter rows: 2 per super-block
+kernel_rows = "cout * ceil(cin / 28) * 2"    # filter rows: 2 per super-block
 ring_adv    = "3 * 128"                                      # R_CYCLIC elements
-chunk_limit = "(num_chunks - 1) * in_channels + in_channels" # biased by the headroom stride
+chunk_limit = "(num_chunks - 1) * cin + cin" # biased by the headroom stride
 slot_stride = "128"                                          # R_CYCLIC elements
 sb_rows     = "2"                                            # one super-block, in rows
 walk_step   = "3 * 128 - 2 * cols - 2"                       # R_CYCLIC elements
@@ -43,18 +53,18 @@ dstructure  = "halves(ds(cols, 128 // cols, 128 // cols), case_qf)"   # LOW: 128
 
 # Placed in the old harness's order: input (with its headroom), filters, mask, output.
 [inputs.x]
-shape = ["in_channels", "height", "width"]
+shape = ["cin", "h_in", "w_in"]
 pack = "chunked_guard"
 
 # The weights, then the bias, per filter: one region holds both (Q83), so one
 # tensor. The bias column is stored and added only when has_bias; the seeded
 # program without one (apply_relu alone) reads a zero bias (fpb28_filters).
 [inputs.filters]
-shape = ["out_channels", "in_channels * 9 + 1"]
+shape = ["cout", "cin * 9 + 1"]
 pack = "fpb28_filters"
 
 [outputs.y]
-shape = ["out_channels", "height", "width"]
+shape = ["cout", "h_in", "w_in"]
 pack = "chunked"
 
 [scratch.border_mask]                                        # the R_MASK blob
@@ -81,7 +91,7 @@ dstructure  = "CR15"
 
 # The XMEM tables (ipu_harness.tables): how the program walks each region.
 [tables]
-x = { overhead_rows = "in_channels", pending = "repetitions not derived as a formula of the parameters" }
+x = { overhead_rows = "cin", pending = "repetitions not derived as a formula of the parameters" }
 filters = { repetitions = "num_chunks" }
 y = {}
 border_mask = {}
@@ -101,202 +111,216 @@ tolerance = { fp32 = "FP32_LONG" }
 # <case>[in_channels=..,...,width=..], its old sweep id.
 
 [cases.default]  # the default shape every entry shares
-in_channels = 16
-out_channels = 4
-height = 16
-width = 16
-kernel_size = 3
-dilation = 1
-padding = 1
-stride = 1
-groups = 1
+cin = 16
+cout = 4
+h_in = 16
+w_in = 16
+kh = 3
+kw = 3
+ph = 1
+pw = 1
+sh = 1
+sw = 1
 has_bias = true
-apply_relu = true
+act = 1
 
 [cases.negative_outputs]  # conv_universal: weights -1 on input 5, every sum negative (test_conv_universal.py)
-in_channels = 4
-out_channels = 4
-height = 16
-width = 16
-kernel_size = 3
-dilation = 1
-padding = 1
-stride = 1
-groups = 1
+cin = 4
+cout = 4
+h_in = 16
+w_in = 16
+kh = 3
+kw = 3
+ph = 1
+pw = 1
+sh = 1
+sw = 1
 has_bias = true
-apply_relu = true
+act = 1
 generator = "gen.py:negative_outputs"
 
 [cases.negative_bias]  # conv_universal_bn_activation: zero weights, bias below zero, so ReLU writes zeros (test_conv_universal.py)
-in_channels = 8
-out_channels = 2
-height = 16
-width = 16
-kernel_size = 3
-dilation = 1
-padding = 1
-stride = 1
-groups = 1
+cin = 8
+cout = 2
+h_in = 16
+w_in = 16
+kh = 3
+kw = 3
+ph = 1
+pw = 1
+sh = 1
+sw = 1
 has_bias = true
-apply_relu = true
+act = 1
 generator = "gen.py:negative_bias"
 
 [cases.relu_no_bias]  # conv_universal_bn_activation without a bias: the seeded data's bias column is nonzero, and must be ignored
-in_channels = 16
-out_channels = 4
-height = 16
-width = 16
-kernel_size = 3
-dilation = 1
-padding = 1
-stride = 1
-groups = 1
+cin = 16
+cout = 4
+h_in = 16
+w_in = 16
+kh = 3
+kw = 3
+ph = 1
+pw = 1
+sh = 1
+sw = 1
 has_bias = false
-apply_relu = true
+act = 1
 
 [cases.sweep_28x4]  # one full 28-channel super-block
-in_channels = [28]
-out_channels = [4]
-height = [16]
-width = [16]
-kernel_size = 3
-dilation = 1
-padding = 1
-stride = 1
-groups = 1
+cin = [28]
+cout = [4]
+h_in = [16]
+w_in = [16]
+kh = 3
+kw = 3
+ph = 1
+pw = 1
+sh = 1
+sw = 1
 has_bias = true
-apply_relu = true
+act = 1
 
 [cases.sweep_56x4]  # two full super-blocks (the bias is seeded once)
-in_channels = [56]
-out_channels = [4]
-height = [16]
-width = [16]
-kernel_size = 3
-dilation = 1
-padding = 1
-stride = 1
-groups = 1
+cin = [56]
+cout = [4]
+h_in = [16]
+w_in = [16]
+kh = 3
+kw = 3
+ph = 1
+pw = 1
+sh = 1
+sw = 1
 has_bias = true
-apply_relu = true
+act = 1
 
 [cases.sweep_10x4]  # one partial super-block
-in_channels = [10]
-out_channels = [4]
-height = [16]
-width = [16]
-kernel_size = 3
-dilation = 1
-padding = 1
-stride = 1
-groups = 1
+cin = [10]
+cout = [4]
+h_in = [16]
+w_in = [16]
+kh = 3
+kw = 3
+ph = 1
+pw = 1
+sh = 1
+sw = 1
 has_bias = true
-apply_relu = true
+act = 1
 
 [cases.sweep_32x32]  # several chunks, several filters
-in_channels = [16]
-out_channels = [8]
-height = [32]
-width = [32]
-kernel_size = 3
-dilation = 1
-padding = 1
-stride = 1
-groups = 1
+cin = [16]
+cout = [8]
+h_in = [32]
+w_in = [32]
+kh = 3
+kw = 3
+ph = 1
+pw = 1
+sh = 1
+sw = 1
 has_bias = true
-apply_relu = true
+act = 1
 
 [cases.sweep_cols128]  # cols = 128, partition P0
-in_channels = [4]
-out_channels = [2]
-height = [8]
-width = [128]
-kernel_size = 3
-dilation = 1
-padding = 1
-stride = 1
-groups = 1
+cin = [4]
+cout = [2]
+h_in = [8]
+w_in = [128]
+kh = 3
+kw = 3
+ph = 1
+pw = 1
+sh = 1
+sw = 1
 has_bias = true
-apply_relu = true
+act = 1
 
 [cases.sweep_cols128_partial]  # cols = 128, a partial super-block
-in_channels = [16]
-out_channels = [4]
-height = [8]
-width = [128]
-kernel_size = 3
-dilation = 1
-padding = 1
-stride = 1
-groups = 1
+cin = [16]
+cout = [4]
+h_in = [8]
+w_in = [128]
+kh = 3
+kw = 3
+ph = 1
+pw = 1
+sh = 1
+sw = 1
 has_bias = true
-apply_relu = true
+act = 1
 
 [cases.sweep_pad8]  # 8x8 padded to 16x16
-in_channels = [4]
-out_channels = [2]
-height = [8]
-width = [8]
-kernel_size = 3
-dilation = 1
-padding = 1
-stride = 1
-groups = 1
+cin = [4]
+cout = [2]
+h_in = [8]
+w_in = [8]
+kh = 3
+kw = 3
+ph = 1
+pw = 1
+sh = 1
+sw = 1
 has_bias = true
-apply_relu = true
+act = 1
 
 [cases.sweep_pad5]  # 5x5 padded to 16x16
-in_channels = [4]
-out_channels = [2]
-height = [5]
-width = [5]
-kernel_size = 3
-dilation = 1
-padding = 1
-stride = 1
-groups = 1
+cin = [4]
+cout = [2]
+h_in = [5]
+w_in = [5]
+kh = 3
+kw = 3
+ph = 1
+pw = 1
+sh = 1
+sw = 1
 has_bias = true
-apply_relu = true
+act = 1
 
 [cases.sweep_w100]  # conv_universal: width 100 padded to 128
-in_channels = [3]
-out_channels = [4]
-height = [8]
-width = [100]
-kernel_size = 3
-dilation = 1
-padding = 1
-stride = 1
-groups = 1
+cin = [3]
+cout = [4]
+h_in = [8]
+w_in = [100]
+kh = 3
+kw = 3
+ph = 1
+pw = 1
+sh = 1
+sw = 1
 has_bias = true
-apply_relu = true
+act = 1
 
 [cases.sweep_w127]  # conv_universal_bn_activation: width 127
-in_channels = [3]
-out_channels = [5]
-height = [4]
-width = [127]
-kernel_size = 3
-dilation = 1
-padding = 1
-stride = 1
-groups = 1
+cin = [3]
+cout = [5]
+h_in = [4]
+w_in = [127]
+kh = 3
+kw = 3
+ph = 1
+pw = 1
+sh = 1
+sw = 1
 has_bias = true
-apply_relu = true
+act = 1
 
 # The benchmark points, 11 shapes; each entry times all of them.
 [benchmark]
 max_cycles = 50_000_000
 points = [
-    { height = 16, width = 16, in_channels = 28, out_channels = 4 },
-    { height = 16, width = 16, in_channels = 16, out_channels = 4 },
-    { height = 16, width = 16, in_channels = 56, out_channels = 4 },
-    { height = 32, width = 32, in_channels = 28, out_channels = 8 },
-    { height = 32, width = 32, in_channels = 32, out_channels = 16 },
-    { height = 32, width = 32, in_channels = 16, out_channels = 32 },
-    { height = 64, width = 64, in_channels = 32, out_channels = 32 },
-    { height = 64, width = 64, in_channels = 28, out_channels = 28 },
-    { height = 64, width = 64, in_channels = 28, out_channels = 14 },
-    { height = 32, width = 32, in_channels = 64, out_channels = 8 },
-    { height = 16, width = 16, in_channels = 84, out_channels = 4 },
+    { h_in = 16, w_in = 16, cin = 28, cout = 4 },
+    { h_in = 16, w_in = 16, cin = 16, cout = 4 },
+    { h_in = 16, w_in = 16, cin = 56, cout = 4 },
+    { h_in = 32, w_in = 32, cin = 28, cout = 8 },
+    { h_in = 32, w_in = 32, cin = 32, cout = 16 },
+    { h_in = 32, w_in = 32, cin = 16, cout = 32 },
+    { h_in = 64, w_in = 64, cin = 32, cout = 32 },
+    { h_in = 64, w_in = 64, cin = 28, cout = 28 },
+    { h_in = 64, w_in = 64, cin = 28, cout = 14 },
+    { h_in = 32, w_in = 32, cin = 64, cout = 8 },
+    { h_in = 16, w_in = 16, cin = 84, cout = 4 },
 ]

@@ -21,13 +21,13 @@ def _run(cases, run_case, name, **fixed):
 
 def test_without_relu_every_negative_sum_stays_negative(cases, run_case):
     # depthwise_conv_universal: weights -1 on an input of 5.
-    y = _run(cases, run_case, "negative_outputs", has_bias=False, apply_relu=False, fpb=28)
+    y = _run(cases, run_case, "negative_outputs", has_bias=False, act=0, fpb=28)
     assert np.all(y < 0)
 
 
 def test_relu_writes_exact_zeros_for_a_negative_bias(cases, run_case):
     # depthwise_conv_universal_bn_activation: zero weights, every bias below zero.
-    y = _run(cases, run_case, "negative_bias", has_bias=True, apply_relu=True, fpb=25)
+    y = _run(cases, run_case, "negative_bias", has_bias=True, act=1, fpb=25)
     assert np.all(y == 0.0)
 
 
@@ -41,12 +41,12 @@ def test_a_seeded_program_without_a_bias_ignores_the_bias_column(kernel, cases, 
     seeded = rng(plan.manifest.name, case.name, "filters").uniform(-1, 1, plan.shapes["filters"])
     assert np.any(seeded[:, 0] != 0)
     assert np.all(inputs_for(case, plan).tensors["filters"][:, 0] == 0)
-    _run(cases, run_case, "relu_no_bias", has_bias=False, apply_relu=True, fpb=25)
+    _run(cases, run_case, "relu_no_bias", has_bias=False, act=1, fpb=25)
 
 
 def test_an_fpb_that_disagrees_with_the_seed_is_refused(kernel, cases, run_case):
     case = next(c for c in cases if c.name == "default")
-    case = at_values(case, case.name, dict(has_bias=True, apply_relu=True, fpb=28))
+    case = at_values(case, case.name, dict(has_bias=True, act=1, fpb=28))
     try:
         run_case(case, ElementFormat.FP32)
     except ValueError as err:
@@ -58,7 +58,7 @@ def test_an_fpb_that_disagrees_with_the_seed_is_refused(kernel, cases, run_case)
 def test_the_bias_kernel_writes_the_bias_of_zero_weights_exactly(kernel, cases, run_case):
     # depthwise_conv_universal_bias (E07-20): zero weights, every bias below
     # zero; no ReLU clamps it, so each channel is its bias.
-    fixed = dict(has_bias=True, apply_relu=False, fpb=25)
+    fixed = dict(has_bias=True, act=0, fpb=25)
     case = next(c for c in cases if c.name == "negative_bias")
     case = at_values(case, case.name, fixed)
     plan = plan_case(kernel, case.values, ElementFormat.FP32, case=case.decl)
@@ -70,5 +70,5 @@ def test_the_bias_kernel_writes_the_bias_of_zero_weights_exactly(kernel, cases, 
 
 def test_the_bias_kernel_keeps_a_negative_sum_negative(cases, run_case):
     # depthwise_conv_universal_bias: the seeded identity program over a zero bias.
-    y = _run(cases, run_case, "negative_outputs", has_bias=True, apply_relu=False, fpb=25)
+    y = _run(cases, run_case, "negative_outputs", has_bias=True, act=0, fpb=25)
     assert np.all(y < 0)

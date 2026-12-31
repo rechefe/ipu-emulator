@@ -19,6 +19,7 @@ load("//kernels/reshape:registry.bzl", RESHAPE = "ENTRIES")
 exports_files([
     "BUILD.bazel",
     "families.bzl",
+    "query_schemas.toml",
 ])
 
 # :tree: every family's and kernel's files, for ipu_harness.registry.kernel_tree()

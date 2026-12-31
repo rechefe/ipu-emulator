@@ -280,7 +280,7 @@ def ipu_kernel_tree(registries = {}):
     kernels = [family + "/" + name for family in KERNELS for name in KERNELS[family]]
     native.filegroup(
         name = "tree",
-        srcs = ["BUILD.bazel"] + [_label(k, k.rpartition("/")[2] + "_files") for k in kernels] +
+        srcs = ["BUILD.bazel", "query_schemas.toml"] + [_label(k, k.rpartition("/")[2] + "_files") for k in kernels] +
                ["//kernels/" + family + ":files" for family in KERNELS],
         visibility = ["//visibility:public"],
     )

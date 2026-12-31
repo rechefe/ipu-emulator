@@ -12,17 +12,17 @@ def _filters(w, b):
 def negative_outputs(plan, rng):
     """Weights -1 on an input of 5, no bias: every sum is negative."""
     p = plan.params
-    i, o = p["in_channels"], p["out_channels"]
-    x = np.full((i, p["height"], p["width"]), 5.0)
+    i, o = p["cin"], p["cout"]
+    x = np.full((i, p["h_in"], p["w_in"]), 5.0)
     return {"x": x, "filters": _filters(-np.ones((o, i, 3, 3)), np.zeros(o))}
 
 
 def negative_bias(plan, rng):
     """Zero weights on an input of 1, each bias below -0.1: ReLU writes zeros."""
     p = plan.params
-    i, o = p["in_channels"], p["out_channels"]
+    i, o = p["cin"], p["cout"]
     b = -np.abs(rng.uniform(-1.0, 1.0, o)) - 0.1
     return {
-        "x": np.ones((i, p["height"], p["width"])),
+        "x": np.ones((i, p["h_in"], p["w_in"])),
         "filters": _filters(np.zeros((o, i, 3, 3)), b),
     }

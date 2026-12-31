@@ -1,46 +1,50 @@
 # conv_first_layer: the network's first layer, 3x256x256 -> 16x128x128, a 3x3
 # stride-2 pad-1 FP32 convolution plus bias, then ReLU (E07-16). One fixed
-# shape, routed in the universal conv2d vocabulary: every one of its 11
-# parameters is required, as the old query's were.
+# shape, in the conv2d schema's vocabulary (kernels/query_schemas.toml).
 [kernel]
 op = "conv2d"
 formats = ["fp32"]
+cost = 1                                   # more than conv2d_tm's 0: where both accept, the pixel-major kernel wins
 
 [params]
-in_channels  = { type = "int", choices = [3] }
-out_channels = { type = "int", choices = [16] }
-kernel_size  = { type = "int", choices = [3] }
-stride       = { type = "int", choices = [2] }
-padding      = { type = "int", choices = [1] }
-dilation     = { type = "int", choices = [1] }
-groups       = { type = "int", choices = [1] }
-has_bias     = { type = "bool", choices = [true] }
-apply_relu   = { type = "bool", choices = [true] }
-height       = { type = "int", choices = [256] }
-width        = { type = "int", choices = [256] }
+cin          = { type = "int", choices = [3] }
+cout         = { type = "int", choices = [16] }
+kh           = { type = "int", choices = [3] }
+kw           = { type = "int", choices = [3] }
+sh           = { type = "int", choices = [2] }
+sw           = { type = "int", choices = [2] }
+ph           = { type = "int", choices = [1] }
+pw           = { type = "int", choices = [1] }
+act          = { type = "int", choices = [1] }         # ReLU
+h_in         = { type = "int", choices = [256] }
+w_in         = { type = "int", choices = [256] }
+has_bias     = { type = "bool", choices = [true], default = true }     # kernel-specific: the bias is in `filters`
+residual     = { type = "bool", choices = [false], default = false }   # no shortcut input
+x_p64        = { type = "int", choices = [0], default = 0 }            # x one pixel a row
+y_p64        = { type = "int", choices = [0], default = 0 }            # y one pixel a row
 
 [derived]
-channel_stride = "width / 128"                         # rows from one channel-row to the next
-row_group      = "in_channels * width / 128"           # one input spatial row, every channel
+channel_stride = "w_in / 128"                         # rows from one channel-row to the next
+row_group      = "cin * w_in / 128"           # one input spatial row, every channel
 block_stride   = "1"                                   # one filter block (and output row) a row
-row_advance    = "stride * in_channels * width / 128"  # the input advance per output row
-out_rows       = "height / stride"                     # the output-row loop bound
-filter_rows    = "out_channels"                        # the filter-block loop bound
+row_advance    = "sh * cin * w_in / 128"  # the input advance per output row
+out_rows       = "h_in / sh"                     # the output-row loop bound
+filter_rows    = "cout"                        # the filter-block loop bound
 slot1          = "128"                                 # R_CYCLIC slot 1's element index
 ds_qf          = "halves(ds(128), case_qf)"            # CR15: LOW the default DS, HIGH the case's QF (FP32 ignores it)
 
 # Pinned at the old harness's addresses (byte address / 512).
 [inputs.x]                                             # row-interleaved by channel
-shape = ["in_channels", "height", "width"]
+shape = ["cin", "h_in", "w_in"]
 row = 0
 pack = "row_interleaved"
 
 [inputs.filters]                                       # per filter: its bias, then its 27 taps
-shape = ["out_channels", 28]
+shape = ["cout", 28]
 row = 2048
 
 [outputs.y]                                            # row-interleaved by filter
-shape = ["out_channels", "height / stride", "width / stride"]
+shape = ["cout", "h_in / sh", "w_in / sh"]
 row = 2560
 pack = "row_interleaved"
 
@@ -83,19 +87,19 @@ tolerance = { fp32 = "FP32_ORDER" }               # measured: max |err| 2.4e-6 o
 # The first layer's shape, 3x256x256 to 16 channels at stride 2; the data is
 # the harness's seeded per-tensor streams (E06-08).
 [cases.default]
-in_channels = 3
-out_channels = 16
-kernel_size = 3
-stride = 2
-padding = 1
-dilation = 1
-groups = 1
-has_bias = true
-apply_relu = true
-height = 256
-width = 256
+cin = 3
+cout = 16
+kh = 3
+kw = 3
+sh = 2
+sw = 2
+ph = 1
+pw = 1
+act = 1
+h_in = 256
+w_in = 256
 
 # The benchmark: the default case, one run.
 [benchmark]
-points = [{}]
+points = [{  }]
 max_cycles = 50_000_000

@@ -1,18 +1,22 @@
 """The ``Conv2d`` layer adapter (E06-16, E07-16): a ``torch.nn.Conv2d``-like
-layer and its input shape as a ``conv2d`` query in the universal vocabulary.
+layer and its input shape as a ``conv2d`` (``dwconv2d`` for a depthwise layer)
+query in the op's schema vocabulary (``kernels/query_schemas.toml``).
 
 ``Registry.from_layer`` finds it through ``LAYER_ADAPTERS``. The layer is
 matched by its attributes, so torch is never imported. :class:`Conv2dGeometry`
-is the query's eleven fields, declared once. ``apply_relu`` has no
+is the query's fields, declared once. ``has_bias`` is no schema parameter but
+the older channel-major kernels' (the bias seed of their programs): the adapter
+names it, so a layer routes to those kernels and their bias entries; a query
+without it is the pixel-major kernels' as well. ``act`` has no
 ``torch.nn.Conv2d`` equivalent: a layer alone never implies an activation, so
 the adapter asks for none, and a caller that wants the ReLU kernels builds the
 geometry with ``from_torch_conv2d(..., apply_relu=True)`` and resolves its
-``params()``.
+``op`` and ``params()``.
 """
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from typing import Any
 
 from ipu_harness.registry import UnsupportedLayer
@@ -22,23 +26,46 @@ __all__ = ["LAYER_ADAPTERS", "Conv2dGeometry", "from_torch_conv2d"]
 
 @dataclass(frozen=True)
 class Conv2dGeometry:
-    """A ``conv2d`` query in the universal vocabulary."""
+    """A ``conv2d`` (or, ``depthwise``, ``dwconv2d``) query in the schema's vocabulary.
 
-    in_channels: int
-    out_channels: int
-    kernel_size: int
+    ``channels`` is the depthwise query's one channel count; ``cin`` and
+    ``cout`` are a dense layer's.
+    """
+
+    cin: int
+    cout: int
+    kernel: int
     stride: int
     padding: int
-    dilation: int
-    groups: int
     has_bias: bool
-    apply_relu: bool = False
-    height: int = 0
-    width: int = 0
+    depthwise: bool = False
+    act: int = 0
+    h_in: int = 0
+    w_in: int = 0
+
+    @property
+    def op(self) -> str:
+        """The op the query is for."""
+        return "dwconv2d" if self.depthwise else "conv2d"
 
     def params(self) -> dict[str, Any]:
         """The query's parameters, by name."""
-        return asdict(self)
+        channels = (
+            {"channels": self.cin} if self.depthwise else {"cin": self.cin, "cout": self.cout}
+        )
+        return {
+            **channels,
+            "h_in": self.h_in,
+            "w_in": self.w_in,
+            "kh": self.kernel,
+            "kw": self.kernel,
+            "sh": self.stride,
+            "sw": self.stride,
+            "ph": self.padding,
+            "pw": self.padding,
+            "act": self.act,
+            "has_bias": self.has_bias,
+        }
 
 
 _ATTRIBUTES = (
@@ -108,23 +135,30 @@ def from_torch_conv2d(
                 f"in_channels={layer.in_channels}"
             )
         _, height, width = shape
+    dilation, groups = _square(layer, "dilation"), int(layer.groups)
+    if dilation != 1:
+        raise UnsupportedLayer(f"dilation={dilation} is not supported; every kernel is dense")
+    cin, cout = int(layer.in_channels), int(layer.out_channels)
+    depthwise = groups == cin == cout and groups > 1
+    if groups != 1 and not depthwise:
+        raise UnsupportedLayer(f"groups={groups} is not supported (dense or depthwise only)")
     return Conv2dGeometry(
-        in_channels=int(layer.in_channels),
-        out_channels=int(layer.out_channels),
-        kernel_size=_square(layer, "kernel_size"),
+        cin=cin,
+        cout=cout,
+        kernel=_square(layer, "kernel_size"),
         stride=_square(layer, "stride"),
         padding=_square(layer, "padding"),
-        dilation=_square(layer, "dilation"),
-        groups=int(layer.groups),
         has_bias=layer.bias is not None,
-        apply_relu=apply_relu,
-        height=height,
-        width=width,
+        depthwise=depthwise,
+        act=int(apply_relu),
+        h_in=height,
+        w_in=width,
     )
 
 
 def _conv2d(layer: Any, shape: tuple[int, ...]) -> tuple[str, dict[str, Any]]:
-    return "conv2d", from_torch_conv2d(layer, shape).params()
+    geometry = from_torch_conv2d(layer, shape)
+    return geometry.op, geometry.params()
 
 
 LAYER_ADAPTERS = {"Conv2d": _conv2d}

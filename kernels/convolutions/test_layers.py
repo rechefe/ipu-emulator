@@ -39,18 +39,9 @@ def test_conv2d_adapter_is_registered(registry):
 
 def test_the_adapter_makes_a_universal_query():
     geometry = from_torch_conv2d(Conv2d(3, 4, kernel_size=3, padding=1, bias=False), (3, 8, 100))
+    assert geometry.op == "conv2d"
     assert geometry.params() == dict(
-        in_channels=3,
-        out_channels=4,
-        kernel_size=3,
-        stride=1,
-        padding=1,
-        dilation=1,
-        groups=1,
-        has_bias=False,
-        apply_relu=False,
-        height=8,
-        width=100,
+        cin=3, cout=4, h_in=8, w_in=100, kh=3, kw=3, sh=1, sw=1, ph=1, pw=1, act=0, has_bias=False
     )
 
 
@@ -60,7 +51,7 @@ def test_relu_is_reached_only_through_an_explicit_geometry(registry):
     assert not registry.from_layer(layer, (3, 256, 256))
     # ...and asking for it explicitly routes to the kernel.
     geometry = from_torch_conv2d(layer, (3, 256, 256), apply_relu=True)
-    assert registry.resolve("conv2d", **geometry.params()).kernel_name == "conv_first_layer"
+    assert registry.resolve(geometry.op, **geometry.params()).kernel_name == "conv_first_layer"
 
 
 @pytest.mark.parametrize(
@@ -86,8 +77,8 @@ def test_from_layer_routes_to_conv_universal(registry):
     layer = Conv2d(3, 4, kernel_size=3, padding=1, bias=False)
     op, params = registry.adapters["Conv2d"](layer, (3, 8, 100))
     assert op == "conv2d"
-    assert (params["in_channels"], params["out_channels"]) == (3, 4)
-    assert (params["height"], params["width"]) == (8, 100)
+    assert (params["cin"], params["cout"]) == (3, 4)
+    assert (params["h_in"], params["w_in"]) == (8, 100)
     assert registry.from_layer(layer, (3, 8, 100)).kernel_name == "conv_universal"
 
 
@@ -99,7 +90,7 @@ def test_a_biased_layer_routes_to_the_bias_kernel_and_relu_is_explicit(registry)
     assert verdict.kernel_name == "conv_universal_bias", verdict.reason
     # ...and the bias + ReLU twin is reached through an explicit geometry.
     geometry = from_torch_conv2d(layer, (3, 8, 8), apply_relu=True)
-    verdict = registry.resolve("conv2d", **geometry.params())
+    verdict = registry.resolve(geometry.op, **geometry.params())
     assert verdict.kernel_name == "conv_universal_bn_activation"
 
 
@@ -110,7 +101,8 @@ def test_the_depthwise_relu_twin_is_reached_through_an_explicit_geometry(registr
     assert verdict.kernel_name == "depthwise_conv_universal_bias", verdict.reason
     # ...and asking for it explicitly routes to the depthwise bias + ReLU twin.
     geometry = from_torch_conv2d(layer, (4, 6, 65), apply_relu=True)
-    verdict = registry.resolve("conv2d", **geometry.params())
+    assert geometry.op == "dwconv2d"
+    verdict = registry.resolve(geometry.op, **geometry.params())
     assert verdict.kernel_name == "depthwise_conv_universal_bn_activation"
 
 
@@ -137,15 +129,15 @@ def test_from_layer_routes_to_the_pointwise_and_depthwise_kernels(registry, laye
         (
             Conv2d(16, 16, kernel_size=1, bias=False),
             (16, 8, 129),
-            "width = 129 is above its max 128",
+            "w_in = 129 is above its max 128",
         ),
-        (Conv2d(8, 8, kernel_size=1, stride=2, bias=False), (8, 8, 8), "stride"),
-        (Conv2d(8, 8, kernel_size=1, groups=8, bias=False), (8, 8, 8), "groups"),
-        (Conv2d(6, 8, kernel_size=1, bias=False), (6, 8, 8), "in_channels = 6 is below its min 8"),
+        (Conv2d(8, 8, kernel_size=1, stride=2, bias=False), (8, 8, 8), "sh"),
+        (Conv2d(8, 8, kernel_size=1, groups=8, bias=False), (8, 8, 8), "kh"),  # depthwise 1x1
+        (Conv2d(6, 8, kernel_size=1, bias=False), (6, 8, 8), "cin = 6 is below its min 8"),
         (
             Conv2d(8, 6, kernel_size=1, bias=False),
             (8, 8, 8),
-            "out_channels = 6 is not a multiple of 4",
+            "cout = 6 is not a multiple of 4",
         ),
     ],
 )
