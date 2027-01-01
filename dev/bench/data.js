@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798806839488,
+  "lastUpdate": 1798806841941,
   "repoUrl": "https://github.com/rechefe/ipu-emulator",
   "entries": {
     "Times and memory (smaller is better)": [
@@ -9250,6 +9250,64 @@ window.BENCHMARK_DATA = {
             "value": 10182.602198,
             "unit": "cycles/s",
             "extra": "default case; cycles=179282 run=17.607 s"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "name": "Eyal Rechef",
+            "username": "rechefe",
+            "email": "103856782+rechefe@users.noreply.github.com"
+          },
+          "committer": {
+            "name": "GitHub",
+            "username": "web-flow",
+            "email": "noreply@github.com"
+          },
+          "id": "7fee3ba4f72415bd23b3d04c6a651b1ae444e689",
+          "message": "Merge pull request #388 from rechefe/mult-row-qf\n\nUpdate ARCH documentation to include `qf` in R0, R1, and R_CYCLIC des…",
+          "timestamp": "2026-12-30T20:38:04Z",
+          "url": "https://github.com/rechefe/ipu-emulator/commit/7fee3ba4f72415bd23b3d04c6a651b1ae444e689"
+        },
+        "date": 1798806841486,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "assemble/words_per_s",
+            "value": 10793.646537,
+            "unit": "words/s",
+            "extra": "files=206 words=14566"
+          },
+          {
+            "name": "emulator/faithful/matmul_384x192_x128.default/cycles_per_s",
+            "value": 10171.523428,
+            "unit": "cycles/s",
+            "extra": "cycles=77186 best of 5: 7.588 s"
+          },
+          {
+            "name": "emulator/faithful/fully_connected.e4/cycles_per_s",
+            "value": 14714.58436,
+            "unit": "cycles/s",
+            "extra": "cycles=2674 best of 5: 0.182 s"
+          },
+          {
+            "name": "emulator/faithful/fully_connected.dynamic/cycles_per_s",
+            "value": 13872.450372,
+            "unit": "cycles/s",
+            "extra": "cycles=2674 best of 5: 0.193 s"
+          },
+          {
+            "name": "kernel/identity/cycles_per_s",
+            "value": 14153.57461,
+            "unit": "cycles/s",
+            "extra": "default case; cycles=17 run=0.001 s"
+          },
+          {
+            "name": "kernel/matmul_720x240_x128/cycles_per_s",
+            "value": 10017.081405,
+            "unit": "cycles/s",
+            "extra": "default case; cycles=179282 run=17.898 s"
           }
         ]
       }
